@@ -99,6 +99,8 @@ bun add --dev <package>     # dev dependency
 - `bun run lint` - ESLint check
 - `bun run format` - Format with Prettier
 - `bun run typecheck` - TypeScript type checking
+- `bun run update:actions` - Update SHA-pinned GitHub Actions (actions-up, 7-day minimum age)
+- `bun run update:skills` - Update vendored agent skills tracked in `skills-lock.json` (canonical copies in `.agents/skills/`, symlinked into `.claude/skills/`)
 
 ### Testing Strategy
 
