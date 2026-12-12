@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { BacklogParser } from '../core/BacklogParser';
 import { WebviewMessage, ExtensionMessage } from '../core/types';
+import { getWebviewResourceRoots } from './webviewMarkdown';
 
 /**
  * Abstract base class for webview providers
@@ -44,7 +45,7 @@ export abstract class BaseViewProvider implements vscode.WebviewViewProvider {
 
     webviewView.webview.options = {
       enableScripts: true,
-      localResourceRoots: [this.extensionUri],
+      localResourceRoots: getWebviewResourceRoots(this.extensionUri),
     };
 
     console.log(`[Backlog.md] Setting webview HTML for ${this.viewType}`);

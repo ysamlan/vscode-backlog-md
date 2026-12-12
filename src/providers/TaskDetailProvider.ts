@@ -6,7 +6,7 @@ import { BacklogWriter, computeContentHash, FileConflictError } from '../core/Ba
 import { isReadOnlyTask, getReadOnlyTaskContext, type Task, type TaskSource } from '../core/types';
 import { StatusCallbackRunner } from '../core/StatusCallbackRunner';
 import { openWorkspaceFile, isValidLinkString } from '../core/openWorkspaceFile';
-import { createMarkdownRenderer } from './webviewMarkdown';
+import { createMarkdownRenderer, getWebviewResourceRoots } from './webviewMarkdown';
 
 /**
  * Task detail data structure sent to the webview
@@ -185,7 +185,7 @@ export class TaskDetailProvider {
       { viewColumn: column, preserveFocus: options?.preserveFocus },
       {
         enableScripts: true,
-        localResourceRoots: [this.extensionUri],
+        localResourceRoots: getWebviewResourceRoots(this.extensionUri),
         retainContextWhenHidden: true,
       }
     );
@@ -380,7 +380,11 @@ export class TaskDetailProvider {
       const isBlocked = blockingDependencyIds.length > 0;
 
       // Parse body section markdown
-      const parseMarkdown = createMarkdownRenderer(webview, this.extensionUri, task.filePath);
+      const parseMarkdown = createMarkdownRenderer(
+        webview,
+        task.filePath,
+        this.parser.getBacklogPath()
+      );
       const descriptionHtml = task.description ? await parseMarkdown(task.description) : '';
       const planHtml = task.implementationPlan ? await parseMarkdown(task.implementationPlan) : '';
       const notesHtml = task.implementationNotes

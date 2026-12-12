@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { BacklogParser } from '../core/BacklogParser';
 import { openWorkspaceFile, isValidLinkString } from '../core/openWorkspaceFile';
-import { createMarkdownRenderer } from './webviewMarkdown';
+import { createMarkdownRenderer, getWebviewResourceRoots } from './webviewMarkdown';
 
 /**
  * Provides a webview panel for displaying read-only document and decision details.
@@ -45,7 +45,11 @@ export class ContentDetailProvider {
     ContentDetailProvider.currentEntityId = docId;
     ContentDetailProvider.currentEntityFilePath = doc.filePath;
 
-    const parseMarkdown = createMarkdownRenderer(panel.webview, this.extensionUri, doc.filePath);
+    const parseMarkdown = createMarkdownRenderer(
+      panel.webview,
+      doc.filePath,
+      this.parser.getBacklogPath()
+    );
     const contentHtml = doc.content ? await parseMarkdown(doc.content) : '';
     panel.webview.postMessage({ type: 'documentData', document: doc, contentHtml });
   }
@@ -72,8 +76,8 @@ export class ContentDetailProvider {
     // Render each section to HTML
     const parseMarkdown = createMarkdownRenderer(
       panel.webview,
-      this.extensionUri,
-      decision.filePath
+      decision.filePath,
+      this.parser.getBacklogPath()
     );
     const sections: Record<string, string> = {};
     if (decision.context) sections.context = await parseMarkdown(decision.context);
@@ -98,7 +102,7 @@ export class ContentDetailProvider {
 
     const panel = vscode.window.createWebviewPanel('backlog.contentDetail', title, column, {
       enableScripts: true,
-      localResourceRoots: [this.extensionUri],
+      localResourceRoots: getWebviewResourceRoots(this.extensionUri),
       retainContextWhenHidden: true,
     });
 

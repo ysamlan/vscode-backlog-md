@@ -73,6 +73,7 @@ describe('TaskDetailProvider', () => {
       getTask: vi.fn(),
       getTasksWithCrossBranch: vi.fn().mockResolvedValue([]),
       getStatuses: vi.fn().mockResolvedValue(['To Do', 'In Progress', 'Done']),
+      getBacklogPath: vi.fn().mockReturnValue('/test/backlog'),
       getUniqueLabels: vi.fn().mockResolvedValue([]),
       getUniqueAssignees: vi.fn().mockResolvedValue([]),
       getMilestones: vi.fn().mockResolvedValue([]),
@@ -910,6 +911,37 @@ describe('TaskDetailProvider', () => {
       });
       expect(mockWebview.html).toContain('img-src test-csp https: data:;');
       expect(mockWebview.html).toContain("default-src 'none';");
+    });
+
+    it('allows workspace folders as resource roots when the panel is created', async () => {
+      const workspace = vscode.workspace as { workspaceFolders?: unknown };
+      workspace.workspaceFolders = [{ uri: vscode.Uri.file('/test'), name: 'test' }];
+      try {
+        (mockParser.getTask as Mock).mockResolvedValue({
+          id: 'TASK-1',
+          title: 'Images',
+          status: 'To Do',
+          labels: [],
+          assignee: [],
+          dependencies: [],
+          description: '![Mockup](/assets/mockup.png)',
+          filePath: '/test/backlog/tasks/task-1.md',
+        });
+        const optionsBefore = mockWebview.options;
+        const provider = new TaskDetailProvider(extensionUri, mockParser);
+        await provider.openTask('TASK-1');
+        await vi.waitFor(() => expect(mockWebview.postMessage).toHaveBeenCalled());
+        expect(vscode.window.createWebviewPanel).toHaveBeenCalledWith(
+          'backlog.taskDetail',
+          expect.any(String),
+          expect.anything(),
+          expect.objectContaining({ localResourceRoots: [extensionUri, vscode.Uri.file('/test')] })
+        );
+        // Changing webview.options reloads the webview, so rendering must leave it alone.
+        expect(mockWebview.options).toBe(optionsBefore);
+      } finally {
+        workspace.workspaceFolders = undefined;
+      }
     });
 
     it('should include planHtml when task has a plan', async () => {

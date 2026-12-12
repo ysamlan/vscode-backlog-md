@@ -91,6 +91,11 @@ export const env = {
 // Workspace mock implementation
 export const workspace = {
   workspaceFolders: undefined as { uri: { fsPath: string }; name: string }[] | undefined,
+  getWorkspaceFolder: vi.fn((uri: { fsPath: string }) =>
+    workspace.workspaceFolders?.find(
+      (folder) => uri.fsPath === folder.uri.fsPath || uri.fsPath.startsWith(folder.uri.fsPath + '/')
+    )
+  ),
   getConfiguration: vi.fn(() => ({
     get: vi.fn(),
     update: vi.fn(),
