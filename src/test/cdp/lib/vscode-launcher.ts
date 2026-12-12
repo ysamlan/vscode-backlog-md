@@ -49,9 +49,24 @@ function requiredVsCodeVersion(): string {
   return raw.replace(/^[^0-9]*/, '').trim();
 }
 
+/**
+ * Executable names inside a macOS `.app` bundle's `Contents/MacOS/`. VS Code
+ * renamed the binary from `Electron` to `Code` (seen in 1.150); accept either.
+ */
+const MAC_BINARY_NAMES = ['Code', 'Electron'];
+
+/** Return the VS Code executable in a macOS `Contents/MacOS` dir, or null. */
+export function findMacAppBinary(macOsDir: string): string | null {
+  for (const name of MAC_BINARY_NAMES) {
+    const candidate = path.join(macOsDir, name);
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
 /** Read the version string out of an extracted VS Code app bundle. */
 function readVsCodeBinaryVersion(binaryPath: string): string | null {
-  // macOS: .../Contents/MacOS/Electron — package.json is at Contents/Resources/app/package.json.
+  // macOS: .../Contents/MacOS/Code (or Electron) — package.json is at Contents/Resources/app/package.json.
   // Linux: .../VSCode-linux-x64/code — package.json is at VSCode-linux-x64/resources/app/package.json.
   const candidates = [
     path.join(path.dirname(binaryPath), '..', 'Resources', 'app', 'package.json'),
@@ -179,9 +194,10 @@ function downloadMacVsCode(): string {
   });
   fs.rmSync(tmpArchive, { force: true });
 
-  const newBin = path.join(extractTo, 'Visual Studio Code.app/Contents/MacOS/Electron');
-  if (!fs.existsSync(newBin)) {
-    throw new Error(`mac download produced no binary at ${newBin}`);
+  const macOsDir = path.join(extractTo, 'Visual Studio Code.app/Contents/MacOS');
+  const newBin = findMacAppBinary(macOsDir);
+  if (!newBin) {
+    throw new Error(`mac download produced no binary in ${macOsDir}`);
   }
   const newVersion = readVsCodeBinaryVersion(newBin) ?? 'unknown';
   console.log(`[vscode-launcher] fresh VS Code ${newVersion} installed at ${newBin}`);
@@ -194,11 +210,10 @@ export function findVsCodeBinary(): string {
   const isLinux = process.platform === 'linux';
 
   if (isMac) {
-    const macBin = path.join(
-      PROJECT_ROOT,
-      '.vscode-test/Visual Studio Code.app/Contents/MacOS/Electron'
+    const macBin = findMacAppBinary(
+      path.join(PROJECT_ROOT, '.vscode-test/Visual Studio Code.app/Contents/MacOS')
     );
-    if (fs.existsSync(macBin)) return macBin;
+    if (macBin) return macBin;
     // No managed binary yet — provision one (the Homebrew `code` shim is
     // unreliable for an isolated --remote-debugging-port launch).
     return downloadMacVsCode();
@@ -214,8 +229,8 @@ export function findVsCodeBinary(): string {
     const systemCode = execSync('which code', { encoding: 'utf-8' }).trim();
     const resolved = fs.realpathSync(systemCode);
     if (isMac) {
-      const electronBin = path.join(path.dirname(resolved), '..', 'MacOS', 'Electron');
-      if (fs.existsSync(electronBin)) return electronBin;
+      const appBin = findMacAppBinary(path.join(path.dirname(resolved), '..', 'MacOS'));
+      if (appBin) return appBin;
     }
     return resolved;
   } catch {

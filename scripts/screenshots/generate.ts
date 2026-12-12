@@ -41,6 +41,7 @@ import {
   clearWebviewSessionCache,
   getWebviewTextContent,
 } from '../../src/test/cdp/lib/webview-helpers';
+import { findMacAppBinary } from '../../src/test/cdp/lib/vscode-launcher';
 
 // --- Configuration ---
 
@@ -114,11 +115,10 @@ function findVsCodeBinary(): string {
   // Check for local .vscode-test installation (platform-aware to avoid
   // picking up cross-platform binaries in shared devcontainer mounts)
   if (isMac) {
-    const macBin = path.join(
-      PROJECT_ROOT,
-      '.vscode-test/Visual Studio Code.app/Contents/MacOS/Electron'
+    const macBin = findMacAppBinary(
+      path.join(PROJECT_ROOT, '.vscode-test/Visual Studio Code.app/Contents/MacOS')
     );
-    if (fs.existsSync(macBin)) return macBin;
+    if (macBin) return macBin;
   }
 
   if (isLinux) {
@@ -131,8 +131,8 @@ function findVsCodeBinary(): string {
     const systemCode = execSync('which code', { encoding: 'utf-8' }).trim();
     const resolved = fs.realpathSync(systemCode);
     if (isMac) {
-      const electronBin = path.join(path.dirname(resolved), '..', 'MacOS', 'Electron');
-      if (fs.existsSync(electronBin)) return electronBin;
+      const appBin = findMacAppBinary(path.join(path.dirname(resolved), '..', 'MacOS'));
+      if (appBin) return appBin;
     }
     return resolved;
   } catch {
