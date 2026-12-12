@@ -82,23 +82,18 @@ export class BacklogCli {
       'Cross-branch task features require the backlog CLI. ' +
       'Showing local tasks only. Install backlog CLI or set checkActiveBranches: false in config.';
 
-    vscode.window
-      .showWarningMessage(message, 'Learn More', 'Dismiss')
-      .then((selection) => {
-        if (selection === 'Learn More') {
-          vscode.env.openExternal(vscode.Uri.parse('https://github.com/MrLesk/Backlog.md'));
-        }
-      });
+    vscode.window.showWarningMessage(message, 'Learn More', 'Dismiss').then((selection) => {
+      if (selection === 'Learn More') {
+        vscode.env.openExternal(vscode.Uri.parse('https://github.com/MrLesk/Backlog.md'));
+      }
+    });
   }
 
   /**
    * Create a status bar item showing the current data source mode
    */
   static createStatusBarItem(): vscode.StatusBarItem {
-    const statusBarItem = vscode.window.createStatusBarItem(
-      vscode.StatusBarAlignment.Right,
-      100
-    );
+    const statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
     statusBarItem.name = 'Backlog Data Source';
     return statusBarItem;
   }

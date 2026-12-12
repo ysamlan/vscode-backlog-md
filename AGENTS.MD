@@ -268,6 +268,7 @@ onStatusChange: './scripts/notify.sh' # string (optional, per-task callback)
 
 Task body uses markdown headers with HTML comment markers for machine-readable boundaries:
 
+<!-- prettier-ignore-start -->
 ```markdown
 ## Description
 
@@ -317,6 +318,7 @@ Completed with approach Z.
 
 <!-- SECTION:FINAL_SUMMARY:END -->
 ```
+<!-- prettier-ignore-end -->
 
 **Marker formats:**
 
