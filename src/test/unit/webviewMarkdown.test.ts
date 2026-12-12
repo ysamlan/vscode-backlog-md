@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as vscode from 'vscode';
-import { createMarkdownRenderer } from '../../providers/webviewMarkdown';
+import { createMarkdownRenderer, getWebviewResourceRoots } from '../../providers/webviewMarkdown';
 import { workspace as mockWorkspace } from '../mocks/vscode';
 import { ContentDetailProvider } from '../../providers/ContentDetailProvider';
 import { BacklogParser } from '../../core/BacklogParser';
@@ -32,24 +32,59 @@ describe('webview Markdown images', () => {
     vi.restoreAllMocks();
   });
 
-  it('resolves the reported task-relative path and permits workspace resources', async () => {
-    const render = createMarkdownRenderer(webview, extensionUri, '/repo/backlog/tasks/task-9.md');
+  it('resolves the reported task-relative path without touching webview options', async () => {
+    const render = createMarkdownRenderer(
+      webview,
+      '/repo/backlog/tasks/task-9.md',
+      '/repo/backlog'
+    );
     const html = await render('![Mockup](../assets/TASK-9-assistant-mockup.png)');
     expect(html).toContain(
       'src="https://webview.test/repo/backlog/assets/TASK-9-assistant-mockup.png"'
     );
-    expect(webview.options).toEqual({
-      enableScripts: true,
-      localResourceRoots: [extensionUri, vscode.Uri.file('/repo'), vscode.Uri.file('/other')],
-    });
+    // Changing webview.options makes VS Code reload the webview, so rendering must never do it.
+    expect(webview.options).toEqual({ enableScripts: true });
+  });
+
+  it('resolves upstream Backlog.md asset paths against the backlog root', async () => {
+    for (const filePath of [
+      '/repo/backlog/tasks/task-1.md',
+      '/repo/backlog/docs/guides/doc-1.md',
+      '/repo/backlog/archive/tasks/task-2.md',
+    ]) {
+      const render = createMarkdownRenderer(webview, filePath, '/repo/backlog');
+      for (const src of ['assets/shot%201.png', './assets/shot%201.png', '/assets/shot%201.png']) {
+        expect(await render(`![image](${src})`)).toContain(
+          'src="https://webview.test/repo/backlog/assets/shot%201.png"'
+        );
+      }
+    }
+  });
+
+  it('resolves other root-relative paths from the workspace folder holding the file', async () => {
+    const render = createMarkdownRenderer(
+      webview,
+      '/other/backlog/tasks/task.md',
+      '/other/backlog'
+    );
+    expect(await render('![image](/docs/arch.png)')).toContain(
+      'src="https://webview.test/other/docs/arch.png"'
+    );
+  });
+
+  it('falls back to the filesystem for root-relative paths outside any workspace folder', async () => {
+    const render = createMarkdownRenderer(webview, '/elsewhere/backlog/tasks/task.md');
+    expect(await render('![image](/docs/arch.png)')).toContain(
+      'src="https://webview.test/docs/arch.png"'
+    );
   });
 
   it('handles encoded filenames, file URIs, absolute paths and SVG fragments', async () => {
-    const render = createMarkdownRenderer(webview, extensionUri, '/repo/backlog/tasks/task.md');
+    const render = createMarkdownRenderer(webview, '/repo/backlog/tasks/task.md', '/repo/backlog');
     for (const src of [
       '../assets/a%20b.svg#diagram',
       'file:///repo/backlog/assets/a%20b.svg#diagram',
-      '/repo/backlog/assets/a%20b.svg#diagram',
+      '/backlog/assets/a%20b.svg#diagram',
     ]) {
       expect(await render(`![image](${src})`)).toContain(
         'src="https://webview.test/repo/backlog/assets/a%20b.svg#diagram"'
@@ -58,7 +93,7 @@ describe('webview Markdown images', () => {
   });
 
   it('preserves remote and data images', async () => {
-    const render = createMarkdownRenderer(webview, extensionUri, '/repo/backlog/tasks/task.md');
+    const render = createMarkdownRenderer(webview, '/repo/backlog/tasks/task.md', '/repo/backlog');
     for (const src of ['https://example.com/image.png', 'data:image/png;base64,AAAA']) {
       expect(await render(`![image](${src})`)).toContain(`src="${src}"`);
     }
@@ -69,26 +104,32 @@ describe('webview Markdown images', () => {
   });
 
   it('uses the new source directory when switching tasks', async () => {
-    const first = createMarkdownRenderer(webview, extensionUri, '/repo/backlog/tasks/task.md');
-    const second = createMarkdownRenderer(webview, extensionUri, '/other/backlog/drafts/draft.md');
-    expect(await first('![image](../assets/image.png)')).toContain(
-      '/repo/backlog/assets/image.png'
+    const first = createMarkdownRenderer(webview, '/repo/backlog/tasks/task.md');
+    const second = createMarkdownRenderer(webview, '/other/backlog/drafts/draft.md');
+    expect(await first('![image](../images/image.png)')).toContain(
+      '/repo/backlog/images/image.png'
     );
-    expect(await second('![image](../assets/image.png)')).toContain(
-      '/other/backlog/assets/image.png'
+    expect(await second('![image](../images/image.png)')).toContain(
+      '/other/backlog/images/image.png'
     );
   });
 
-  it('does not grant filesystem access outside open workspaces', async () => {
+  it('allows the extension and open workspace folders as resource roots', () => {
+    expect(getWebviewResourceRoots(extensionUri)).toEqual([
+      extensionUri,
+      vscode.Uri.file('/repo'),
+      vscode.Uri.file('/other'),
+    ]);
+  });
+
+  it('does not grant filesystem access outside open workspaces', () => {
     mockWorkspace.workspaceFolders = undefined;
-    const render = createMarkdownRenderer(webview, extensionUri, '/repo/backlog/tasks/task.md');
-    await render('![image](../../../../outside.png)');
-    expect(webview.options.localResourceRoots).toEqual([extensionUri]);
+    expect(getWebviewResourceRoots(extensionUri)).toEqual([extensionUri]);
   });
 
   it('reports malformed image paths without breaking the remaining Markdown', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const render = createMarkdownRenderer(webview, extensionUri, '/repo/backlog/tasks/task.md');
+    const render = createMarkdownRenderer(webview, '/repo/backlog/tasks/task.md');
     expect(await render('![image](bad%XX.png)\n\n**text**')).toContain('<strong>text</strong>');
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining('Invalid Markdown image path'),
@@ -146,5 +187,14 @@ describe('webview Markdown images', () => {
     );
     expect(webview.html).toContain('img-src test-csp https: data:;');
     expect(webview.html).toContain("default-src 'none';");
+    expect(vscode.window.createWebviewPanel).toHaveBeenCalledWith(
+      'backlog.contentDetail',
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({
+        localResourceRoots: [extensionUri, vscode.Uri.file('/repo'), vscode.Uri.file('/other')],
+      })
+    );
+    expect(webview.options).toEqual({ enableScripts: true });
   });
 });

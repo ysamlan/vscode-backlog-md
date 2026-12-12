@@ -102,8 +102,8 @@ export class TaskPreviewViewProvider extends BaseViewProvider {
     const statuses = await this.parser.getStatuses();
     const parseMarkdown = createMarkdownRenderer(
       this._view.webview,
-      this.extensionUri,
-      taskWithBlocks.filePath
+      taskWithBlocks.filePath,
+      this.parser.getBacklogPath()
     );
     const descriptionHtml = taskWithBlocks.description
       ? await parseMarkdown(taskWithBlocks.description)

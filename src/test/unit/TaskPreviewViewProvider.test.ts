@@ -38,6 +38,7 @@ describe('TaskPreviewViewProvider', () => {
       getTasks: vi.fn().mockResolvedValue([]),
       getTasksWithCrossBranch: vi.fn().mockResolvedValue([]),
       getStatuses: vi.fn().mockResolvedValue(['To Do', 'In Progress', 'Done']),
+      getBacklogPath: vi.fn().mockReturnValue('/repo/backlog'),
     } as unknown as BacklogParser;
 
     webview = {
@@ -121,6 +122,29 @@ describe('TaskPreviewViewProvider', () => {
         ),
       })
     );
+  });
+
+  it('allows workspace folders as resource roots when the view is resolved', async () => {
+    const workspace = vscode.workspace as { workspaceFolders?: unknown };
+    workspace.workspaceFolders = [{ uri: vscode.Uri.file('/repo'), name: 'repo' }];
+    try {
+      const provider = new TaskPreviewViewProvider(extensionUri, parser);
+      provider.resolveWebviewView(
+        webviewView as unknown as vscode.WebviewView,
+        {} as vscode.WebviewViewResolveContext,
+        {} as vscode.CancellationToken
+      );
+      const optionsAfterResolve = webview.options;
+      expect(optionsAfterResolve).toEqual({
+        enableScripts: true,
+        localResourceRoots: [extensionUri, vscode.Uri.file('/repo')],
+      });
+      await provider.selectTask({ taskId: 'TASK-1' });
+      // Changing webview.options reloads the webview, so rendering must leave it alone.
+      expect(webview.options).toBe(optionsAfterResolve);
+    } finally {
+      workspace.workspaceFolders = undefined;
+    }
   });
 
   it('forwards openTask messages from preview to backlog.openTaskDetail command', async () => {
