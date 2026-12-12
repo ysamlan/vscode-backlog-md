@@ -206,7 +206,7 @@
     "licenses:check": "bash scripts/check-licenses.sh",
     "depcheck": "depcheck",
     "ci": "bun run check:engines && bun run lint && bun run typecheck && bun run depcheck && bun run licenses:check && bun run test && bun run build && bun run test:playwright && bun run test:cdp && bun run test:e2e",
-    "update:actions": "bunx actions-up@v1.12.0 --min-age 7",
+    "update:actions": "bunx actions-up@v2.1.0 --min-age 7",
     "screenshots": "bash scripts/screenshots/run.sh",
     "screenshots:validate": "bun scripts/screenshots/validate.ts",
     "release": "release-it",
