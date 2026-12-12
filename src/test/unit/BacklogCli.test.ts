@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as vscode from 'vscode';
 import { BacklogCli } from '../../core/BacklogCli';
 
-// vscode mock is provided via vitest.config.ts alias
+// vscode mock is provided via vitest.config.mts alias
 
 // Use vi.hoisted to ensure mock function is created before vi.mock runs
 const { mockExecAsync } = vi.hoisted(() => ({

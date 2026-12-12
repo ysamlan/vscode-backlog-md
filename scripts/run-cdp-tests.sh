@@ -8,7 +8,7 @@
 
 set -e
 
-CMD="vitest run --config vitest.cdp.config.ts"
+CMD="vitest run --config vitest.cdp.config.mts"
 
 # Check if we need xvfb:
 # - Not on macOS (darwin) - macOS doesn't use X11

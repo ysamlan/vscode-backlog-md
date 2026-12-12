@@ -41,7 +41,7 @@ export default defineConfig({
 
   // Web server configuration - serves the webview test pages
   webServer: {
-    // Use vite.config.ts which serves e2e/webview-fixtures with compiled Svelte bundles
+    // Use vite.config.mts which serves e2e/webview-fixtures with compiled Svelte bundles
     command: 'bun run vite',
     url: 'http://localhost:5173',
     reuseExistingServer: !process.env.CI,

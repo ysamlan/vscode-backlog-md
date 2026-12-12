@@ -6,7 +6,7 @@ export default defineConfig({
     include: ['src/test/unit/**/*.test.ts'],
     globals: true,
     alias: {
-      vscode: path.resolve(__dirname, 'src/test/mocks/vscode.ts'),
+      vscode: path.resolve(import.meta.dirname, 'src/test/mocks/vscode.ts'),
     },
   },
 });

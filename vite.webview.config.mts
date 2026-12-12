@@ -30,12 +30,12 @@ export default defineConfig({
   build: {
     outDir: 'dist/webview',
     emptyOutDir: false, // Don't delete styles.css from Tailwind
-    rollupOptions: {
+    rolldownOptions: {
       input: {
-        tasks: resolve(__dirname, 'src/webview/entries/tasks.ts'),
-        'task-preview': resolve(__dirname, 'src/webview/entries/task-preview.ts'),
-        'task-detail': resolve(__dirname, 'src/webview/entries/task-detail.ts'),
-        'content-detail': resolve(__dirname, 'src/webview/entries/content-detail.ts'),
+        tasks: resolve(import.meta.dirname, 'src/webview/entries/tasks.ts'),
+        'task-preview': resolve(import.meta.dirname, 'src/webview/entries/task-preview.ts'),
+        'task-detail': resolve(import.meta.dirname, 'src/webview/entries/task-detail.ts'),
+        'content-detail': resolve(import.meta.dirname, 'src/webview/entries/content-detail.ts'),
       },
       output: {
         // Output as [name].js (e.g., tasks.js, dashboard.js)
@@ -61,7 +61,7 @@ export default defineConfig({
   resolve: {
     alias: {
       // Allow imports from src/core types
-      '@core': resolve(__dirname, 'src/core'),
+      '@core': resolve(import.meta.dirname, 'src/core'),
     },
   },
 });
