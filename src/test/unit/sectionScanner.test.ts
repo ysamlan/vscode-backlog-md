@@ -147,6 +147,30 @@ describe('scanSections', () => {
     expect(shown(body, 'acceptanceCriteria')).toContain('- [ ] #2 Two');
   });
 
+  it('scans many unmatched markers of alternating families quickly', () => {
+    const lines = Array.from({ length: 400 }, (_, i) =>
+      i % 2 ? '<!-- AC:BEGIN -->' : '<!-- DOD:BEGIN -->'
+    );
+    const started = Date.now();
+    const sections = scanSections(`## Description\n\n${lines.join('\n')}\n\n## Final Summary\n`);
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(sections.map((s) => s.key)).toEqual(['description', 'finalSummary']);
+  });
+
+  it('keeps a comment that quotes a BEGIN closed at its own END', () => {
+    const body =
+      '## Comments\n\n<!-- COMMENTS:BEGIN -->\nQuoting:\n<!-- AC:BEGIN -->\n<!-- COMMENTS:END -->\n\n## Implementation Notes\n\n```\n<!-- AC:END -->\n```\n\n## Final Summary\n\nDone.\n';
+    const sections = scanSections(body);
+    expect(sections.map((s) => s.key)).toEqual(['comments', 'implementationNotes', 'finalSummary']);
+    expect(sections[0].marked).toBeDefined();
+  });
+
+  it('lets an ordered item numbered other than 1 continue a paragraph, not open a list', () => {
+    const body =
+      '## Description\n\nFirst sentence.\n2. second sentence\n\n   ## Implementation Notes\n\nNotes.\n';
+    expect(scanSections(body).map((s) => s.key)).toEqual(['description', 'implementationNotes']);
+  });
+
   it('hides markers and headings inside another block, such as a comment', () => {
     const body =
       '## Comments\n\n<!-- COMMENTS:BEGIN -->\n<!-- AC:BEGIN -->\n## Acceptance Criteria\n<!-- AC:END -->\n<!-- COMMENTS:END -->\n';
@@ -325,6 +349,41 @@ describe('the parser and writer read the same sections', () => {
     await writer.updateTask('TASK-9', { description: task?.description }, parser);
 
     expect(fs.readFileSync(filePath, 'utf-8')).toBe(content);
+  });
+
+  it('refuses to wrap a checklist whose kept text has its own marker line', async () => {
+    const content = `${FRONTMATTER}\n## Acceptance Criteria\n\n\`\`\`\n<!-- AC:END -->\n\`\`\`\n\n- [ ] #1 One\n\n## Final Summary\n\nDone.\n`;
+    const filePath = writeFile('tasks/task-9 - Sections.md', content);
+    expect((await parser.getTask('TASK-9'))?.acceptanceCriteria.map((i) => i.text)).toEqual([
+      'One',
+    ]);
+
+    await expect(
+      writer.updateTask('TASK-9', { acceptanceCriteria: '- [x] #1 One' } as never, parser)
+    ).rejects.toThrow('reserved marker line "<!-- AC:END -->"');
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(content);
+  });
+
+  it('keeps a # heading title that a section edit puts inside markers', async () => {
+    const filePath = writeFile(
+      'tasks/task-9 - Sections.md',
+      '---\nid: TASK-9\nstatus: To Do\n---\n\n## Description\n\n# Inner title\n\nBody.\n'
+    );
+    const before = await parser.getTask('TASK-9');
+    expect(before?.title).toBe('Inner title');
+
+    await writer.updateTask('TASK-9', { description: '# Inner title\n\nBody, edited.' }, parser);
+
+    expect(fs.readFileSync(filePath, 'utf-8')).toContain('\ntitle: Inner title\n');
+    expect((await parser.getTask('TASK-9'))?.title).toBe('Inner title');
+  });
+
+  it('reads a CRLF legacy section without a leading blank line', async () => {
+    writeFile(
+      'tasks/task-9 - Sections.md',
+      `${FRONTMATTER}\n## Description\n\nHello\n`.replace(/\n/g, '\r\n')
+    );
+    expect((await parser.getTask('TASK-9'))?.description).toBe('Hello');
   });
 
   it('neither reads nor replaces a heading that only contains a section name', async () => {

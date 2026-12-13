@@ -4,7 +4,7 @@ title: Share one section scanner between the task parser and writer
 status: Done
 assignee: []
 created_date: '2026-12-13T16:33:00Z'
-updated_date: '2026-12-13T20:34:00Z'
+updated_date: '2026-12-13T20:40:00Z'
 labels: []
 dependencies:
   - TASK-167.5
@@ -89,6 +89,14 @@ Review history:
 - Follow-ups filed: TASK-175 (milestone description edits delete the rest of the file) and TASK-176 (the toggle regex misses items the parser shows).
 - Security review (the standard /security-review via subagent): no findings.
 - Checks: unit 1165 passed, lint and typecheck clean, CDP 12/12 passed (before the review fixes).
+
+Local Codex pass 3: 6 findings fixed.
+- P1: pass 2's recursive foreign-block skipping took exponential time on alternating unmatched markers (24 markers took 16 ms, and the time doubles about every 4 markers). Markers are now paired once per scan (`markerPairs`), and `blockEnd` honors a nested foreign block only while the enclosing block still closes; otherwise it falls back to same-family counting (`findSentinelBlocks`). That's polynomial at worst.
+- P2: the same fallback stops a comment quoting `<!-- AC:BEGIN -->` from swallowing the sections after it.
+- P2: a section edit whose text has the section's own marker as a whole line (outside foreign blocks) is refused, as upstream's assertSectionInputHasNoMarkerLines does, with upstream's message. One case is a legacy checklist whose kept fenced example would close the new block.
+- P2: when the frontmatter has no title and the body changes, the parsed title is written to the frontmatter, so a `# ` title that ends up inside new markers is kept.
+- P2: an ordered item numbered other than 1, or an empty item, no longer interrupts a top-level paragraph (CommonMark).
+- P3: CRLF leading blank lines are stripped from section text.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
@@ -102,5 +110,13 @@ Fixes the four gaps left from TASK-167.5:
 - `## ` lines inside list items
 - nested same-family markers, now depth-counted
 
-Also fixes: HTML comment lines in a section were hidden yet dropped on save; they are now shown. Repeated sections of one key were concatenated; now the one the writer edits is shown. The two kept divergences are documented in the module header and AGENTS.md: markers inside code fences are text, and the short Plan/Notes/Summary titles still count.
+Checklist edits now merge the submitted items into the section as upstream does, so prose and example blocks are kept. A section edit that would add its own marker line is refused, as upstream refuses it.
+
+Other fixes: HTML comment lines in sections are shown (they used to be hidden yet dropped on save), and repeated sections show the one the writer edits.
+
+Kept divergences, documented in the module header and AGENTS.md:
+- markers inside code fences are text
+- the short Plan/Notes/Summary titles count
+- a checklist's marker pair counts anywhere in its section
+- task section text keeps its first line's indentation
 <!-- SECTION:FINAL_SUMMARY:END -->

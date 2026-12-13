@@ -24,6 +24,7 @@ import {
   scanSections,
   sectionContent,
   sectionBodyRange,
+  sectionHeading,
   sectionMarkers,
   sectionText,
   withoutForeignBlocks,
@@ -947,6 +948,12 @@ export class BacklogWriter {
       updatedBody = this.updateStructuredSectionInBody(updatedBody, sectionKey, content);
     }
 
+    // A title read from a `# ` heading can end up inside a section the body edit marks (and so
+    // stop being read): keep it in the frontmatter, where upstream always has it
+    if (updatedBody !== body && !frontmatter.title && task.title) {
+      frontmatter.title = task.title;
+    }
+
     // As upstream (v1.48+), updated_date marks real edits: a reorder that only moves the
     // ordinal, or an edit that changes nothing, keeps the stored value (or its absence).
     if (this.updatedDateComparable(frontmatter, updatedBody) !== before) {
@@ -1394,8 +1401,18 @@ export class BacklogWriter {
     legacyGap: string,
     create: (markedText: string) => string
   ): string {
-    const section = findSection(scanSections(body), key);
     const { begin, end } = sectionMarkers(key);
+    // As upstream's assertSectionInputHasNoMarkerLines: the section's own marker as a whole
+    // line would close or nest its block on the next read
+    const reserved = withoutForeignBlocks(text, key)
+      .split('\n')
+      .find((line) => [begin, end].includes(line.trimEnd()));
+    if (reserved !== undefined) {
+      throw new Error(
+        `${sectionHeading(key)} content cannot contain the reserved marker line "${reserved.trimEnd()}". Indent it with a space to include it as literal text.`
+      );
+    }
+    const section = findSection(scanSections(body), key);
     if (section?.marked) {
       const { beginEnd, bodyEnd } = section.marked;
       return `${body.slice(0, beginEnd)}\n${text}\n${body.slice(bodyEnd)}`;
@@ -1423,8 +1440,7 @@ export class BacklogWriter {
     listType: 'acceptanceCriteria' | 'definitionOfDone',
     newContent: string
   ): string {
-    const heading =
-      listType === 'acceptanceCriteria' ? '## Acceptance Criteria' : '## Definition of Done';
+    const heading = `## ${sectionHeading(listType)}`;
     return BacklogWriter.replaceSectionText(
       body,
       listType,

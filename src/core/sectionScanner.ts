@@ -135,6 +135,9 @@ function createFenceTracker(): FenceTracker {
   let fence: { character: string; minLength: number; container: number } | undefined;
   let htmlBlock: HtmlBlock | undefined;
   const containers: number[] = [];
+  // Whether the last line was top-level paragraph text, which an ordered list item numbered
+  // other than 1, or an empty item, cannot interrupt (CommonMark)
+  let paragraph = false;
   const withinContainer = (indent: number) =>
     indent <= 3 || containers.some((base) => indent - base >= 0 && indent - base <= 3);
 
@@ -163,11 +166,25 @@ function createFenceTracker(): FenceTracker {
       if (htmlBlock.endRegex?.test(line)) htmlBlock = undefined;
       return true;
     }
-    if (line.trim() === '') return false;
+    if (line.trim() === '') {
+      paragraph = false;
+      return false;
+    }
     const indent = leadingSpaces(line);
     while ((containers[containers.length - 1] ?? 0) > indent) containers.pop();
     // `- - -` and `* * *` are thematic breaks, not list items (CommonMark)
-    const item = THEMATIC_BREAK.test(line) ? null : LIST_ITEM_MARKER.exec(line);
+    let item = THEMATIC_BREAK.test(line) ? null : LIST_ITEM_MARKER.exec(line);
+    const continuesParagraph =
+      item &&
+      paragraph &&
+      containers.length === 0 &&
+      ((/^\d/.test(item[2]) && Number.parseInt(item[2], 10) !== 1) || line.trim() === item[2]);
+    if (continuesParagraph) item = null;
+    paragraph =
+      !item &&
+      containers.length === 0 &&
+      !THEMATIC_BREAK.test(line) &&
+      !/^ {0,3}(?:#{1,6}(?:[\t ]|$)|<|`{3}|~{3})/.test(line);
     if (item) {
       const column = listContentColumn(item);
       containers.push(column);
@@ -186,6 +203,7 @@ function createFenceTracker(): FenceTracker {
     fence = undefined;
     htmlBlock = undefined;
     containers.length = 0;
+    paragraph = false;
   };
   track.listColumn = () => containers[containers.length - 1] ?? 0;
   return track;
@@ -205,20 +223,54 @@ export type SectionKey =
   | 'consequences'
   | 'alternatives';
 
-/** Each section's heading titles and the marker family of its marked body. */
-const SECTION_DEFINITIONS: Record<SectionKey, { title: RegExp; family: string }> = {
-  description: { title: /^description$/i, family: 'SECTION:DESCRIPTION' },
-  acceptanceCriteria: { title: /^acceptance criteria$/i, family: 'AC' },
-  definitionOfDone: { title: /^definition of done$/i, family: 'DOD' },
-  implementationPlan: { title: /^(?:implementation )?plan$/i, family: 'SECTION:PLAN' },
-  implementationNotes: { title: /^(?:implementation )?notes$/i, family: 'SECTION:NOTES' },
-  finalSummary: { title: /^(?:final )?summary$/i, family: 'SECTION:FINAL_SUMMARY' },
-  comments: { title: /^comments$/i, family: 'COMMENTS' },
-  context: { title: /^context$/i, family: 'SECTION:CONTEXT' },
-  decision: { title: /^decision$/i, family: 'SECTION:DECISION' },
-  consequences: { title: /^consequences$/i, family: 'SECTION:CONSEQUENCES' },
-  alternatives: { title: /^alternatives$/i, family: 'SECTION:ALTERNATIVES' },
-};
+/** Each section's written heading, the heading titles it is read from, and its marker family. */
+const SECTION_DEFINITIONS: Record<SectionKey, { heading: string; title: RegExp; family: string }> =
+  {
+    description: { heading: 'Description', title: /^description$/i, family: 'SECTION:DESCRIPTION' },
+    acceptanceCriteria: {
+      heading: 'Acceptance Criteria',
+      title: /^acceptance criteria$/i,
+      family: 'AC',
+    },
+    definitionOfDone: {
+      heading: 'Definition of Done',
+      title: /^definition of done$/i,
+      family: 'DOD',
+    },
+    implementationPlan: {
+      heading: 'Implementation Plan',
+      title: /^(?:implementation )?plan$/i,
+      family: 'SECTION:PLAN',
+    },
+    implementationNotes: {
+      heading: 'Implementation Notes',
+      title: /^(?:implementation )?notes$/i,
+      family: 'SECTION:NOTES',
+    },
+    finalSummary: {
+      heading: 'Final Summary',
+      title: /^(?:final )?summary$/i,
+      family: 'SECTION:FINAL_SUMMARY',
+    },
+    comments: { heading: 'Comments', title: /^comments$/i, family: 'COMMENTS' },
+    context: { heading: 'Context', title: /^context$/i, family: 'SECTION:CONTEXT' },
+    decision: { heading: 'Decision', title: /^decision$/i, family: 'SECTION:DECISION' },
+    consequences: {
+      heading: 'Consequences',
+      title: /^consequences$/i,
+      family: 'SECTION:CONSEQUENCES',
+    },
+    alternatives: {
+      heading: 'Alternatives',
+      title: /^alternatives$/i,
+      family: 'SECTION:ALTERNATIVES',
+    },
+  };
+
+/** The heading title upstream writes for a section. */
+export function sectionHeading(key: SectionKey): string {
+  return SECTION_DEFINITIONS[key].heading;
+}
 
 const SECTION_KEYS = Object.keys(SECTION_DEFINITIONS) as SectionKey[];
 
@@ -248,27 +300,55 @@ export interface BodySection {
 }
 
 /**
- * The line where the block a BEGIN marker at `from` opens is closed: the END of its family
- * at depth zero, counting nested BEGIN/END pairs of the same family and skipping other
- * families' blocks. -1 when none closes it,
- * so a BEGIN with no END is text and never hides the sections after it.
+ * Pairs a body's marker lines, built once per scan so every lookup costs one bounded walk.
+ * `rawEnd` maps each BEGIN line to the END of its family at depth zero counting only that
+ * family (upstream's findSentinelBlocks), or -1 when none closes it.
  */
-function matchingEndLine(lines: readonly string[], from: number, family: string): number {
+function markerPairs(lines: readonly string[]): {
+  markers: Array<RegExpMatchArray | null>;
+  rawEnd: Map<number, number>;
+} {
+  const markers = lines.map((line) => line.trimEnd().match(BLOCK_MARKER_PATTERN));
+  const rawEnd = new Map<number, number>();
+  const open = new Map<string, number[]>();
+  markers.forEach((marker, i) => {
+    if (!marker) return;
+    const stack = open.get(marker[1]) ?? [];
+    open.set(marker[1], stack);
+    if (marker[2] === 'BEGIN') {
+      stack.push(i);
+      rawEnd.set(i, -1);
+    } else if (stack.length > 0) {
+      rawEnd.set(stack.pop()!, i);
+    }
+  });
+  return { markers, rawEnd };
+}
+
+/**
+ * The line where the block a BEGIN marker at `from` opens is closed, or -1 when nothing closes
+ * it (it is text then, and hides nothing after it). Nested BEGIN/END pairs of its family are
+ * depth-counted. Another family's block inside is skipped whole, so an END quoted in it (an
+ * example) is its text, as upstream's resolveChecklistSentinels masks foreign blocks; but when
+ * skipping would leave this block unclosed, that inner BEGIN was itself quoted text (a comment
+ * quoting `<!-- AC:BEGIN -->`), and only this family's markers count.
+ */
+function blockEnd(pairs: ReturnType<typeof markerPairs>, from: number): number {
+  const { markers, rawEnd } = pairs;
+  const family = markers[from]![1];
   let depth = 1;
-  for (let i = from + 1; i < lines.length; i++) {
-    const marker = lines[i].trimEnd().match(BLOCK_MARKER_PATTERN);
+  for (let i = from + 1; i < markers.length; i++) {
+    const marker = markers[i];
     if (!marker) continue;
     if (marker[1] !== family) {
-      // Another family's block is skipped whole: an END quoted in it (an example) is its text,
-      // as upstream's resolveChecklistSentinels masks foreign blocks before pairing
-      const end = marker[2] === 'BEGIN' ? matchingEndLine(lines, i, marker[1]) : -1;
+      const end = marker[2] === 'BEGIN' ? (rawEnd.get(i) ?? -1) : -1;
       if (end !== -1) i = end;
       continue;
     }
     depth += marker[2] === 'BEGIN' ? 1 : -1;
     if (depth === 0) return i;
   }
-  return -1;
+  return rawEnd.get(from) ?? -1;
 }
 
 /** Checklist sections, whose editor shows only the items: see scanBody. */
@@ -295,6 +375,7 @@ export function scanBody(body: string): BodyScan {
   const sections: BodySection[] = [];
   let titleHeading: string | undefined;
   const lines = body.split('\n');
+  const pairs = markerPairs(lines);
   const inFence = createFenceTracker();
   // The section whose heading was the last non-blank line: its BEGIN marker may follow
   let awaitingMarker: BodySection | undefined;
@@ -308,8 +389,8 @@ export function scanBody(body: string): BodyScan {
       continue;
     }
     const fenced = inFence(line);
-    const marker = fenced ? null : text.match(BLOCK_MARKER_PATTERN);
-    const endLine = marker?.[2] === 'BEGIN' ? matchingEndLine(lines, i, marker[1]) : -1;
+    const marker = fenced ? null : pairs.markers[i];
+    const endLine = marker?.[2] === 'BEGIN' ? blockEnd(pairs, i) : -1;
     if (marker && endLine !== -1) {
       // The block owns its text up to the END line: skip it
       let endOffset = offset;
@@ -373,12 +454,12 @@ export function foreignBlockRanges(
 ): Array<{ start: number; end: number }> {
   const { family } = SECTION_DEFINITIONS[key];
   const lines = text.split('\n');
+  const pairs = markerPairs(lines);
   const ranges: Array<{ start: number; end: number }> = [];
   let offset = 0;
   for (let i = 0; i < lines.length; i++) {
-    const marker = lines[i].trimEnd().match(BLOCK_MARKER_PATTERN);
-    const endLine =
-      marker?.[2] === 'BEGIN' && marker[1] !== family ? matchingEndLine(lines, i, marker[1]) : -1;
+    const marker = pairs.markers[i];
+    const endLine = marker?.[2] === 'BEGIN' && marker[1] !== family ? blockEnd(pairs, i) : -1;
     if (endLine === -1) {
       offset += lines[i].length + 1;
       continue;
@@ -446,7 +527,7 @@ export function sectionText(
  * example from becoming a real marker when the text is saved back.
  */
 export function sectionContent(text: string): string {
-  return text.replace(/^(?:[ \t]*\n)+/, '').trimEnd();
+  return text.replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd();
 }
 
 /** A section's text without other families' blocks in it (see foreignBlockRanges). */
