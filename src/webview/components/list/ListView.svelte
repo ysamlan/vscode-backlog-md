@@ -2,6 +2,7 @@
   import {
     isReadOnlyTask,
     isTerminalStatus,
+    inStatusColumn,
     getReadOnlyTaskContext,
     type Task,
     type Milestone,
@@ -108,7 +109,7 @@
     if (!isDraftsView && !isArchivedView) {
       const filterStatus = getFilterStatus(currentFilter);
       if (filterStatus) {
-        filtered = filtered.filter((t) => t.status.toLowerCase() === filterStatus.toLowerCase());
+        filtered = filtered.filter((t) => inStatusColumn(t.status, filterStatus, statuses));
       } else if (currentFilter === 'not-done') {
         filtered = filtered.filter((t) => !isTerminalStatus(t.status, statuses));
       }
@@ -316,7 +317,7 @@
     if (
       !draggedTask ||
       !targetTask ||
-      draggedTask.status.toLowerCase() !== targetTask.status.toLowerCase() ||
+      !inStatusColumn(draggedTask.status, targetTask.status, statuses) ||
       isReadOnlyTask(draggedTask) ||
       isReadOnlyTask(targetTask)
     ) {
@@ -357,7 +358,7 @@
     if (
       !draggedTask ||
       !targetTask ||
-      draggedTask.status.toLowerCase() !== targetTask.status.toLowerCase() ||
+      !inStatusColumn(draggedTask.status, targetTask.status, statuses) ||
       isReadOnlyTask(draggedTask) ||
       isReadOnlyTask(targetTask)
     ) {
@@ -366,7 +367,7 @@
     }
 
     // Get tasks in the same status group (in current sorted order)
-    const statusGroup = sortedTasks.filter((t) => t.status.toLowerCase() === draggedTask.status.toLowerCase());
+    const statusGroup = sortedTasks.filter((t) => inStatusColumn(t.status, draggedTask.status, statuses));
 
     // Build card data for the status group
     const existingCards: CardData[] = statusGroup.map((t) => ({

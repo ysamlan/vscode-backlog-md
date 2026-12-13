@@ -119,6 +119,7 @@ describe('statuses config does not list', () => {
   it('trims configured statuses and ignores blank or non-text entries', () => {
     expect(effectiveStatuses(['Open', ' Released ', '', 3])).toEqual(['Open', 'Released']);
     expect(effectiveStatuses(['  '])).toEqual(['To Do', 'In Progress', 'Done']);
+    expect(effectiveStatuses(['Open', ' Open ', 'Released'])).toEqual(['Open', 'Released']);
   });
 });
 

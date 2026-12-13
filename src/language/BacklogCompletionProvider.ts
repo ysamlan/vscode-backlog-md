@@ -59,6 +59,8 @@ export class BacklogCompletionProvider implements vscode.CompletionItemProvider 
           if (yamlValue !== value) item.insertText = yamlValue;
           if (valueRange) {
             item.range = valueRange.range;
+            // Keep a space before a comment that directly follows the value
+            if (valueRange.beforeComment) item.insertText = `${yamlValue} `;
             // Filter against what is typed: the opening quote, if any, then the value
             item.filterText = `${valueRange.quote}${value}`;
           }
@@ -149,20 +151,33 @@ export class BacklogCompletionProvider implements vscode.CompletionItemProvider 
 function scalarValueRange(
   document: vscode.TextDocument,
   position: vscode.Position
-): { range: vscode.Range; quote: string } | undefined {
+): { range: vscode.Range; quote: string; beforeComment: boolean } | undefined {
   const text = document.lineAt(position.line).text;
   const colon = text.indexOf(':');
   if (colon === -1) return undefined;
   const rest = text.slice(colon + 1);
   const start = colon + 1 + (rest.length - rest.trimStart().length);
   const quote = text[start] === "'" || text[start] === '"' ? text[start] : '';
-  let end: number;
+  let end = text.trimEnd().length;
   if (quote) {
-    const close = text.indexOf(quote, start + 1);
-    end = close === -1 ? text.trimEnd().length : close + 1;
+    // The closing quote: '' inside single quotes and \" inside double quotes are escapes
+    for (let i = start + 1; i < text.length; i++) {
+      if (quote === '"' && text[i] === '\\') {
+        i++;
+      } else if (text[i] === quote) {
+        if (quote === "'" && text[i + 1] === "'") {
+          i++;
+        } else {
+          end = i + 1;
+          break;
+        }
+      }
+    }
+  } else if (text[start] === '#') {
+    end = start; // no value yet, only a comment
   } else {
     const comment = text.slice(start).search(/\s#/);
-    end = start + (comment === -1 ? text.slice(start).trimEnd().length : comment);
+    if (comment !== -1) end = start + comment;
   }
   end = Math.max(start, end);
   if (position.character < start || position.character > end) return undefined;
@@ -172,5 +187,6 @@ function scalarValueRange(
       new vscode.Position(position.line, end)
     ),
     quote,
+    beforeComment: text[end] === '#',
   };
 }

@@ -19,7 +19,7 @@ export function effectiveStatuses(
   const configured = Array.isArray(statuses)
     ? statuses.map((s) => (typeof s === 'string' ? s.trim() : '')).filter(Boolean)
     : [];
-  return configured.length > 0 ? configured : DEFAULT_STATUSES;
+  return configured.length > 0 ? [...new Set(configured)] : DEFAULT_STATUSES;
 }
 
 /**

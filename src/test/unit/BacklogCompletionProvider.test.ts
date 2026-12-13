@@ -137,6 +137,21 @@ describe('BacklogCompletionProvider', () => {
         filterText: 'high',
       });
       expect(await complete("priority: 'h'", 12)).toEqual({ range: [10, 13], filterText: "'high" });
+      // An escaped quote does not end the value
+      expect((await complete("priority: 'don''t: wait'", 12)).range).toEqual([10, 24]);
+    });
+
+    it('keeps a comment that directly follows an empty value', async () => {
+      const result = await provider.provideCompletionItems(
+        createMockTextDocument('---\npriority: # awaiting triage\n---\n') as never,
+        new Position(1, 10),
+        mockToken,
+        mockContext
+      );
+      const item = result!.items[0];
+      const range = item.range as { start: Position; end: Position };
+      expect([range.start.character, range.end.character]).toEqual([10, 10]);
+      expect(item.insertText).toBe('high ');
     });
 
     it('provides milestone completions', async () => {

@@ -931,12 +931,13 @@ export class TasksController {
     milestones: Array<{ name: string; total: number; done: number }>;
   } {
     // Build byStatus dynamically: start with all config statuses (preserving order)
-    const byStatus: Record<string, number> = {};
+    // Keyed by values from task files: no prototype, so `constructor` or `__proto__` count too
+    const byStatus: Record<string, number> = Object.create(null);
     for (const status of statuses) {
       byStatus[status] = 0;
     }
 
-    const byPriority: Record<string, number> = {};
+    const byPriority: Record<string, number> = Object.create(null);
     for (const priority of priorities) {
       byPriority[priority.value] = 0;
     }

@@ -1141,6 +1141,7 @@ describe('TasksViewProvider', () => {
         { ...baseTask, id: 'T-3', priority: 'p1' },
         { ...baseTask, id: 'T-4' },
         { ...baseTask, id: 'T-5', priority: 'none' },
+        { ...baseTask, id: 'T-6', priority: 'constructor' },
       ];
       // A configured priority named "None" is not the same as having no priority
       (mockParser.getPriorityOptions as Mock).mockResolvedValue(
@@ -1161,6 +1162,7 @@ describe('TasksViewProvider', () => {
         ['p1', 2],
         ['none', 1],
         ['urgent', 1],
+        ['constructor', 1],
       ]);
       expect(statsMessage.stats.noPriority).toBe(1);
     });
