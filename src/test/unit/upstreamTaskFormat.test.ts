@@ -850,3 +850,35 @@ describe('local Codex review follow-ups, round 7', () => {
     );
   });
 });
+
+describe('local Codex review follow-ups, round 9', () => {
+  it('refuses to rewrite a task with a tagged timestamp as a mapping key, leaving it alone', async () => {
+    const content =
+      '---\nid: TASK-1\ntitle: Keys\nstatus: To Do\nhistory:\n  !!timestamp 2026-01-01: reviewed\n---\n';
+    const filePath = writeFile('tasks/task-1 - Keys.md', content);
+    await expect(writer.updateTask('TASK-1', { status: 'Done' }, parser)).rejects.toThrow(
+      /could not be parsed/
+    );
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(content);
+  });
+
+  it('saves a description whose only change is indenting its first line', async () => {
+    const filePath = writeFile(
+      'tasks/task-1 - Indent.md',
+      '---\nid: TASK-1\ntitle: Indent\nstatus: To Do\n---\n\n## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\nexample\n<!-- SECTION:DESCRIPTION:END -->\n'
+    );
+    await writer.updateTask('TASK-1', { description: '    example' }, parser);
+    expect(fs.readFileSync(filePath, 'utf-8')).toContain(
+      '<!-- SECTION:DESCRIPTION:BEGIN -->\n    example\n<!-- SECTION:DESCRIPTION:END -->'
+    );
+  });
+
+  it('stamps updated_date when the assignee from a legacy assignees list is removed', async () => {
+    const filePath = writeFile(
+      'tasks/task-1 - Legacy.md',
+      "---\nid: TASK-1\ntitle: Legacy\nstatus: To Do\nassignees: [bob]\ncreated_date: '2026-01-15T09:00:00Z'\n---\n"
+    );
+    await writer.updateTask('TASK-1', { assignee: [] }, parser);
+    expect(frontmatterLine(fs.readFileSync(filePath, 'utf-8'), 'updated_date')).toMatch(ISO_UTC);
+  });
+});

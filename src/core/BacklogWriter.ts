@@ -129,6 +129,14 @@ function removeLinksTo(frontmatter: FrontmatterData, taskId: string, holderId: s
 }
 
 /**
+ * Section text without the blank lines around it, for telling whether a save changes it.
+ * Leading spaces on the first line stay: they can make it a code block.
+ */
+function sectionContent(text: string): string {
+  return text.replace(/^(?:[ \t]*\n)+/, '').trimEnd();
+}
+
+/**
  * A checklist's items as the parser reads them (upstream's model): whether checked, and the
  * text.
  */
@@ -866,7 +874,7 @@ export class BacklogWriter {
     let updatedBody = body;
     if (
       updates.description !== undefined &&
-      updates.description.trim() !== this.sectionText(body, 'description')
+      sectionContent(updates.description) !== this.sectionText(body, 'description')
     ) {
       updatedBody = this.updateDescriptionInBody(updatedBody, updates.description);
     }
@@ -885,7 +893,7 @@ export class BacklogWriter {
     ] as const) {
       const content = updates[sectionKey];
       if (content === undefined) continue;
-      if (content.trim() === this.sectionText(body, sectionKey)) continue;
+      if (sectionContent(content) === this.sectionText(body, sectionKey)) continue;
       updatedBody = this.updateStructuredSectionInBody(updatedBody, sectionKey, content);
     }
 
@@ -914,10 +922,12 @@ export class BacklogWriter {
     const canonical = this.canonicalFrontmatter(frontmatter, 'task');
     const owned = BacklogWriter.FORMAT.task.order
       .filter((key) => key !== 'ordinal' && key !== 'updated_date')
-      .map((key) => [
-        key,
-        BacklogWriter.TASK_LIST_FIELDS.has(key) ? listAsParsed(canonical[key]) : canonical[key],
-      ]);
+      .map((key) => {
+        // The parser falls back to a legacy `assignees` list when `assignee` is unset
+        const value =
+          key === 'assignee' ? canonical.assignee || frontmatter.assignees : canonical[key];
+        return [key, BacklogWriter.TASK_LIST_FIELDS.has(key) ? listAsParsed(value) : value];
+      });
     return JSON.stringify([owned, body]);
   }
 
@@ -1312,7 +1322,7 @@ export class BacklogWriter {
   }
 
   /**
-   * A text section's content, trimmed: everything between its markers, or, without markers,
+   * A text section's sectionContent: everything between its markers, or, without markers,
    * from its heading to the next heading (the range the update helpers replace); '' when the
    * section is absent.
    */
@@ -1328,12 +1338,12 @@ export class BacklogWriter {
     const beginIndex = body.indexOf(begin);
     const endIndex = body.indexOf(`<!-- SECTION:${markerId}:END -->`);
     if (beginIndex !== -1 && endIndex > beginIndex) {
-      return body.slice(beginIndex + begin.length, endIndex).trim();
+      return sectionContent(body.slice(beginIndex + begin.length, endIndex));
     }
     const header = body.match(headerVariants);
     if (!header || header.index === undefined) return '';
     const afterHeader = body.slice(header.index + header[0].length);
-    return afterHeader.slice(0, afterHeader.match(/^## /m)?.index).trim();
+    return sectionContent(afterHeader.slice(0, afterHeader.match(/^## /m)?.index));
   }
 
   /**

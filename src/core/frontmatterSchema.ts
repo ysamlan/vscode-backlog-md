@@ -27,6 +27,17 @@ export const FRONTMATTER_SCHEMA = yaml.CORE_SCHEMA.extend({
 /** A value written with an explicit `!!timestamp` tag, kept apart so the writer can find it. */
 export class TaggedTimestamp {
   constructor(readonly value: string) {}
+
+  // js-yaml turns a mapping key into a string, a plain object as '[object Object]'. Naming the
+  // class keeps it from counting as a plain object, so the key goes through toString, which
+  // fails the load: a tagged key can't be written back, so the file is refused, not changed.
+  get [Symbol.toStringTag](): string {
+    return 'TaggedTimestamp';
+  }
+
+  toString(): string {
+    throw new Error('A tagged timestamp used as a mapping key cannot be written back.');
+  }
 }
 
 /**
