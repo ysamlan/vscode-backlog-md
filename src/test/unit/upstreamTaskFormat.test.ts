@@ -547,3 +547,79 @@ describe('local Codex review follow-ups, round 2', () => {
     expect(() => normalizeDueDate('0099-02-29')).toThrow(/YYYY-MM-DD/);
   });
 });
+
+describe('local Codex review follow-ups, round 3', () => {
+  const checklistBody =
+    '\n## Acceptance Criteria\n<!-- AC:BEGIN -->\n- [ ] #1 First\n<!-- AC:END -->\n';
+
+  async function toggleAndParse(header: string) {
+    const filePath = writeFile('tasks/task-1 - Checklist.md', `${header}${checklistBody}`);
+    await writer.toggleChecklistItem('TASK-1', 'acceptanceCriteria', 1, parser);
+    parser.invalidateTaskCache(filePath);
+    const written = fs.readFileSync(filePath, 'utf-8');
+    return { written, task: await parser.getTask('TASK-1') };
+  }
+
+  it('keeps the YAML valid when updated_date is written with a quoted key', async () => {
+    const { written, task } = await toggleAndParse(
+      '---\nid: TASK-1\ntitle: Quoted\nstatus: To Do\n"updated_date": \'2026-01-15\'\n---\n'
+    );
+    expect(written.match(/updated_date/g)).toHaveLength(1);
+    expect(task?.title).toBe('Quoted');
+    expect(task?.updatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
+    expect(task?.acceptanceCriteria[0].checked).toBe(true);
+  });
+
+  it('keeps the YAML valid when updated_date is an anchor another field refers to', async () => {
+    const { task } = await toggleAndParse(
+      "---\nid: TASK-1\ntitle: Anchored\nstatus: To Do\nupdated_date: &u '2026-01-15T00:00:00Z'\nreviewed: *u\n---\n"
+    );
+    expect(task?.title).toBe('Anchored');
+    expect(task?.acceptanceCriteria[0].checked).toBe(true);
+  });
+
+  it('stamps updated_date in a file that starts with a byte-order mark, keeping the mark', async () => {
+    const { written, task } = await toggleAndParse(
+      "﻿---\nid: TASK-1\ntitle: Bom\nstatus: To Do\ncreated_date: '2026-01-15 09:00'\n---\n"
+    );
+    expect(written.startsWith('﻿---\n')).toBe(true);
+    expect(frontmatterLine(written, 'created_date')).toBe("'2026-01-15T09:00:00Z'");
+    expect(frontmatterLine(written, 'updated_date')).toMatch(ISO_UTC);
+    expect(task?.acceptanceCriteria[0].checked).toBe(true);
+  });
+
+  it('refuses to rewrite metadata with explicit tags it cannot write back, leaving the file alone', async () => {
+    for (const custom of [
+      'external: !!timestamp 2026-11-20T23:18:43Z',
+      'external: !!set {a: null}',
+    ]) {
+      const content = `---\nid: TASK-1\ntitle: Tagged\nstatus: To Do\n${custom}\n---\n`;
+      const filePath = writeFile('tasks/task-1 - Tagged.md', content);
+      parser.invalidateTaskCache(filePath);
+      await expect(writer.updateTask('TASK-1', { ordinal: 5 }, parser)).rejects.toThrow(
+        /could not be parsed/
+      );
+      expect(fs.readFileSync(filePath, 'utf-8')).toBe(content);
+    }
+  });
+
+  it('keeps empty and null metadata the record kind does not own', async () => {
+    const taskPath = writeFile(
+      'tasks/task-1 - Custom.md',
+      "---\nid: TASK-1\ntitle: Custom\nstatus: To Do\nassignee: []\ncreated_date: '2026-01-15T09:00:00Z'\ndependencies: []\nsuperseded_by: []\nexternal_id: null\n---\n"
+    );
+    await writer.updateTask('TASK-1', { title: 'Renamed' }, parser);
+    const task = fs.readFileSync(taskPath, 'utf-8');
+    expect(task).toContain('superseded_by: []\n');
+    expect(task).toContain('external_id: null\n');
+
+    const docPath = writeFile(
+      'docs/doc-3 - Spec.md',
+      "---\nid: doc-3\ntitle: Spec\ntype: guide\ncreated_date: '2026-11-20T23:18:43Z'\nproject: ''\nmodified_files: []\n---\nBody\n"
+    );
+    await writer.updateDocument('DOC-3', { title: 'Spec 2' }, parser);
+    const doc = fs.readFileSync(docPath, 'utf-8');
+    expect(doc).toContain("project: ''\n");
+    expect(doc).toContain('modified_files: []\n');
+  });
+});

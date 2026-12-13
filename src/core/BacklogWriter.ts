@@ -14,7 +14,8 @@ import {
 } from './types';
 import { ARCHIVED_TASK_FOLDERS, BacklogParser } from './BacklogParser';
 import { formatUtcTimestamp, normalizeDueDate, normalizeStoredTimestamp } from './utcTimestamp';
-import { FRONTMATTER_SCHEMA } from './frontmatterSchema';
+import { REWRITE_SCHEMA, hasForeignTimestampTag } from './frontmatterSchema';
+import { isDeepStrictEqual } from 'util';
 
 /**
  * Compute an MD5 hash of file content for conflict detection
@@ -1449,12 +1450,20 @@ export class BacklogWriter {
       : content.replace(regex, toggle);
     if (toggled === content) return;
 
-    // Only the checkbox and the timestamps change: the rest of the file stays as written
-    fs.writeFileSync(
-      task.filePath,
-      restoreLineEndings(this.stampUpdatedDate(toggled), hasCRLF),
-      'utf-8'
-    );
+    // Only the checkbox and the timestamps change, so the rest of the file stays as written.
+    // When the header can't be stamped in place, rewrite it like any other edit.
+    let updated = this.stampUpdatedDate(toggled);
+    if (updated === null) {
+      const { frontmatter, body, unreadable } = this.extractFrontmatter(toggled);
+      if (unreadable) {
+        throw new Error(
+          `Cannot rewrite ${task.id}: the frontmatter in ${path.basename(task.filePath)} could not be parsed. Fix the file and try again.`
+        );
+      }
+      frontmatter.updated_date = nowTimestamp();
+      updated = this.reconstructFile(frontmatter, body);
+    }
+    fs.writeFileSync(task.filePath, restoreLineEndings(updated, hasCRLF), 'utf-8');
     parser.invalidateTaskCache(task.filePath);
   }
 
@@ -1462,29 +1471,37 @@ export class BacklogWriter {
    * Set `updated_date` to now (and rewrite a legacy `created_date` as UTC) by editing just
    * those frontmatter lines, like upstream's upsertTaskUpdatedDate does for a raw save. Other
    * YAML, including comments and values the serializer would rewrite, is kept as written.
+   * Returns null when the lines can't be edited safely (a quoted key, an anchor, a value on
+   * several lines...): the edited header must read back as the original plus the new dates.
    */
-  private stampUpdatedDate(content: string): string {
-    const header = content.match(/^---\n([\s\S]*?\n)?---(?:\n|$)/);
-    if (!header) return content;
-    let fields = header[1] ?? '';
+  private stampUpdatedDate(content: string): string | null {
+    const header = content.match(/^(\uFEFF?---[ \t]*\n)([\s\S]*?\n)?(---[ \t]*)(?=\n|$)/);
+    if (!header) return null;
+    const [whole, opening, original = '', closing] = header;
+    const before = this.loadFrontmatterYaml(original);
+    if (!before) return null;
+
+    let fields = original;
+    const expected: FrontmatterData = { ...before, updated_date: nowTimestamp() };
     const created = fields.match(/^created_date:[ \t]*(.*)$/m);
-    if (created) {
-      const written = created[1].trim().replace(/^(['"])(.*)\1$/, '$2');
-      const normalized = normalizeStoredTimestamp(written);
-      if (normalized !== written) {
-        fields = fields.replace(created[0], `created_date: '${normalized}'`);
+    if (created && typeof before.created_date === 'string') {
+      const normalized = normalizeStoredTimestamp(before.created_date);
+      if (normalized !== before.created_date) {
+        expected.created_date = normalized;
+        fields = fields.replace(created[0], () => `created_date: '${normalized}'`);
       }
     }
-    const stamp = `updated_date: '${nowTimestamp()}'`;
+    const stamp = `updated_date: '${expected.updated_date}'`;
     if (/^updated_date:.*$/m.test(fields)) {
-      fields = fields.replace(/^updated_date:.*$/m, stamp);
+      fields = fields.replace(/^updated_date:.*$/m, () => stamp);
     } else if (created) {
-      fields = fields.replace(/^(created_date:.*)$/m, `$1\n${stamp}`);
+      fields = fields.replace(/^(created_date:.*)$/m, (line) => `${line}\n${stamp}`);
     } else {
       fields += `${stamp}\n`;
     }
-    const closing = header[0].endsWith('\n') ? '---\n' : '---';
-    return `---\n${fields}${closing}${content.slice(header[0].length)}`;
+
+    if (!isDeepStrictEqual(this.loadFrontmatterYaml(fields), expected)) return null;
+    return opening + fields + closing + content.slice(whole.length);
   }
 
   /**
@@ -1557,20 +1574,28 @@ export class BacklogWriter {
 
     const frontmatterYaml = lines.slice(1, endIndex).join('\n');
     const body = lines.slice(endIndex + 1).join('\n');
+    const frontmatter = this.loadFrontmatterYaml(frontmatterYaml);
+    return frontmatter
+      ? { frontmatter, body }
+      : { frontmatter: {}, body: content, unreadable: true };
+  }
 
-    // Read valid YAML as is. Only when it fails, quote bare @-values the way the parser
-    // does (`reporter: @alice` is not valid YAML), so files the parser reads can be rewritten.
-    for (const source of [frontmatterYaml, quoteBareAtValues(frontmatterYaml)]) {
+  /**
+   * Read frontmatter YAML that will be written back, or null when it cannot be written back
+   * unchanged. Valid YAML is read as is; only when that fails are bare @-values quoted the way
+   * the parser does (`reporter: @alice` is not valid YAML), so files the parser reads can be
+   * rewritten. Dates stay the strings written.
+   */
+  private loadFrontmatterYaml(source: string): FrontmatterData | null {
+    if (hasForeignTimestampTag(source)) return null;
+    for (const form of [source, quoteBareAtValues(source)]) {
       try {
-        // The parser's schema: dates stay the strings written, explicit tags still read
-        const frontmatter =
-          (yaml.load(source, { schema: FRONTMATTER_SCHEMA }) as FrontmatterData) || {};
-        return { frontmatter, body };
+        return (yaml.load(form, { schema: REWRITE_SCHEMA }) as FrontmatterData) || {};
       } catch {
         // Try the next form
       }
     }
-    return { frontmatter: {}, body: content, unreadable: true };
+    return null;
   }
 
   /**
@@ -1715,8 +1740,11 @@ export class BacklogWriter {
     const order = BacklogWriter.FORMAT[kind].order;
     const omitIfEmpty = BacklogWriter.FRONTMATTER_OMIT_IF_EMPTY;
 
+    // Empty-value rules apply to the fields this kind owns; other metadata is kept as read
     const shouldSkip = (key: string, value: unknown): boolean => {
-      if (value === undefined || value === null) return true;
+      if (value === undefined) return true;
+      if (!order.includes(key)) return false;
+      if (value === null) return true;
       if (!omitIfEmpty.has(key)) return false;
       if (typeof value === 'string' && value.trim() === '') return true;
       if (Array.isArray(value) && value.length === 0) return true;
