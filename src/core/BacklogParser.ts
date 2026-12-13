@@ -28,9 +28,10 @@ import { FRONTMATTER_SCHEMA } from './frontmatterSchema';
 import { parseCommentsSection } from './taskComments';
 import {
   findSection,
-  foreignBlockRanges,
   scanBody,
+  sectionContent,
   sectionText,
+  withoutForeignBlocks,
   type SectionKey,
 } from './sectionScanner';
 
@@ -613,17 +614,16 @@ export class BacklogParser {
     // Sections, found by the scan the writer uses too, so an edit replaces what is shown
     const body = lines.slice(lineIndex).join('\n');
     const { sections, titleHeading } = scanBody(body);
-    const text = (key: SectionKey) => sectionText(body, key, sections)?.trim() || undefined;
+    // As the writer compares it: first-line indentation kept, so an indented marker example
+    // stays an example when the editor saves it back (upstream trims it)
+    const text = (key: SectionKey) =>
+      sectionContent(sectionText(body, key, sections) ?? '') || undefined;
     // Items in another family's block (an example NOTES block in the AC body) are text
     const checklist = (key: SectionKey): ChecklistItem[] => {
       const items: ChecklistItem[] = [];
-      const section = sectionText(body, key, sections) ?? '';
-      const masked = foreignBlockRanges(section, key);
-      let offset = 0;
-      for (const line of section.split('\n')) {
-        const start = offset;
-        offset += line.length + 1;
-        if (masked.some((range) => start >= range.start && start < range.end)) continue;
+      for (const line of withoutForeignBlocks(sectionText(body, key, sections) ?? '', key).split(
+        '\n'
+      )) {
         const item = this.parseChecklistItem(line.trim(), items.length + 1);
         if (item) items.push(item);
       }
@@ -1161,12 +1161,12 @@ export class BacklogParser {
     // Upstream v1.56+ wraps each body in `<!-- SECTION:CONTEXT:BEGIN -->` ... `:END -->`.
     const body = lines.slice(lineIndex).join('\n');
     const { sections, titleHeading } = scanBody(body);
-    // Trimmed, as upstream's getDecisionSections reads them
-    const text = (key: SectionKey) => sectionText(body, key, sections)?.trim() || undefined;
-    decision.context = text('context');
-    decision.decision = text('decision');
-    decision.consequences = text('consequences');
-    decision.alternatives = text('alternatives');
+    // Trimmed, as upstream's getDecisionSections reads them (the writer refuses marker lines)
+    const decisionText = (key: SectionKey) => sectionText(body, key, sections)?.trim() || undefined;
+    decision.context = decisionText('context');
+    decision.decision = decisionText('decision');
+    decision.consequences = decisionText('consequences');
+    decision.alternatives = decisionText('alternatives');
 
     // Title from the first `# ` heading, when frontmatter has none
     if (!decision.title && titleHeading) decision.title = titleHeading.replace(/^#\s+/, '');

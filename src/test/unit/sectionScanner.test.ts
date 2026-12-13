@@ -136,6 +136,17 @@ describe('scanSections', () => {
     expect(shown(body, 'acceptanceCriteria')).toBe('- [ ] #1 One');
   });
 
+  it('counts a tab after a list marker to the next tab stop', () => {
+    const body = '## Description\n\n-\titem\n  ## Notes\n\nNotes text.\n';
+    expect(scanSections(body).map((s) => s.key)).toEqual(['description', 'implementationNotes']);
+  });
+
+  it("skips another family's block when pairing markers, so an END quoted in it is text", () => {
+    const body =
+      '## Acceptance Criteria\n<!-- AC:BEGIN -->\n- [ ] #1 One\n<!-- SECTION:NOTES:BEGIN -->\n<!-- AC:END -->\n<!-- SECTION:NOTES:END -->\n- [ ] #2 Two\n<!-- AC:END -->\n';
+    expect(shown(body, 'acceptanceCriteria')).toContain('- [ ] #2 Two');
+  });
+
   it('hides markers and headings inside another block, such as a comment', () => {
     const body =
       '## Comments\n\n<!-- COMMENTS:BEGIN -->\n<!-- AC:BEGIN -->\n## Acceptance Criteria\n<!-- AC:END -->\n<!-- COMMENTS:END -->\n';
@@ -285,6 +296,35 @@ describe('the parser and writer read the same sections', () => {
     const written = fs.readFileSync(filePath, 'utf-8');
     expect(written).toContain('- [x] #1 Real');
     expect(written).toContain('- [ ] #1 Example');
+  });
+
+  it('keeps an example block and prose when checklist items are saved', async () => {
+    const content = `${FRONTMATTER}\n## Acceptance Criteria\n<!-- AC:BEGIN -->\n- [ ] #1 Real\n\nExample notes:\n\n<!-- SECTION:NOTES:BEGIN -->\n- [ ] #1 Example\n<!-- SECTION:NOTES:END -->\n<!-- AC:END -->\n`;
+    const filePath = writeFile('tasks/task-9 - Sections.md', content);
+
+    // The editor sends back the one item it shows: nothing changed, nothing written
+    await writer.updateTask('TASK-9', { acceptanceCriteria: '- [ ] #1 Real' } as never, parser);
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(content);
+
+    await writer.updateTask(
+      'TASK-9',
+      { acceptanceCriteria: '- [x] #1 Real\n- [ ] #2 Added' } as never,
+      parser
+    );
+    expect(body(fs.readFileSync(filePath, 'utf-8'))).toBe(
+      '\n## Acceptance Criteria\n<!-- AC:BEGIN -->\n- [x] #1 Real\n\nExample notes:\n\n<!-- SECTION:NOTES:BEGIN -->\n- [ ] #1 Example\n<!-- SECTION:NOTES:END -->\n\n- [ ] #2 Added\n<!-- AC:END -->\n'
+    );
+  });
+
+  it('keeps an indented marker example at the start of a section an example when saved', async () => {
+    const content = `${FRONTMATTER}\n## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\n    <!-- SECTION:DESCRIPTION:BEGIN -->\n    quoted\n    <!-- SECTION:DESCRIPTION:END -->\n<!-- SECTION:DESCRIPTION:END -->\n`;
+    const filePath = writeFile('tasks/task-9 - Sections.md', content);
+    const task = await parser.getTask('TASK-9');
+    expect(task?.description?.startsWith('    <!-- SECTION:DESCRIPTION:BEGIN -->')).toBe(true);
+
+    await writer.updateTask('TASK-9', { description: task?.description }, parser);
+
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(content);
   });
 
   it('neither reads nor replaces a heading that only contains a section name', async () => {

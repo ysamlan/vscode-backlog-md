@@ -4,7 +4,7 @@ title: Share one section scanner between the task parser and writer
 status: Done
 assignee: []
 created_date: '2026-12-13T16:33:00Z'
-updated_date: '2026-12-13T20:29:00Z'
+updated_date: '2026-12-13T20:34:00Z'
 labels: []
 dependencies:
   - TASK-167.5
@@ -40,61 +40,55 @@ Research upstream first (AGENTS.md behavior alignment policy): at the `v1.57.4` 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-New module `src/core/sectionScanner.ts`: `scanSections(body)` makes one pass over the lines and returns each `## ` section, with its key, its range, and its marked body when it has one. `findSection` picks the section that reads and edits use: the first marked one, else the first heading, as upstream's extractStructuredSection does. `sectionBodyRange` gives the text range. The code-fence/HTML/list tracker moved here from taskComments.ts and now reports the open list item's content column.
+New module `src/core/sectionScanner.ts`: `scanBody`/`scanSections` makes one pass over a task or decision body and returns each `## ` section, with its key, its range, and its marked body when it has one, plus the fallback `# ` title heading.
+- `findSection` picks the section that reads and edits use. Task keys: the first marked one, else the first heading, as upstream's extractStructuredSection. Decision keys: the first heading, as upstream's getDecisionSections.
+- `sectionText`/`sectionBodyRange` give its text.
+- `foreignBlockRanges`/`withoutForeignBlocks` mask other families' blocks inside a section.
+- `sectionContent` is the editor's text form.
+- The code-fence/HTML/list tracker moved here from taskComments.ts.
 
 Users:
 - `BacklogParser.parseTaskContent` and `parseDecisionContent` replace their line state machines with the scan.
-- `BacklogWriter` uses it for sectionText, one shared `replaceSectionText` (behind the description, checklist and structured updates), insertSection anchors, findChecklistSectionRange and decisionSectionRanges. All the `indexOf` marker lookups are gone.
+- `BacklogWriter` uses it for sectionText, one shared `replaceSectionText` (behind the description, checklist and structured updates), checklist merging, insertSection anchors, the checklist toggle range and decisionSectionRanges. All the `indexOf` marker lookups are gone.
 
 Rules (upstream v1.57.4 `structured-sections.ts`):
 - Markers are whole unindented lines, with trailing whitespace allowed.
-- Same-family BEGIN/END pairs are depth-counted (`findSentinelBlocks`), and a BEGIN with no END is text.
-- A marked body counts only when its BEGIN is in the section's own family and follows the heading and blank lines only.
-- Any other paired block is opaque text, so nothing inside it is structure.
-- Headings are `## ` indented 0-3 spaces, outside fences, raw HTML and list items.
+- Same-family BEGIN/END pairs are depth-counted (`findSentinelBlocks`). Other families' blocks inside are skipped whole, as `resolveChecklistSentinels` masks foreign blocks. A BEGIN with no END is text.
+- A marked body counts when its BEGIN is in the section's own family and follows the heading and blank lines only.
+- Any other paired block is opaque text.
+- Headings are `## ` indented 0-3 spaces, outside fences, raw HTML and list items. List content columns follow CommonMark tab stops, and `- - -` thematic breaks are not list items.
 - Titles must match whole.
+- Checklist items inside a foreign block are neither read, toggled nor replaced (`parseChecklist` masking).
+- A checklist edit merges the submitted items into the existing text, as `composeChecklistBody` does, keeping prose and example blocks. Text containing anything other than items replaces the section as given.
 
 Divergences, documented in the module header:
 - A marker inside a code fence is text.
 - The short `## Plan`/`## Notes`/`## Summary` titles are kept, because BacklogWriter.test covers the legacy `## Notes` variant.
+- A checklist section takes its own block anywhere in the section as its marked body, so prose its items-only editor can't show is kept.
+- A task section's text keeps its first line's indentation, so an indented marker example stays an example when saved back. Upstream trims it. Decisions still trim as upstream does, and the decision writer refuses marker lines.
 
 Behavior changes now that both sides agree:
-- The parser no longer drops lines starting with `<!--` inside sections. An edit replaced them without the user ever seeing them.
+- HTML comment lines in sections are shown. Before, they were hidden yet replaced by edits.
 - Several sections of one key are no longer concatenated: the one the writer edits is shown.
 - Items after a checklist's END marker are not read, as in upstream.
-- The `# Title` fallback reads only the lines before the first section.
+- The `# Title` fallback is the first `# ` heading outside code fences and blocks.
+- A toggle with no checklist section changes nothing; before, it rewrote matches across the whole file.
+- The toggle scans only the body after the frontmatter.
 
-Tests: `src/test/unit/sectionScanner.test.ts` has 12 scanner unit tests and 8 parser+writer tests covering:
-- the four gaps
-- a toggle that skips a checklist quoted in a comment
-- a visible HTML comment
-- a byte-for-byte no-op save of a tricky body
+Tests:
+- `src/test/unit/sectionScanner.test.ts` has 32 tests.
+- No-op round trips of upstream's full task, comments task and decision fixtures are in upstreamTaskFormat.test and upstreamCommentsDecisions.test.
+- Every new parser/writer test failed against the code it fixes.
+- The regression tests from TASK-167.5 are unchanged and pass.
 
-All 8 failed against main's parser and writer. The regression tests from TASK-167.5 are unchanged and pass.
-
-Round trips (AC #4): new no-op tests save every section with the text the parser read, for upstream's full task fixture (upstreamTaskFormat.test), its comments task and its decision (upstreamCommentsDecisions.test). Each file stays byte-for-byte the same. Checks: unit 1153 passed, lint and typecheck clean, CDP 12/12 passed. No webview changes, so Playwright and a visual proof don't apply.
-
-/simplify:
-- `sectionScanner` now exports `sectionText` and `preambleHeading`, and the parser, writer and tests use them in place of 4 copied slicers and 2 copied title lookups.
-- `findSection` applies each key's rule (decision keys: first heading, as upstream's getDecisionSections), so the decision parser no longer goes around it.
-- `findChecklistSectionRange` returns `sectionBodyRange`. The checklist toggle now scans only the body after the frontmatter, as the parser does, with a new test: a `## Acceptance Criteria` line inside a YAML block no longer captures the toggle.
-- Decision markers come from `sectionMarkers`.
-- Removed the unused `marked.endEnd`, the `BLOCK_MARKER_PATTERN` export, the `COMMENTS_*_MARKER` exports and a stray JSDoc line.
-
-Skipped as minor at real sizes (< 1 ms per save):
-- the per-line allocations in `htmlBlockStart` (moved code)
-- repeated scans of one body within updateTask
-
-Filed as follow-ups (outside this task): TASK-175 (milestone description edits delete the rest of the file) and TASK-176 (the toggle regex misses items the parser shows).
-
-Local Codex review pass 1 (6 findings, all fixed, each with a test that failed before the fix):
-- P1: a `# Title` fallback after a section was added above it was lost. The title now comes from the first `# ` heading outside fences, raw HTML, lists and blocks (`scanBody().titleHeading`). That also fixes P3: a `# ` line in a fenced example became a decision's title.
-- P1: prose before an unattached `<!-- AC:BEGIN -->` was deleted on edit. A checklist section now takes its own block anywhere in the section as its marked body, because its items-only editor can't show the prose. This is a documented divergence.
-- P2: a toggle with no checklist section rewrote matches across the whole file. It now changes nothing.
-- P2: checklist items inside another family's block (an example NOTES block in the AC body) were read and toggled. They are now masked, as upstream's parseChecklist does, with `foreignBlockRanges`.
-- P2: `- - -` / `* * *` thematic breaks were read as list items, which hid a following indented heading.
-
-Security review (the standard /security-review run via subagent): no findings.
+Review history:
+- /simplify (4 reviewers): shared helpers replace 4 copied slicers and 2 title lookups; dead exports removed.
+- Local Codex pass 1: 6 findings fixed (title fallback, checklist prose, whole-file toggle, foreign-block items, thematic breaks, fenced titles).
+- Local Codex pass 2: 4 findings fixed (example blocks kept on checklist save, END quoted in a foreign block, first-line indentation, tab-stop columns).
+- Skipped as minor (< 1 ms per save): `htmlBlockStart` allocations (moved code), repeated scans within one updateTask.
+- Follow-ups filed: TASK-175 (milestone description edits delete the rest of the file) and TASK-176 (the toggle regex misses items the parser shows).
+- Security review (the standard /security-review via subagent): no findings.
+- Checks: unit 1165 passed, lint and typecheck clean, CDP 12/12 passed (before the review fixes).
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

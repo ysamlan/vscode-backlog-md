@@ -6,7 +6,8 @@
  *
  * - A marker is a whole unindented line (`<!-- SECTION:{KEY}:BEGIN -->`, AC, DOD, COMMENTS,
  *   COMMENT), trailing whitespace allowed. A BEGIN line opens a block only when a matching END
- *   follows; same-family BEGIN/END pairs nested inside are depth-counted (`findSentinelBlocks`).
+ *   follows; same-family BEGIN/END pairs nested inside are depth-counted (`findSentinelBlocks`)
+ *   and other families' blocks inside are skipped whole (`resolveChecklistSentinels`).
  *   A block owns its text: no heading, marker of another family or code fence in it is
  *   structure.
  * - A section's marked body is the block whose BEGIN follows its heading and blank lines only,
@@ -23,6 +24,8 @@
  *   Final Summary, as the extension has always read them; upstream knows only the full titles.
  * - A checklist section takes its own block as its marked body even after other text (see
  *   scanBody), so prose its items-only editor never shows is kept.
+ * - A task section's text keeps its first line's indentation (sectionContent); upstream trims
+ *   it, which can turn an indented marker example into a real marker when it is saved back.
  */
 
 /**
@@ -36,6 +39,21 @@ const BLOCK_MARKER_PATTERN =
 const FENCE_OPENING = /^(`{3,}|~{3,})(.*)$/;
 const LIST_ITEM_MARKER = /^( *)([-+*]|\d{1,9}[.)])(?:[\t ]+|$)/;
 const THEMATIC_BREAK = /^ {0,3}([-*_])(?:[\t ]*\1){2,}[\t ]*$/;
+
+/**
+ * The column a list item's content starts at, as CommonMark counts it: a tab advances to the
+ * next multiple of four, and five or more columns after the marker (indented code) or none
+ * (an empty item) put the content one column past the marker.
+ */
+function listContentColumn(item: RegExpExecArray): number {
+  const advance = (column: number, text: string) => {
+    for (const char of text) column = char === '\t' ? column + 4 - (column % 4) : column + 1;
+    return column;
+  };
+  const markerEnd = advance(0, item[1]) + item[2].length;
+  const padding = advance(markerEnd, item[0].slice(item[1].length + item[2].length)) - markerEnd;
+  return padding === 0 || padding > 4 ? markerEnd + 1 : markerEnd + padding;
+}
 
 function leadingSpaces(line: string): number {
   let count = 0;
@@ -151,9 +169,9 @@ function createFenceTracker(): FenceTracker {
     // `- - -` and `* * *` are thematic breaks, not list items (CommonMark)
     const item = THEMATIC_BREAK.test(line) ? null : LIST_ITEM_MARKER.exec(line);
     if (item) {
-      const column = item[0].length;
+      const column = listContentColumn(item);
       containers.push(column);
-      const opener = fenceOpener(line.slice(column));
+      const opener = fenceOpener(line.slice(item[0].length));
       fence = opener && { ...opener, container: column };
     } else if (withinContainer(indent)) {
       const opener = fenceOpener(line.slice(indent));
@@ -231,14 +249,22 @@ export interface BodySection {
 
 /**
  * The line where the block a BEGIN marker at `from` opens is closed: the END of its family
- * at depth zero, counting nested BEGIN/END pairs of the same family. -1 when none closes it,
+ * at depth zero, counting nested BEGIN/END pairs of the same family and skipping other
+ * families' blocks. -1 when none closes it,
  * so a BEGIN with no END is text and never hides the sections after it.
  */
 function matchingEndLine(lines: readonly string[], from: number, family: string): number {
   let depth = 1;
   for (let i = from + 1; i < lines.length; i++) {
     const marker = lines[i].trimEnd().match(BLOCK_MARKER_PATTERN);
-    if (marker?.[1] !== family) continue;
+    if (!marker) continue;
+    if (marker[1] !== family) {
+      // Another family's block is skipped whole: an END quoted in it (an example) is its text,
+      // as upstream's resolveChecklistSentinels masks foreign blocks before pairing
+      const end = marker[2] === 'BEGIN' ? matchingEndLine(lines, i, marker[1]) : -1;
+      if (end !== -1) i = end;
+      continue;
+    }
     depth += marker[2] === 'BEGIN' ? 1 : -1;
     if (depth === 0) return i;
   }
@@ -412,4 +438,22 @@ export function sectionText(
   if (!section) return undefined;
   const range = sectionBodyRange(body, section);
   return body.slice(range.start, range.end);
+}
+
+/**
+ * Section text without the blank lines around it, as the editor shows it and a save compares
+ * it. Leading spaces on the first line stay: they can make it a code block, or keep a marker
+ * example from becoming a real marker when the text is saved back.
+ */
+export function sectionContent(text: string): string {
+  return text.replace(/^(?:[ \t]*\n)+/, '').trimEnd();
+}
+
+/** A section's text without other families' blocks in it (see foreignBlockRanges). */
+export function withoutForeignBlocks(text: string, key: SectionKey): string {
+  let result = text;
+  for (const range of foreignBlockRanges(text, key).reverse()) {
+    result = result.slice(0, range.start) + result.slice(range.end);
+  }
+  return result;
 }

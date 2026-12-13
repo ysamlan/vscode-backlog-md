@@ -22,9 +22,11 @@ import {
   findSection,
   foreignBlockRanges,
   scanSections,
+  sectionContent,
   sectionBodyRange,
   sectionMarkers,
   sectionText,
+  withoutForeignBlocks,
   type SectionKey,
 } from './sectionScanner';
 
@@ -154,14 +156,6 @@ function removeLinksTo(frontmatter: FrontmatterData, taskId: string, holderId: s
   strip('dependencies', (value) => isLinkTo(value, taskId, holderId));
   strip('references', (value) => isReferenceTo(value, taskId));
   return changed;
-}
-
-/**
- * Section text without the blank lines around it, for telling whether a save changes it.
- * Leading spaces on the first line stay: they can make it a code block.
- */
-function sectionContent(text: string): string {
-  return text.replace(/^(?:[ \t]*\n)+/, '').trimEnd();
 }
 
 /**
@@ -935,7 +929,10 @@ export class BacklogWriter {
       if (raw === undefined) continue;
       const content = normalizeToLF(String(raw));
       const range = this.findChecklistSectionRange(updatedBody, listType);
-      const current = range ? updatedBody.slice(range.start, range.end) : '';
+      // Items in an example block in the section are text, as the parser reads them
+      const current = range
+        ? withoutForeignBlocks(updatedBody.slice(range.start, range.end), listType)
+        : '';
       if (isDeepStrictEqual(checklistItems(content), checklistItems(current))) continue;
       updatedBody = this.updateChecklistInBody(updatedBody, listType, content);
     }
@@ -1431,10 +1428,44 @@ export class BacklogWriter {
     return BacklogWriter.replaceSectionText(
       body,
       listType,
-      newContent,
+      BacklogWriter.mergeChecklist(sectionText(body, listType) ?? '', newContent, listType),
       '\n',
       (marked) => `${body}\n${heading}\n${marked}\n`
     );
+  }
+
+  /**
+   * A checklist's new text, as upstream's composeChecklistBody makes it: the submitted items
+   * replace the existing ones in order, extra items go at the end, and every other line of the
+   * section (prose, an example block) stays. The checklist editor sends only items; text with
+   * anything else in it is the caller's whole section and replaces it as given.
+   */
+  private static mergeChecklist(existing: string, submitted: string, key: SectionKey): string {
+    const isItem = (line: string) => CHECKLIST_ITEM_PATTERN.test(line.trim());
+    const submittedLines = submitted.split('\n').filter((line) => line.trim() !== '');
+    if (!submittedLines.every(isItem)) return submitted;
+    const masked = foreignBlockRanges(existing, key);
+    const lines: string[] = [];
+    let offset = 0;
+    for (const line of existing.split('\n')) {
+      const start = offset;
+      offset += line.length + 1;
+      if (!isItem(line) || masked.some((range) => start >= range.start && start < range.end)) {
+        lines.push(line);
+        continue;
+      }
+      // A removed item's line goes
+      const next = submittedLines.shift();
+      if (next !== undefined) lines.push(next);
+    }
+    while (lines.length > 0 && lines[0].trim() === '') lines.shift();
+    while (lines.length > 0 && lines[lines.length - 1].trim() === '') lines.pop();
+    for (const item of submittedLines) {
+      const last = lines[lines.length - 1];
+      if (last !== undefined && last.trim() !== '' && !isItem(last)) lines.push('');
+      lines.push(item);
+    }
+    return lines.join('\n');
   }
 
   private static readonly STRUCTURED_SECTIONS: Record<
