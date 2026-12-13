@@ -882,3 +882,25 @@ describe('local Codex review follow-ups, round 9', () => {
     expect(frontmatterLine(fs.readFileSync(filePath, 'utf-8'), 'updated_date')).toMatch(ISO_UTC);
   });
 });
+
+describe('local Codex review follow-ups, round 10', () => {
+  it('keeps a task readable after an edit when nested metadata merges in an assignee list', async () => {
+    const filePath = writeFile(
+      'tasks/task-1 - Nested.md',
+      '---\nid: TASK-1\ntitle: Nested\nstatus: To Do\nbase: &base {assignee: [bob]}\nmetadata: {<<: *base}\n---\n'
+    );
+    await writer.updateTask('TASK-1', { status: 'Done' }, parser);
+    parser.invalidateTaskCache(filePath);
+    const task = await parser.getTask('TASK-1');
+    expect(task?.status).toBe('Done');
+  });
+
+  it('saves a checklist whose only change is an item number', async () => {
+    const filePath = writeFile(
+      'tasks/task-1 - Ids.md',
+      '---\nid: TASK-1\ntitle: Ids\nstatus: To Do\n---\n\n## Acceptance Criteria\n<!-- AC:BEGIN -->\n- [ ] #2 First\n<!-- AC:END -->\n'
+    );
+    await writer.updateTask('TASK-1', { acceptanceCriteria: '- [ ] #1 First' } as never, parser);
+    expect(fs.readFileSync(filePath, 'utf-8')).toContain('- [ ] #1 First');
+  });
+});

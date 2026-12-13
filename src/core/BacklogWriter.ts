@@ -137,14 +137,18 @@ function sectionContent(text: string): string {
 }
 
 /**
- * A checklist's items as the parser reads them (upstream's model): whether checked, and the
- * text.
+ * A checklist's items as the parser reads them (upstream's model, which checklistItemsEqual
+ * compares): the #id (or, without one, its position), whether checked, and the text.
  */
-function checklistItems(text: string): Array<[boolean, string]> {
-  return text.split('\n').flatMap((line) => {
+function checklistItems(text: string): Array<[number, boolean, string]> {
+  const items: Array<[number, boolean, string]> = [];
+  for (const line of text.split('\n')) {
     const match = line.trim().match(CHECKLIST_ITEM_PATTERN);
-    return match ? [[match[1] !== ' ', match[3].trim()] as [boolean, string]] : [];
-  });
+    if (!match) continue;
+    const id = match[2] ? Number.parseInt(match[2], 10) : items.length + 1;
+    items.push([id, match[1] !== ' ', match[3].trim()]);
+  }
+  return items;
 }
 
 /** A list field's value as the parser reads it: trimmed non-empty strings, a scalar as one item. */
