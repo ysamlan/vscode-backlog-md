@@ -3,7 +3,15 @@ import * as path from 'path';
 import * as crypto from 'crypto';
 import * as yaml from 'js-yaml';
 import matter from 'gray-matter';
-import { isArchivedTask, Milestone, Task, taskIdPrefix, taskIdsEqual, TaskStatus } from './types';
+import {
+  canonicalTaskId,
+  isArchivedTask,
+  Milestone,
+  Task,
+  taskIdPrefix,
+  taskIdsEqual,
+  TaskStatus,
+} from './types';
 import { ARCHIVED_TASK_FOLDERS, BacklogParser, preprocessFrontmatter } from './BacklogParser';
 
 /**
@@ -73,9 +81,12 @@ const TASK_ID_FOLDERS = [
  * config.yml's default_assignee may be a single string or (since upstream v1.50)
  * a list. Either way a new task gets a flat assignee list.
  */
-/** A dependency names a task by ID; a bare number takes the task's prefix, as upstream. */
-function isDependencyOn(value: string, taskId: string): boolean {
-  return taskIdsEqual(value, taskId);
+/**
+ * Whether a dependency or parent ID held by `holderId` names `taskId`. Leading zeros and case
+ * are cosmetic, and a bare number such as `5` means the holder's own prefix, as upstream.
+ */
+function isLinkTo(value: string, taskId: string, holderId: string): boolean {
+  return canonicalTaskId(value, taskIdPrefix(holderId)) === canonicalTaskId(taskId);
 }
 
 /**
@@ -84,6 +95,30 @@ function isDependencyOn(value: string, taskId: string): boolean {
  */
 function isReferenceTo(value: string, taskId: string): boolean {
   return taskIdPrefix(value) !== undefined && taskIdsEqual(value, taskId);
+}
+
+/**
+ * Remove the entries in a record's raw `dependencies` and `references` that point at
+ * `taskId`, leaving every other entry (including structured ones) exactly as written.
+ * Returns whether anything was removed.
+ */
+function removeLinksTo(frontmatter: FrontmatterData, taskId: string, holderId: string): boolean {
+  let changed = false;
+  const strip = (field: 'dependencies' | 'references', matches: (value: string) => boolean) => {
+    const values = frontmatter[field];
+    if (!Array.isArray(values)) return;
+    const kept = values.filter(
+      (value) =>
+        !(typeof value === 'string' || typeof value === 'number') || !matches(String(value))
+    );
+    if (kept.length !== values.length) {
+      frontmatter[field] = kept;
+      changed = true;
+    }
+  };
+  strip('dependencies', (value) => isLinkTo(value, taskId, holderId));
+  strip('references', (value) => isReferenceTo(value, taskId));
+  return changed;
 }
 
 function defaultAssignees(value: unknown): string[] {
@@ -368,6 +403,7 @@ export class BacklogWriter {
     if (!isArchivedTask(task)) {
       throw new Error(`Task ${task.id} is not archived`);
     }
+    await this.assertSingleArchivedRecord(task, parser);
     // Older versions archived drafts into archive/tasks/; their DRAFT- ID still marks them.
     const isDraft =
       path.basename(path.dirname(task.filePath)) === 'drafts' || /^DRAFT-/i.test(task.id);
@@ -385,9 +421,10 @@ export class BacklogWriter {
     if (!isArchivedTask(task)) {
       throw new Error(`Task ${task.id} is not archived. Archive it before deleting it.`);
     }
+    await this.assertSingleArchivedRecord(task, parser);
     const corpus = await this.getLinkCorpus(parser);
     const subtaskIds = corpus
-      .filter((other) => other.parentTaskId && taskIdsEqual(other.parentTaskId, task.id))
+      .filter((other) => other.parentTaskId && isLinkTo(other.parentTaskId, task.id, other.id))
       .map((other) => other.id);
     if (subtaskIds.length > 0) {
       throw new Error(
@@ -395,9 +432,26 @@ export class BacklogWriter {
       );
     }
     const cleanup = this.planVacatedLinkCleanup(task, corpus);
-    await this.applyVacatedLinkCleanup(cleanup, parser);
+    this.applyVacatedLinkCleanup(task.id, cleanup, parser);
     fs.unlinkSync(task.filePath);
     parser.invalidateTaskCache(task.filePath);
+  }
+
+  /**
+   * Refuse to restore or delete an archived ID that more than one archived file claims (for
+   * example one in completed/ and one in archive/tasks/ from when IDs were reused): it is not
+   * clear which file is meant. Upstream's `backlog doctor --fix` renumbers duplicates.
+   */
+  private async assertSingleArchivedRecord(task: Task, parser: BacklogParser): Promise<void> {
+    const claims = (await parser.getArchivedTasks()).filter((other) =>
+      taskIdsEqual(other.id, task.id)
+    );
+    if (claims.length > 1) {
+      const files = claims.map((other) => path.relative(parser.getBacklogPath(), other.filePath));
+      throw new Error(
+        `More than one archived file claims ${task.id} (${files.join(', ')}). Rename or renumber one (upstream: backlog doctor --fix) and try again.`
+      );
+    }
   }
 
   private async getTaskOrThrow(taskId: string, parser: BacklogParser): Promise<Task> {
@@ -454,15 +508,17 @@ export class BacklogWriter {
     const newFileName = `${lowerPrefix}-${paddedId} - ${sanitizedTitle}.md`;
     const destPath = path.join(destDir, newFileName);
 
+    // Read the frontmatter before moving, so a draft that cannot be parsed stays put
+    const { frontmatter, body, hasCRLF } = this.readFrontmatterForRewrite(task);
+    if (fs.existsSync(destPath)) {
+      throw new Error(`Cannot promote ${task.id}: ${newFileName} already exists in tasks/.`);
+    }
+
     // Move draft file to tasks/ with new name
     fs.renameSync(task.filePath, destPath);
     parser.invalidateTaskCache(task.filePath);
 
     // Update frontmatter: new ID, status, and updated_date
-    const rawContent = fs.readFileSync(destPath, 'utf-8');
-    const hasCRLF = detectCRLF(rawContent);
-    const content = normalizeToLF(rawContent);
-    const { frontmatter, body } = this.extractFrontmatter(content);
     frontmatter.id = newTaskId;
     frontmatter.status = config.default_status || 'To Do';
     frontmatter.updated_date = nowTimestamp();
@@ -514,24 +570,15 @@ export class BacklogWriter {
     parser.invalidateTaskCache(task.filePath);
 
     // Update frontmatter: new ID, status Draft, updated_date, and no links to its old ID
+    removeLinksTo(frontmatter, task.id, task.id);
     frontmatter.id = newDraftId;
     frontmatter.status = 'Draft';
     frontmatter.updated_date = nowTimestamp();
-    if (Array.isArray(frontmatter.dependencies)) {
-      frontmatter.dependencies = frontmatter.dependencies.filter(
-        (value) => typeof value !== 'string' || !isDependencyOn(value, task.id)
-      );
-    }
-    if (Array.isArray(frontmatter.references)) {
-      frontmatter.references = frontmatter.references.filter(
-        (value) => typeof value !== 'string' || !isReferenceTo(value, task.id)
-      );
-    }
     const updatedContent = restoreLineEndings(this.reconstructFile(frontmatter, body), hasCRLF);
     fs.writeFileSync(destPath, updatedContent, 'utf-8');
     parser.invalidateTaskCache(destPath);
 
-    await this.applyVacatedLinkCleanup(cleanup, parser);
+    this.applyVacatedLinkCleanup(task.id, cleanup, parser);
 
     return newDraftId;
   }
@@ -575,45 +622,33 @@ export class BacklogWriter {
   }
 
   /**
-   * Plan removing a vacated task ID (demoted or deleted) from the dependencies and exact-ID
-   * references of every other record, so a later task given the same ID is not linked by
-   * accident. Mirrors upstream's vacated-ID cleanup. Every record to rewrite is checked up
-   * front, so a record that cannot be rewritten safely stops the operation before anything
-   * moves.
+   * Find the records whose dependencies or exact-ID references point at a vacated task ID
+   * (demoted or deleted), so a later task given the same ID is not linked by accident.
+   * Mirrors upstream's vacated-ID cleanup. Each record's frontmatter is checked up front, so
+   * a record that cannot be rewritten stops the operation before anything moves.
    */
-  private planVacatedLinkCleanup(
-    vacated: Task,
-    corpus: Task[]
-  ): Array<{ record: Task; updates: Partial<Task> }> {
-    const plan: Array<{ record: Task; updates: Partial<Task> }> = [];
-    for (const record of corpus) {
-      if (record.filePath === vacated.filePath) continue;
-      const dependencies = record.dependencies ?? [];
-      const references = record.references ?? [];
-      const keptDependencies = dependencies.filter((value) => !isDependencyOn(value, vacated.id));
-      const keptReferences = references.filter((value) => !isReferenceTo(value, vacated.id));
-      if (
-        keptDependencies.length === dependencies.length &&
-        keptReferences.length === references.length
-      ) {
-        continue;
-      }
-      this.readFrontmatterForRewrite(record);
-      plan.push({
-        record,
-        updates: { dependencies: keptDependencies, references: keptReferences },
-      });
-    }
-    return plan;
+  private planVacatedLinkCleanup(vacated: Task, corpus: Task[]): Task[] {
+    return corpus.filter((record) => {
+      if (record.filePath === vacated.filePath || !fs.existsSync(record.filePath)) return false;
+      const { frontmatter } = this.readFrontmatterForRewrite(record);
+      return removeLinksTo(frontmatter, vacated.id, record.id);
+    });
   }
 
-  /** Rewrite the planned records in place at their own path, so archived records stay archived. */
-  private async applyVacatedLinkCleanup(
-    plan: Array<{ record: Task; updates: Partial<Task> }>,
-    parser: BacklogParser
-  ): Promise<void> {
-    for (const { record, updates } of plan) {
-      await this.writeTaskUpdates(record, updates, parser);
+  /**
+   * Remove the vacated links from each planned record in place (archived records stay
+   * archived). Links are recomputed from each file as it is now and written in the same
+   * synchronous step, so a concurrent edit or removal is never overwritten by a stale copy.
+   */
+  private applyVacatedLinkCleanup(vacatedId: string, records: Task[], parser: BacklogParser): void {
+    for (const record of records) {
+      if (!fs.existsSync(record.filePath)) continue;
+      const { frontmatter, body, hasCRLF } = this.readFrontmatterForRewrite(record);
+      if (!removeLinksTo(frontmatter, vacatedId, record.id)) continue;
+      frontmatter.updated_date = nowTimestamp();
+      const content = restoreLineEndings(this.reconstructFile(frontmatter, body), hasCRLF);
+      fs.writeFileSync(record.filePath, content, 'utf-8');
+      parser.invalidateTaskCache(record.filePath);
     }
   }
 

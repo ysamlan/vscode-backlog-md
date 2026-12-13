@@ -27,6 +27,13 @@ vi.mock('fs', async () => {
 });
 
 // Directories exist but the move destination file does not (moves refuse to overwrite)
+// Helper: every path exists except task files under tasks/ (the promote destination)
+function mockNoTaskFileExists() {
+  vi.mocked(fs.existsSync).mockImplementation(
+    (p) => !/[\\/]tasks[\\/][^\\/]+\.md$/.test(String(p))
+  );
+}
+
 function mockDirectoriesOnlyExist() {
   vi.mocked(fs.existsSync).mockImplementation((p) => !String(p).endsWith('.md'));
 }
@@ -814,7 +821,7 @@ Old description
 
   describe('promoteDraft with config defaults', () => {
     it('should use default_status from config when promoting', async () => {
-      vi.mocked(fs.existsSync).mockReturnValue(true);
+      mockNoTaskFileExists();
 
       const mockParserWithConfig = {
         getTask: vi.fn().mockResolvedValue({
@@ -1527,7 +1534,7 @@ milestone: "v1.0-beta.1"
 
   describe('promoteDraft', () => {
     it('should move file from drafts/ to tasks/ with new task ID', async () => {
-      vi.mocked(fs.existsSync).mockReturnValue(true);
+      mockNoTaskFileExists();
       mockReaddirSync([]);
 
       vi.spyOn(mockParser, 'getTask').mockResolvedValue({
@@ -1563,7 +1570,7 @@ status: Draft
     });
 
     it('should update status from Draft to To Do and assign new task ID', async () => {
-      vi.mocked(fs.existsSync).mockReturnValue(true);
+      mockNoTaskFileExists();
       mockReaddirSync([]);
 
       vi.spyOn(mockParser, 'getTask').mockResolvedValue({
@@ -2598,6 +2605,7 @@ status: To Do
     });
 
     it('should invalidate cache for both old and new paths after promoteDraft', async () => {
+      mockNoTaskFileExists();
       mockReaddirSync([]);
 
       vi.spyOn(mockParser, 'getTask').mockResolvedValue({

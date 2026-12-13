@@ -368,7 +368,9 @@ describe('dependency readiness (AC #9)', () => {
     expect(isTerminalStatus('done', statuses)).toBe(true);
     expect(isTerminalStatus(' Done ', statuses)).toBe(true);
     expect(isTerminalStatus('In Progress', statuses)).toBe(false);
-    expect(isTerminalStatus('Done', [])).toBe(false);
+    // No configured statuses: upstream falls back to its defaults, whose last is Done
+    expect(isTerminalStatus('Done', [])).toBe(true);
+    expect(isTerminalStatus('To Do', [])).toBe(false);
   });
 
   it('counts an archived dependency as satisfied only in the final status', () => {
@@ -618,6 +620,76 @@ describe('Codex review follow-ups', () => {
     writeTask('tasks', 'TASK-6', { parent_task_id: '5' });
     await expect(writer.deleteTask('TASK-5', parser)).rejects.toThrow(/TASK-6/);
     expect(fs.existsSync(target)).toBe(true);
+  });
+
+  it("resolves a bare dependency in the holder's namespace when deleting a draft", async () => {
+    writeTask('tasks', 'TASK-5');
+    const draft = writeTask('archive/drafts', 'DRAFT-5', { status: 'Draft' });
+    const dependent = writeTask('tasks', 'TASK-9', { dependencies: ['5'] });
+    writeTask('tasks', 'TASK-10', { parent_task_id: '5' });
+
+    await writer.deleteTask('DRAFT-5', parser);
+
+    expect(fs.existsSync(draft)).toBe(false);
+    expect(readFrontmatter(dependent).dependencies).toEqual(['5']);
+  });
+
+  it('recomputes links from the current file, so concurrent removals both stick', async () => {
+    writeTask('archive/tasks', 'TASK-5');
+    writeTask('archive/tasks', 'TASK-12');
+    const dependent = writeTask('tasks', 'TASK-9', {
+      dependencies: ['TASK-5', 'TASK-12', 'TASK-7'],
+    });
+
+    await Promise.all([writer.deleteTask('TASK-5', parser), writer.deleteTask('TASK-12', parser)]);
+
+    expect(readFrontmatter(dependent).dependencies).toEqual(['TASK-7']);
+  });
+
+  it('keeps structured and numeric link entries intact, removing only the vacated ID', async () => {
+    writeTask('archive/tasks', 'TASK-5');
+    const dependent = path.join(backlog, 'tasks/task-9 - Title.md');
+    fs.writeFileSync(
+      dependent,
+      '---\nid: TASK-9\ntitle: T\nstatus: To Do\nassignee: []\ndependencies: [5, {id: TASK-12}, 7]\n---\n\nBody\n',
+      'utf-8'
+    );
+
+    await writer.deleteTask('TASK-5', parser);
+
+    expect(readFrontmatter(dependent).dependencies).toEqual([{ id: 'TASK-12' }, 7]);
+  });
+
+  it('removes a numeric self-dependency from the demoted draft', async () => {
+    const source = path.join(backlog, 'tasks/task-5 - Title.md');
+    fs.writeFileSync(
+      source,
+      '---\nid: TASK-5\ntitle: T\nstatus: To Do\nassignee: []\ndependencies: [5, TASK-6]\n---\n\nBody\n',
+      'utf-8'
+    );
+
+    const draftId = await writer.demoteTask('TASK-5', parser);
+
+    expect((await parser.getTask(draftId))?.dependencies).toEqual(['TASK-6']);
+  });
+
+  it('refuses to promote a draft whose frontmatter cannot be parsed, without moving it', async () => {
+    const draft = path.join(backlog, 'drafts/draft-1 - Broken.md');
+    const content = '---\nid: DRAFT-1\ntitle: Broken\nlabels: [unclosed\n---\n\n# Broken\n';
+    fs.mkdirSync(path.dirname(draft), { recursive: true });
+    fs.writeFileSync(draft, content, 'utf-8');
+
+    await expect(writer.promoteDraft('DRAFT-1', parser)).rejects.toThrow(/could not be parsed/);
+    expect(fs.readFileSync(draft, 'utf-8')).toBe(content);
+  });
+
+  it('refuses to restore or delete when two archived records share the ID', async () => {
+    const legacy = writeTask('completed', 'TASK-3');
+    const archived = writeTask('archive/tasks', 'TASK-3');
+
+    await expect(writer.deleteTask('TASK-3', parser)).rejects.toThrow(/more than one/i);
+    await expect(writer.restoreArchivedTask('TASK-3', parser)).rejects.toThrow(/more than one/i);
+    expect(fs.existsSync(legacy) && fs.existsSync(archived)).toBe(true);
   });
 
   it('removes bare numeric dependencies on a vacated ID but keeps bare free-text references', async () => {

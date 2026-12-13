@@ -1,12 +1,15 @@
 import { canonicalTaskId, isArchivedTask, taskIdPrefix, type Task } from './types';
 
+/** Upstream's DEFAULT_STATUSES, used when config.yml configures none. */
+const DEFAULT_STATUSES = ['To Do', 'In Progress', 'Done'] as const;
+
 /**
- * The final ("done") status is the last configured status. Matches upstream Backlog.md's
- * isTerminalStatus: compared trimmed and case-insensitively, and absent when no statuses
- * are configured.
+ * The final ("done") status is the last configured status, or upstream's default `Done`
+ * when none are configured. Compared trimmed and case-insensitively, as upstream.
  */
 export function isTerminalStatus(status: string | undefined, statuses: readonly string[]): boolean {
-  const terminal = statuses.length > 0 ? statuses[statuses.length - 1].trim() : '';
+  const effective = statuses.length > 0 ? statuses : DEFAULT_STATUSES;
+  const terminal = effective[effective.length - 1].trim();
   if (!terminal) return false;
   return (status ?? '').trim().toLowerCase() === terminal.toLowerCase();
 }
