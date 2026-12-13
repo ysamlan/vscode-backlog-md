@@ -422,6 +422,8 @@ export class BacklogParser {
       const raw = yaml.load(content) as Record<string, unknown> | null;
       if (!raw) return {};
       const config = this.normalizeConfigKeys(raw);
+      // Parsed tasks take their status spelling from config, so a changed config re-parses them
+      if (this.cachedConfig) this.taskCache.clear();
       this.cachedConfig = config;
       this.cachedConfigMtime = mtime;
       return config;

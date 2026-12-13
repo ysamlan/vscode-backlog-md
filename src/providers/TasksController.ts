@@ -176,21 +176,12 @@ export class TasksController {
     }
 
     try {
-      // Every tab needs the project name and priorities (the dashboard counts by priority)
-      const config = await this.parser.getConfig();
-      this.host.postMessage({
-        type: 'configUpdated',
-        config: {
-          projectName: config.project_name,
-          priorities: getPriorityOptions(config.priorities),
-        },
-      });
-
-      // Determine which tasks to load based on mode
+      // Determine which tasks to load based on mode (the dashboard sends config itself)
       if (this.viewMode === 'dashboard') {
         await this.refreshDashboard();
         return;
       }
+      await this.postConfig();
 
       if (this.viewMode === 'docs') {
         await this.refreshDocuments();
@@ -205,6 +196,7 @@ export class TasksController {
       this.host.postMessage({ type: 'settingsUpdated', settings: this.getTasksViewSettings() });
 
       // Activate cross-branch mode from config
+      const config = await this.parser.getConfig();
       if (config.check_active_branches) {
         this.dataSourceMode = 'cross-branch';
       }
@@ -881,6 +873,19 @@ export class TasksController {
     }
   }
 
+  /** Every tab needs the project name and the configured priorities. */
+  private async postConfig(): Promise<void> {
+    if (!this.parser) return;
+    const config = await this.parser.getConfig();
+    this.host.postMessage({
+      type: 'configUpdated',
+      config: {
+        projectName: config.project_name,
+        priorities: getPriorityOptions(config.priorities),
+      },
+    });
+  }
+
   /**
    * Refresh dashboard statistics and send to webview
    */
@@ -888,6 +893,8 @@ export class TasksController {
     if (!this.host.isReady() || !this.parser) return;
 
     try {
+      // The dashboard lists the current priorities, even when switched to from another tab
+      await this.postConfig();
       const [tasks, completedTasks, statuses, priorities] = await Promise.all([
         this.parser.getTasks(),
         this.parser.getCompletedTasks(),

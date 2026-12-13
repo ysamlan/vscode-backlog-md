@@ -120,6 +120,25 @@ describe('BacklogCompletionProvider', () => {
       expect([range.start.character, range.end.character]).toEqual([10, 12]);
     });
 
+    it('keeps an inline comment and filters against the quote typed', async () => {
+      const complete = async (line: string, character: number) => {
+        const result = await provider.provideCompletionItems(
+          createMockTextDocument(`---\n${line}\n---\n`) as never,
+          new Position(1, character),
+          mockToken,
+          mockContext
+        );
+        const item = result!.items[0];
+        const range = item.range as { start: Position; end: Position };
+        return { range: [range.start.character, range.end.character], filterText: item.filterText };
+      };
+      expect(await complete('priority: h # escalated', 11)).toEqual({
+        range: [10, 11],
+        filterText: 'high',
+      });
+      expect(await complete("priority: 'h'", 12)).toEqual({ range: [10, 13], filterText: "'high" });
+    });
+
     it('provides milestone completions', async () => {
       const doc = createMockTextDocument('---\nmilestone: \n---\n');
       const result = await provider.provideCompletionItems(

@@ -58,8 +58,9 @@ export class BacklogCompletionProvider implements vscode.CompletionItemProvider 
           const yamlValue = yaml.dump(value, { lineWidth: -1 }).trimEnd();
           if (yamlValue !== value) item.insertText = yamlValue;
           if (valueRange) {
-            item.range = valueRange;
-            item.filterText = yamlValue;
+            item.range = valueRange.range;
+            // Filter against what is typed: the opening quote, if any, then the value
+            item.filterText = `${valueRange.quote}${value}`;
           }
           items.push(item);
         }
@@ -141,22 +142,35 @@ export class BacklogCompletionProvider implements vscode.CompletionItemProvider 
 }
 
 /**
- * The value of a `key: value` frontmatter line, from after the colon's spaces to the end of
- * the line (trailing spaces excluded); undefined when the cursor is not in it.
+ * The scalar value of a `key: value` frontmatter line: a quoted value through its closing
+ * quote, or a plain one up to an inline ` #` comment, trailing spaces excluded. Undefined when
+ * the cursor is not in it. `quote` is the opening quote typed, if any.
  */
 function scalarValueRange(
   document: vscode.TextDocument,
   position: vscode.Position
-): vscode.Range | undefined {
+): { range: vscode.Range; quote: string } | undefined {
   const text = document.lineAt(position.line).text;
   const colon = text.indexOf(':');
   if (colon === -1) return undefined;
-  const start =
-    colon + 1 + (text.slice(colon + 1).length - text.slice(colon + 1).trimStart().length);
-  const end = Math.max(start, text.trimEnd().length);
+  const rest = text.slice(colon + 1);
+  const start = colon + 1 + (rest.length - rest.trimStart().length);
+  const quote = text[start] === "'" || text[start] === '"' ? text[start] : '';
+  let end: number;
+  if (quote) {
+    const close = text.indexOf(quote, start + 1);
+    end = close === -1 ? text.trimEnd().length : close + 1;
+  } else {
+    const comment = text.slice(start).search(/\s#/);
+    end = start + (comment === -1 ? text.slice(start).trimEnd().length : comment);
+  }
+  end = Math.max(start, end);
   if (position.character < start || position.character > end) return undefined;
-  return new vscode.Range(
-    new vscode.Position(position.line, start),
-    new vscode.Position(position.line, end)
-  );
+  return {
+    range: new vscode.Range(
+      new vscode.Position(position.line, start),
+      new vscode.Position(position.line, end)
+    ),
+    quote,
+  };
 }

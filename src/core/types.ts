@@ -9,11 +9,17 @@ export type TaskStatus = string;
 /** Upstream's DEFAULT_STATUSES, used when config.yml configures none. */
 export const DEFAULT_STATUSES: readonly string[] = ['To Do', 'In Progress', 'Done'];
 
-/** The configured statuses, or upstream's defaults when config.yml configures none. */
+/**
+ * The configured statuses, trimmed, or upstream's defaults when config.yml configures none
+ * (upstream's buildKanbanStatusGroups trims them too).
+ */
 export function effectiveStatuses(
-  statuses: readonly string[] | undefined | null
+  statuses: readonly unknown[] | undefined | null
 ): readonly string[] {
-  return statuses && statuses.length > 0 ? statuses : DEFAULT_STATUSES;
+  const configured = Array.isArray(statuses)
+    ? statuses.map((s) => (typeof s === 'string' ? s.trim() : '')).filter(Boolean)
+    : [];
+  return configured.length > 0 ? configured : DEFAULT_STATUSES;
 }
 
 /**
@@ -26,8 +32,8 @@ export function inStatusColumn(
   statuses: readonly string[]
 ): boolean {
   const status = taskStatus.trim();
-  if (status === column) return true;
-  const lower = column.toLowerCase();
+  if (status === column.trim()) return true;
+  const lower = column.trim().toLowerCase();
   return status.toLowerCase() === lower && statuses.some((s) => s.trim().toLowerCase() === lower);
 }
 

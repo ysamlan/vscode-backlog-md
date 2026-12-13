@@ -11,7 +11,7 @@ import * as path from 'path';
 import { BacklogParser } from '../../core/BacklogParser';
 import { BacklogWriter } from '../../core/BacklogWriter';
 import { compareByOrdinal, sortCardsByOrdinal } from '../../core/ordinalUtils';
-import { inStatusColumn, statusMenuOptions } from '../../core/types';
+import { effectiveStatuses, inStatusColumn, statusMenuOptions } from '../../core/types';
 import {
   formatPriorityLabel,
   getPriorityOptions,
@@ -113,6 +113,12 @@ describe('statuses config does not list', () => {
     expect(inStatusColumn('to do', 'To Do', statuses)).toBe(true);
     expect(inStatusColumn('Blocked', 'Blocked', statuses)).toBe(true);
     expect(inStatusColumn('blocked', 'Blocked', statuses)).toBe(false);
+    expect(inStatusColumn('Released', ' Released ', ['Open', ' Released '])).toBe(true);
+  });
+
+  it('trims configured statuses and ignores blank or non-text entries', () => {
+    expect(effectiveStatuses(['Open', ' Released ', '', 3])).toEqual(['Open', 'Released']);
+    expect(effectiveStatuses(['  '])).toEqual(['To Do', 'In Progress', 'Done']);
   });
 });
 
@@ -172,6 +178,20 @@ describe('parser and writer with configured priorities and statuses', () => {
 
   afterEach(() => {
     fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it('re-reads task statuses when config.yml changes', async () => {
+    writeConfig(['project_name: Test', 'statuses: [Open, Closed]']);
+    writeTask(1, ['status: DONE']);
+    const { parser, task } = await parse(1);
+    expect(task.status).toBe('DONE');
+
+    writeConfig(['project_name: Test', 'statuses: [Open, Done]']);
+    const later = new Date(Date.now() + 5000);
+    fs.utimesSync(path.join(backlog, 'config.yml'), later, later);
+    await parser.getConfig();
+    const tasks = await parser.getTasks();
+    expect(tasks.find((t) => t.id === 'TASK-1')!.status).toBe('Done');
   });
 
   it('reads any priority lowercased, without mapping it onto high/medium/low', async () => {

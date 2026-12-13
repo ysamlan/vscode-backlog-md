@@ -1434,6 +1434,22 @@ describe('TasksViewProvider', () => {
         },
       });
     });
+
+    it('should send the current priorities when switching to the dashboard', async () => {
+      const provider = new TasksViewProvider(extensionUri, mockParser, mockContext);
+      resolveView(provider);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      (mockParser.getConfig as ReturnType<typeof vi.fn>).mockResolvedValue({ priorities: ['P0'] });
+      (mockWebview.postMessage as ReturnType<typeof vi.fn>).mockClear();
+
+      provider.setViewMode('dashboard');
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(mockWebview.postMessage).toHaveBeenCalledWith({
+        type: 'configUpdated',
+        config: { projectName: undefined, priorities: [{ label: 'P0', value: 'p0' }] },
+      });
+    });
   });
 
   describe('cross-branch mode from config', () => {
