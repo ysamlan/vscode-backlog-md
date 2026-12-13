@@ -4,7 +4,7 @@ title: Add a per-column sort menu to the Kanban board
 status: To Do
 assignee: []
 created_date: '2026-12-13T15:56:00Z'
-updated_date: '2026-12-13T16:33:00Z'
+updated_date: '2026-12-13T16:46:00Z'
 labels: []
 dependencies:
   - TASK-167.4
@@ -25,10 +25,10 @@ Research upstream first (AGENTS.md behavior alignment policy): `git show v1.57.4
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each Kanban column header has a sort menu with upstream's three options: priority, creation date oldest first, creation date newest first (no due-date sort, as upstream)
+- [ ] #1 A Kanban column header shows a sort menu with upstream's three options (priority, creation date oldest first, creation date newest first; no due-date sort) only where upstream shows it (v1.57.4 TaskColumn.tsx: reordering enabled, at least two cards, none cross-branch)
 - [ ] #2 Choosing a sort rewrites that column's ordinals as upstream does, so the order persists after refresh
 - [ ] #3 Priority sort uses the configured priority order; tasks without a priority go where upstream puts them
 - [ ] #4 Sorting a column does not change updated_date (ordinal-only write) and does not touch other columns
 - [ ] #5 Read-only (cross-branch or archived) tasks are handled as upstream does or are excluded, with the choice documented
-- [ ] #6 Unit tests for the ordinal computation and Playwright tests for the menu; bun run test, lint, typecheck and test:playwright pass
+- [ ] #6 Unit tests for the ordinal computation and Playwright tests for the menu, including no menu on empty, single-card or cross-branch columns; bun run test, lint, typecheck and test:playwright pass
 <!-- AC:END -->
