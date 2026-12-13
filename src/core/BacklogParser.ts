@@ -28,8 +28,8 @@ import { FRONTMATTER_SCHEMA } from './frontmatterSchema';
 import { parseCommentsSection } from './taskComments';
 import {
   findSection,
-  preambleHeading,
-  scanSections,
+  foreignBlockRanges,
+  scanBody,
   sectionText,
   type SectionKey,
 } from './sectionScanner';
@@ -612,20 +612,27 @@ export class BacklogParser {
 
     // Sections, found by the scan the writer uses too, so an edit replaces what is shown
     const body = lines.slice(lineIndex).join('\n');
-    const sections = scanSections(body);
+    const { sections, titleHeading } = scanBody(body);
     const text = (key: SectionKey) => sectionText(body, key, sections)?.trim() || undefined;
+    // Items in another family's block (an example NOTES block in the AC body) are text
     const checklist = (key: SectionKey): ChecklistItem[] => {
       const items: ChecklistItem[] = [];
-      for (const line of (text(key) ?? '').split('\n')) {
+      const section = sectionText(body, key, sections) ?? '';
+      const masked = foreignBlockRanges(section, key);
+      let offset = 0;
+      for (const line of section.split('\n')) {
+        const start = offset;
+        offset += line.length + 1;
+        if (masked.some((range) => start >= range.start && start < range.end)) continue;
         const item = this.parseChecklistItem(line.trim(), items.length + 1);
         if (item) items.push(item);
       }
       return items;
     };
 
-    // Title from a `# ` heading before the first section, when frontmatter has none
+    // Title from the first `# ` heading, when frontmatter has none
     if (!task.title) {
-      const titleMatch = preambleHeading(body, sections)?.match(/^#\s+(?:TASK-\d+\s*-\s*)?(.+)$/i);
+      const titleMatch = titleHeading?.match(/^#\s+(?:TASK-\d+\s*-\s*)?(.+)$/i);
       if (titleMatch) task.title = titleMatch[1].trim();
     }
 
@@ -1153,7 +1160,7 @@ export class BacklogParser {
     // Context, Decision, Consequences and Alternatives, found by the scan the writer uses.
     // Upstream v1.56+ wraps each body in `<!-- SECTION:CONTEXT:BEGIN -->` ... `:END -->`.
     const body = lines.slice(lineIndex).join('\n');
-    const sections = scanSections(body);
+    const { sections, titleHeading } = scanBody(body);
     // Trimmed, as upstream's getDecisionSections reads them
     const text = (key: SectionKey) => sectionText(body, key, sections)?.trim() || undefined;
     decision.context = text('context');
@@ -1161,9 +1168,8 @@ export class BacklogParser {
     decision.consequences = text('consequences');
     decision.alternatives = text('alternatives');
 
-    // Title from a `# ` heading before the first section, when frontmatter has none
-    const heading = decision.title ? undefined : preambleHeading(body, sections);
-    if (heading) decision.title = heading.replace(/^#\s+/, '');
+    // Title from the first `# ` heading, when frontmatter has none
+    if (!decision.title && titleHeading) decision.title = titleHeading.replace(/^#\s+/, '');
 
     // Fall back to filename-based title
     if (!decision.title) {

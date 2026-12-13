@@ -21,6 +21,8 @@
  *   ignores fences; its mdast heading parse and blank-line collapsing follow them.
  * - `## Plan`, `## Notes` and `## Summary` name Implementation Plan, Implementation Notes and
  *   Final Summary, as the extension has always read them; upstream knows only the full titles.
+ * - A checklist section takes its own block as its marked body even after other text (see
+ *   scanBody), so prose its items-only editor never shows is kept.
  */
 
 /**
@@ -33,6 +35,7 @@ const BLOCK_MARKER_PATTERN =
 
 const FENCE_OPENING = /^(`{3,}|~{3,})(.*)$/;
 const LIST_ITEM_MARKER = /^( *)([-+*]|\d{1,9}[.)])(?:[\t ]+|$)/;
+const THEMATIC_BREAK = /^ {0,3}([-*_])(?:[\t ]*\1){2,}[\t ]*$/;
 
 function leadingSpaces(line: string): number {
   let count = 0;
@@ -145,7 +148,8 @@ function createFenceTracker(): FenceTracker {
     if (line.trim() === '') return false;
     const indent = leadingSpaces(line);
     while ((containers[containers.length - 1] ?? 0) > indent) containers.pop();
-    const item = LIST_ITEM_MARKER.exec(line);
+    // `- - -` and `* * *` are thematic breaks, not list items (CommonMark)
+    const item = THEMATIC_BREAK.test(line) ? null : LIST_ITEM_MARKER.exec(line);
     if (item) {
       const column = item[0].length;
       containers.push(column);
@@ -241,9 +245,29 @@ function matchingEndLine(lines: readonly string[], from: number, family: string)
   return -1;
 }
 
-/** Scan a task or decision body (the text after its frontmatter) into its `## ` sections. */
-export function scanSections(body: string): BodySection[] {
+/** Checklist sections, whose editor shows only the items: see scanBody. */
+const CHECKLIST_KEYS: ReadonlySet<SectionKey> = new Set(['acceptanceCriteria', 'definitionOfDone']);
+
+export interface BodyScan {
+  sections: BodySection[];
+  /**
+   * The first `# ` heading outside code fences, raw HTML, list items and marked blocks,
+   * trimmed: a task's or decision's title when its frontmatter has none.
+   */
+  titleHeading?: string;
+}
+
+/**
+ * Scan a task or decision body (the text after its frontmatter) into its `## ` sections.
+ *
+ * A checklist section (Acceptance Criteria, Definition of Done) takes its own block as its
+ * marked body even after other text, where upstream would read the whole section as legacy.
+ * Its editor shows and sends only the items, so a legacy replace would drop prose the user
+ * never saw; between the markers, the old writer's range, it is kept.
+ */
+export function scanBody(body: string): BodyScan {
   const sections: BodySection[] = [];
+  let titleHeading: string | undefined;
   const lines = body.split('\n');
   const inFence = createFenceTracker();
   // The section whose heading was the last non-blank line: its BEGIN marker may follow
@@ -264,8 +288,13 @@ export function scanSections(body: string): BodySection[] {
       // The block owns its text up to the END line: skip it
       let endOffset = offset;
       for (let j = i; j < endLine; j++) endOffset += lines[j].length + 1;
-      const owner = awaitingMarker;
-      if (owner?.key && SECTION_DEFINITIONS[owner.key].family === marker[1]) {
+      const owner = sections[sections.length - 1];
+      if (
+        owner?.key &&
+        !owner.marked &&
+        SECTION_DEFINITIONS[owner.key].family === marker[1] &&
+        (owner === awaitingMarker || CHECKLIST_KEYS.has(owner.key))
+      ) {
         owner.marked = {
           beginEnd: offset + text.length,
           bodyStart: offset + line.length + 1,
@@ -279,8 +308,12 @@ export function scanSections(body: string): BodySection[] {
       continue;
     }
     awaitingMarker = undefined;
-    // A `## ` line in a list item is the item's content, not a heading
-    if (!fenced && /^ {0,3}## /.test(line) && inFence.listColumn() === 0) {
+    // A heading line in a list item is the item's content, not a heading
+    const heading = !fenced && inFence.listColumn() === 0;
+    if (heading && titleHeading === undefined && /^ {0,3}#[\t ]+\S/.test(line)) {
+      titleHeading = text.trim();
+    }
+    if (heading && /^ {0,3}## /.test(line)) {
       const title = text.trim().slice(3).trim();
       if (sections.length > 0) sections[sections.length - 1].end = offset;
       const section: BodySection = {
@@ -295,7 +328,41 @@ export function scanSections(body: string): BodySection[] {
     }
     offset += line.length + 1;
   }
-  return sections;
+  return { sections, titleHeading };
+}
+
+/** Scan a body into its `## ` sections: scanBody's sections. */
+export function scanSections(body: string): BodySection[] {
+  return scanBody(body).sections;
+}
+
+/**
+ * Where, in a section's text, other families' marked blocks are (an example NOTES block in
+ * an Acceptance Criteria body): their checklist lines are text, as upstream's parseChecklist
+ * masks foreign sentinel ranges.
+ */
+export function foreignBlockRanges(
+  text: string,
+  key: SectionKey
+): Array<{ start: number; end: number }> {
+  const { family } = SECTION_DEFINITIONS[key];
+  const lines = text.split('\n');
+  const ranges: Array<{ start: number; end: number }> = [];
+  let offset = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const marker = lines[i].trimEnd().match(BLOCK_MARKER_PATTERN);
+    const endLine =
+      marker?.[2] === 'BEGIN' && marker[1] !== family ? matchingEndLine(lines, i, marker[1]) : -1;
+    if (endLine === -1) {
+      offset += lines[i].length + 1;
+      continue;
+    }
+    const start = offset;
+    for (; i <= endLine; i++) offset += lines[i].length + 1;
+    i = endLine;
+    ranges.push({ start, end: offset });
+  }
+  return ranges;
 }
 
 const DECISION_KEYS: ReadonlySet<SectionKey> = new Set([
@@ -345,19 +412,4 @@ export function sectionText(
   if (!section) return undefined;
   const range = sectionBodyRange(body, section);
   return body.slice(range.start, range.end);
-}
-
-/**
- * The first line before any section that is a `# ` heading, trimmed: a task's or decision's
- * title when its frontmatter has none.
- */
-export function preambleHeading(
-  body: string,
-  sections: readonly BodySection[]
-): string | undefined {
-  return body
-    .slice(0, sections[0]?.start ?? body.length)
-    .split('\n')
-    .map((line) => line.trim())
-    .find((line) => /^#\s+/.test(line));
 }

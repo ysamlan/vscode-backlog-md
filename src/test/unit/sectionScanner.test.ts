@@ -10,7 +10,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { BacklogWriter } from '../../core/BacklogWriter';
 import { BacklogParser } from '../../core/BacklogParser';
-import { findSection, scanSections, sectionText } from '../../core/sectionScanner';
+import { findSection, scanBody, scanSections, sectionText } from '../../core/sectionScanner';
 
 /** A section's text as the parser shows it: what sectionText finds, trimmed. */
 function shown(body: string, key: Parameters<typeof sectionText>[1]): string | undefined {
@@ -120,6 +120,22 @@ describe('scanSections', () => {
     expect(scanSections(body).map((s) => s.key)).toEqual(['description']);
   });
 
+  it('reads a thematic break as a break, not a list item that holds the next heading', () => {
+    const body = '## Context\n\nText.\n\n- - -\n\n  ## Decision\n\nKept.\n';
+    expect(scanSections(body).map((s) => s.key)).toEqual(['context', 'decision']);
+  });
+
+  it('takes the first # heading outside code fences as the title heading', () => {
+    const body = '```sh\n# install dependencies\n```\n\n## Context\n\nx\n\n# Architecture choice\n';
+    expect(scanBody(body).titleHeading).toBe('# Architecture choice');
+  });
+
+  it("takes a checklist's own block after other text as its marked body", () => {
+    const body =
+      '## Acceptance Criteria\n\nThese must hold:\n\n<!-- AC:BEGIN -->\n- [ ] #1 One\n<!-- AC:END -->\n\nTrailing note.\n';
+    expect(shown(body, 'acceptanceCriteria')).toBe('- [ ] #1 One');
+  });
+
   it('hides markers and headings inside another block, such as a comment', () => {
     const body =
       '## Comments\n\n<!-- COMMENTS:BEGIN -->\n<!-- AC:BEGIN -->\n## Acceptance Criteria\n<!-- AC:END -->\n<!-- COMMENTS:END -->\n';
@@ -211,6 +227,64 @@ describe('the parser and writer read the same sections', () => {
     await writer.toggleChecklistItem('TASK-9', 'acceptanceCriteria', 1, parser);
 
     expect(fs.readFileSync(filePath, 'utf-8')).toContain('- [x] #1 Real criterion');
+  });
+
+  it('keeps a # heading title after a section is added above it', async () => {
+    writeFile(
+      'tasks/task-9 - Sections.md',
+      '---\nid: TASK-9\nstatus: To Do\n---\n\n# TASK-9 - Heading title\n\nText.\n'
+    );
+    expect((await parser.getTask('TASK-9'))?.title).toBe('Heading title');
+
+    await writer.updateTask('TASK-9', { description: 'Added.' }, parser);
+
+    const task = await parser.getTask('TASK-9');
+    expect(task?.title).toBe('Heading title');
+    expect(task?.description).toBe('Added.');
+  });
+
+  it('keeps prose around a checklist block that does not follow its heading', async () => {
+    const filePath = writeFile(
+      'tasks/task-9 - Sections.md',
+      `${FRONTMATTER}\n## Acceptance Criteria\n\nThese must hold:\n\n<!-- AC:BEGIN -->\n- [ ] #1 One\n<!-- AC:END -->\n\nTrailing note.\n`
+    );
+    expect((await parser.getTask('TASK-9'))?.acceptanceCriteria.map((i) => i.text)).toEqual([
+      'One',
+    ]);
+
+    await writer.updateTask(
+      'TASK-9',
+      { acceptanceCriteria: '- [ ] #1 One\n- [ ] #2 Two' } as never,
+      parser
+    );
+
+    expect(body(fs.readFileSync(filePath, 'utf-8'))).toBe(
+      '\n## Acceptance Criteria\n\nThese must hold:\n\n<!-- AC:BEGIN -->\n- [ ] #1 One\n- [ ] #2 Two\n<!-- AC:END -->\n\nTrailing note.\n'
+    );
+  });
+
+  it('changes nothing when toggling a checklist the task does not have', async () => {
+    const content = `${FRONTMATTER}\n<!-- AC:BEGIN -->\n- [ ] #1 Stray\n<!-- AC:END -->\n\n## Definition of Done\n<!-- DOD:BEGIN -->\n- [ ] #1 Done item\n<!-- DOD:END -->\n`;
+    const filePath = writeFile('tasks/task-9 - Sections.md', content);
+    await writer.toggleChecklistItem('TASK-9', 'acceptanceCriteria', 1, parser);
+
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(content);
+  });
+
+  it('neither reads nor toggles a checklist item in an example block', async () => {
+    const filePath = writeFile(
+      'tasks/task-9 - Sections.md',
+      `${FRONTMATTER}\n## Acceptance Criteria\n<!-- AC:BEGIN -->\n- [ ] #1 Real\n\nExample notes:\n\n<!-- SECTION:NOTES:BEGIN -->\n- [ ] #1 Example\n<!-- SECTION:NOTES:END -->\n<!-- AC:END -->\n`
+    );
+    expect((await parser.getTask('TASK-9'))?.acceptanceCriteria.map((i) => i.text)).toEqual([
+      'Real',
+    ]);
+
+    await writer.toggleChecklistItem('TASK-9', 'acceptanceCriteria', 1, parser);
+
+    const written = fs.readFileSync(filePath, 'utf-8');
+    expect(written).toContain('- [x] #1 Real');
+    expect(written).toContain('- [ ] #1 Example');
   });
 
   it('neither reads nor replaces a heading that only contains a section name', async () => {

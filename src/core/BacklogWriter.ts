@@ -20,6 +20,7 @@ import { FRONTMATTER_SCHEMA, REWRITE_SCHEMA, untagOwnedTimestamps } from './fron
 import { isDeepStrictEqual } from 'util';
 import {
   findSection,
+  foreignBlockRanges,
   scanSections,
   sectionBodyRange,
   sectionMarkers,
@@ -1540,11 +1541,21 @@ export class BacklogWriter {
       start: bodyStart + bodyRange.start,
       end: bodyStart + bodyRange.end,
     };
-    const toggled = range
-      ? content.slice(0, range.start) +
-        content.slice(range.start, range.end).replace(regex, toggle) +
-        content.slice(range.end)
-      : content.replace(regex, toggle);
+    // No such checklist: nothing the UI showed to toggle
+    if (!range) return;
+    // An item in another family's block in the section (an example) is text
+    const section = content.slice(range.start, range.end);
+    const masked = foreignBlockRanges(section, listType);
+    const toggled =
+      content.slice(0, range.start) +
+      section.replace(
+        regex,
+        (match: string, prefix: string, check: string, suffix: string, at: number) =>
+          masked.some((r) => at >= r.start && at < r.end)
+            ? match
+            : toggle(match, prefix, check, suffix)
+      ) +
+      content.slice(range.end);
     if (toggled === content) return;
 
     // Only the checkbox and the timestamp lines change, so the rest of the file stays as

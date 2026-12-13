@@ -4,7 +4,7 @@ title: Share one section scanner between the task parser and writer
 status: Done
 assignee: []
 created_date: '2026-12-13T16:33:00Z'
-updated_date: '2026-12-13T20:24:00Z'
+updated_date: '2026-12-13T20:29:00Z'
 labels: []
 dependencies:
   - TASK-167.5
@@ -86,6 +86,15 @@ Skipped as minor at real sizes (< 1 ms per save):
 - repeated scans of one body within updateTask
 
 Filed as follow-ups (outside this task): TASK-175 (milestone description edits delete the rest of the file) and TASK-176 (the toggle regex misses items the parser shows).
+
+Local Codex review pass 1 (6 findings, all fixed, each with a test that failed before the fix):
+- P1: a `# Title` fallback after a section was added above it was lost. The title now comes from the first `# ` heading outside fences, raw HTML, lists and blocks (`scanBody().titleHeading`). That also fixes P3: a `# ` line in a fenced example became a decision's title.
+- P1: prose before an unattached `<!-- AC:BEGIN -->` was deleted on edit. A checklist section now takes its own block anywhere in the section as its marked body, because its items-only editor can't show the prose. This is a documented divergence.
+- P2: a toggle with no checklist section rewrote matches across the whole file. It now changes nothing.
+- P2: checklist items inside another family's block (an example NOTES block in the AC body) were read and toggled. They are now masked, as upstream's parseChecklist does, with `foreignBlockRanges`.
+- P2: `- - -` / `* * *` thematic breaks were read as list items, which hid a following indented heading.
+
+Security review (the standard /security-review run via subagent): no findings.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
