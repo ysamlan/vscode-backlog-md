@@ -17,6 +17,8 @@ import {
 } from './types';
 import { GitBranchService } from './GitBranchService';
 import { CrossBranchTaskLoader } from './CrossBranchTaskLoader';
+import { normalizeDueDate } from './utcTimestamp';
+import { FRONTMATTER_SCHEMA } from './frontmatterSchema';
 
 /**
  * Raw frontmatter structure from YAML parsing
@@ -33,7 +35,11 @@ interface RawFrontmatter {
   dependencies?: string[] | string;
   references?: string[] | string;
   documentation?: string[] | string;
+  modified_files?: string[] | string;
+  onStatusChange?: string;
   type?: string;
+  project?: string;
+  due_date?: unknown;
   parent?: string;
   parent_task_id?: string;
   subtasks?: string[] | string;
@@ -86,8 +92,10 @@ function preprocessFrontmatter(raw: string): string {
         return `${prefix}[${normalized.join(', ')}]${comment}`;
       }
 
-      // Bare scalar — quote if not already quoted and not a block indicator
-      if (value && !value.startsWith("'") && !value.startsWith('"') && !value.startsWith('-')) {
+      // Bare scalar — quote if not already quoted, not a block indicator, and not YAML syntax
+      // quoting would turn into a plain string: an anchor or alias (`&ref_0`, `*ref_0`), or a
+      // comment ahead of a block list (`assignee: # owner`)
+      if (value && !/^['"&*#-]/.test(value)) {
         return `${prefix}"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
       }
       return line;
@@ -142,6 +150,12 @@ export const ARCHIVED_TASK_FOLDERS = ['archive/tasks', 'completed', 'archive/dra
 /**
  * Parses Backlog.md task files from the filesystem
  */
+/**
+ * A checklist item line, once trimmed: "- [ ] #1 Item text" or "- [x] Item text". Groups: the
+ * check mark, the optional #id, the text. The writer uses it too, to compare checklists.
+ */
+export const CHECKLIST_ITEM_PATTERN = /^-\s*\[([ xX])\]\s*(?:#(\d+)\s+)?(.+)$/;
+
 export class BacklogParser {
   private cachedConfig: BacklogConfig | undefined;
   private cachedConfigMtime: number | undefined;
@@ -551,7 +565,10 @@ export class BacklogParser {
       // Parse frontmatter using js-yaml
       try {
         const frontmatterYaml = preprocessFrontmatter(frontmatterLines.join('\n'));
-        const frontmatter = yaml.load(frontmatterYaml) as RawFrontmatter | null;
+        // Dates stay the strings written (the default schema makes Date objects)
+        const frontmatter = yaml.load(frontmatterYaml, {
+          schema: FRONTMATTER_SCHEMA,
+        }) as RawFrontmatter | null;
         if (frontmatter) {
           this.applyFrontmatter(frontmatter, task);
         }
@@ -721,8 +738,26 @@ export class BacklogParser {
     if (fm.documentation) {
       task.documentation = this.normalizeStringArray(fm.documentation);
     }
+    if (fm.modified_files) {
+      task.modifiedFiles = this.normalizeStringArray(fm.modified_files);
+    }
     if (fm.type) {
       task.type = String(fm.type);
+    }
+    if (fm.onStatusChange) {
+      task.onStatusChange = String(fm.onStatusChange);
+    }
+    if (fm.project) {
+      task.project = String(fm.project);
+    }
+    if (fm.due_date) {
+      // Upstream refuses to load a task with an invalid due date; a viewer should still show
+      // the task, so an unreadable value is ignored here (and left in the file untouched).
+      try {
+        task.dueDate = normalizeDueDate(fm.due_date);
+      } catch {
+        // Leave dueDate unset
+      }
     }
     if (fm.reporter) {
       task.reporter = String(fm.reporter);
@@ -896,48 +931,18 @@ export class BacklogParser {
   }
 
   /**
-   * Normalize a date value that may be a Date object (from yaml.load)
-   * or a string. Preserves HH:mm time when present. Handles legacy formats
-   * (DD-MM-YY, DD/MM/YY, DD.MM.YY) for upstream compatibility.
+   * A stored date as written, like upstream's normalizeDate: frontmatter is read with
+   * FRONTMATTER_SCHEMA, so dates stay strings and keep their exact form (see
+   * core/utcTimestamp.ts).
+   * Legacy DD-MM-YY, DD/MM/YY and DD.MM.YY dates are converted to YYYY-MM-DD.
    */
   private normalizeDateValue(value: unknown): string {
     if (!value) return '';
-    if (value instanceof Date) {
-      const hours = value.getUTCHours();
-      const minutes = value.getUTCMinutes();
-      const seconds = value.getUTCSeconds();
-      if (hours === 0 && minutes === 0 && seconds === 0) {
-        return value.toISOString().slice(0, 10);
-      }
-      return value.toISOString().slice(0, 16).replace('T', ' ');
-    }
     const str = String(value)
       .trim()
       .replace(/^['"]|['"]$/g, '');
-    if (!str) return '';
-
-    // YYYY-MM-DD HH:mm (already correct)
-    if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(str)) return str;
-
-    // YYYY-MM-DDTHH:mm → convert T to space
-    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(str)) return str.replace('T', ' ');
-
-    // YYYY-MM-DD (standard)
-    if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
-
-    // Legacy: DD-MM-YY
-    let match = str.match(/^(\d{2})-(\d{2})-(\d{2})$/);
-    if (match) return `20${match[3]}-${match[2]}-${match[1]}`;
-
-    // Legacy: DD/MM/YY
-    match = str.match(/^(\d{2})\/(\d{2})\/(\d{2})$/);
-    if (match) return `20${match[3]}-${match[2]}-${match[1]}`;
-
-    // Legacy: DD.MM.YY
-    match = str.match(/^(\d{2})\.(\d{2})\.(\d{2})$/);
-    if (match) return `20${match[3]}-${match[2]}-${match[1]}`;
-
-    return str;
+    const legacy = str.match(/^(\d{2})([-/.])(\d{2})\2(\d{2})$/);
+    return legacy ? `20${legacy[4]}-${legacy[3]}-${legacy[1]}` : str;
   }
 
   private parseStatus(value: string): TaskStatus {
@@ -970,7 +975,7 @@ export class BacklogParser {
 
   private parseChecklistItem(line: string, fallbackIndex: number): ChecklistItem | undefined {
     // Match patterns like "- [ ] #1 Item text" or "- [x] Item text"
-    const match = line.match(/^-\s*\[([ xX])\]\s*(?:#(\d+)\s+)?(.+)$/);
+    const match = line.match(CHECKLIST_ITEM_PATTERN);
     if (!match) return undefined;
 
     return {
@@ -1104,7 +1109,9 @@ export class BacklogParser {
       lineIndex++; // Skip closing ---
 
       try {
-        const fm = yaml.load(frontmatterLines.join('\n')) as Record<string, unknown> | null;
+        const fm = yaml.load(frontmatterLines.join('\n'), {
+          schema: FRONTMATTER_SCHEMA,
+        }) as Record<string, unknown> | null;
         if (fm) {
           if (fm.id) doc.id = String(fm.id).toUpperCase();
           if (fm.title) doc.title = String(fm.title);
@@ -1181,7 +1188,9 @@ export class BacklogParser {
       lineIndex++; // Skip closing ---
 
       try {
-        const fm = yaml.load(frontmatterLines.join('\n')) as Record<string, unknown> | null;
+        const fm = yaml.load(frontmatterLines.join('\n'), {
+          schema: FRONTMATTER_SCHEMA,
+        }) as Record<string, unknown> | null;
         if (fm) {
           if (fm.id) decision.id = String(fm.id).toUpperCase();
           if (fm.title) decision.title = String(fm.title);

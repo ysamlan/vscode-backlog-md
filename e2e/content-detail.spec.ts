@@ -105,8 +105,38 @@ test.describe('Document Detail', () => {
     });
     await page.waitForTimeout(100);
 
-    await expect(page.locator('.detail-dates')).toContainText('Created: 2024-01-15');
-    await expect(page.locator('.detail-dates')).toContainText('Updated: 2024-02-01');
+    // Calendar dates are shown localized, as that day in every timezone
+    const [created, updated] = await page.evaluate(() =>
+      ['2024-01-15', '2024-02-01'].map((day) =>
+        new Date(`${day}T00:00:00Z`).toLocaleDateString(undefined, { timeZone: 'UTC' })
+      )
+    );
+    await expect(page.locator('.detail-dates')).toContainText(`Created: ${created}`);
+    await expect(page.locator('.detail-dates')).toContainText(`Updated: ${updated}`);
+    await expect(page.locator('.detail-dates time').first()).toHaveAttribute(
+      'datetime',
+      '2024-01-15'
+    );
+  });
+
+  test('shows an upstream UTC timestamp as a local date and time, with the stored value on hover', async ({
+    page,
+  }) => {
+    await postMessageToWebview(page, {
+      type: 'documentData',
+      document: { ...sampleDocument, createdAt: '2026-11-20T23:18:43Z', updatedAt: undefined },
+      contentHtml: '<p>Content</p>',
+    });
+
+    const expected = await page.evaluate(() =>
+      new Date('2026-11-20T23:18:43Z').toLocaleString(undefined, {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      })
+    );
+    const time = page.locator('.detail-dates time');
+    await expect(time).toHaveText(expected);
+    await expect(time).toHaveAttribute('title', '2026-11-20T23:18:43Z');
   });
 
   test('renders HTML content in document body', async ({ page }) => {
@@ -245,7 +275,10 @@ test.describe('Decision Detail', () => {
     });
     await page.waitForTimeout(100);
 
-    await expect(page.locator('.date-label')).toContainText('2024-01-10');
+    const expected = await page.evaluate(() =>
+      new Date('2024-01-10T00:00:00Z').toLocaleDateString(undefined, { timeZone: 'UTC' })
+    );
+    await expect(page.locator('.date-label')).toContainText(expected);
   });
 
   test('renders all decision sections', async ({ page }) => {

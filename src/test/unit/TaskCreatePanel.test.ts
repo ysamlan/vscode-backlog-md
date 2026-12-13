@@ -288,7 +288,9 @@ describe('TaskCreatePanel', () => {
         { title: 'New Task', description: 'Description' },
         mockParser
       );
-      expect(mockWriter.promoteDraft).toHaveBeenCalledWith('DRAFT-1', mockParser);
+      expect(mockWriter.promoteDraft).toHaveBeenCalledWith('DRAFT-1', mockParser, undefined, {
+        asNewTask: true,
+      });
     });
 
     it('should dispose panel and open task detail on success', async () => {
@@ -440,7 +442,9 @@ describe('TaskCreatePanel', () => {
         { title: 'Fallback Task', description: undefined },
         mockParser
       );
-      expect(mockWriter.promoteDraft).toHaveBeenCalledWith('DRAFT-2', mockParser);
+      expect(mockWriter.promoteDraft).toHaveBeenCalledWith('DRAFT-2', mockParser, undefined, {
+        asNewTask: true,
+      });
     });
   });
 

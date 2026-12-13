@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { BacklogDecision } from '../../lib/types';
   import { vscode } from '../../stores/vscode.svelte';
+  import { formatStoredUtcDateForDisplay } from '../../lib/date-display';
 
   let {
     decisions,
@@ -87,7 +88,9 @@
                 <span class="status-badge {getStatusBadgeClass(decision.status)}">{decision.status}</span>
               {/if}
               {#if decision.date}
-                <span class="date-text">{decision.date}</span>
+                <time class="date-text" datetime={decision.date} title={decision.date}
+                  >{formatStoredUtcDateForDisplay(decision.date)}</time
+                >
               {/if}
             </div>
           </div>

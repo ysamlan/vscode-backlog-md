@@ -58,7 +58,15 @@ export interface Task {
   implementationPlan?: string;
   references?: string[];
   documentation?: string[];
+  /** Project-relative files the task changed (upstream `modified_files`, v1.45+) */
+  modifiedFiles?: string[];
   type?: string;
+  /** Upstream `project` (v1.51+), one of config `projects` */
+  project?: string;
+  /** Per-task status change callback (overrides config `onStatusChange`) */
+  onStatusChange?: string;
+  /** Upstream `due_date` (v1.51+): a calendar day, `YYYY-MM-DD` */
+  dueDate?: string;
   parentTaskId?: string;
   folder?: TaskFolder;
   filePath: string;
@@ -213,6 +221,10 @@ export interface BacklogConfig {
   default_editor?: string;
   statuses?: string[];
   priorities?: string[];
+  /** Task types (upstream v1.48+); defaults to bug/feature/enhancement/task/chore/docs/spike */
+  types?: string[];
+  /** Projects a task can belong to (upstream v1.51+) */
+  projects?: string[];
   labels?: string[];
   milestones?: Milestone[];
   definition_of_done?: string[];

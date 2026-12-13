@@ -982,13 +982,10 @@ status: To Do
       vi.mocked(fs.readFileSync).mockReturnValue(content);
       mockReaddirSync(['task-1.md']);
 
-      // Toggle non-existent #999 - should not throw, just not change anything
+      // Toggle non-existent #999 - should not throw, and leaves the file untouched
       await writer.toggleChecklistItem('TASK-1', 'acceptanceCriteria', 999, mockParser);
 
-      const writtenContent = vi.mocked(fs.writeFileSync).mock.calls[0][1] as string;
-      // Original items should be unchanged
-      expect(writtenContent).toContain('- [ ] #1 First item');
-      expect(writtenContent).toContain('- [ ] #2 Second item');
+      expect(fs.writeFileSync).not.toHaveBeenCalled();
     });
 
     it('should handle checklist item with special regex characters', async () => {
@@ -2066,7 +2063,9 @@ status: To Do
       mockReaddirSync(['task-1.md']);
       await writer.updateTask('TASK-1', { status: originalTask!.status }, mockParser);
 
-      const writtenContent = vi.mocked(fs.writeFileSync).mock.calls[0][1] as string;
+      // An update that changes nothing leaves the file alone (no write)
+      const writtenContent =
+        (vi.mocked(fs.writeFileSync).mock.calls[0]?.[1] as string | undefined) ?? originalContent;
 
       // Step 3: parse written content
       const roundTrippedTask = parser.parseTaskContent(
@@ -2214,11 +2213,9 @@ created_date: 2026-01-15
 updated_date: 2026-01-20
 ---
 `;
-      // Note: updateTask always sets updated_date to today, so we check
-      // that it survives as a valid date string
+      // The round-trip update changes nothing, so updated_date keeps its value (upstream v1.48+)
       const { roundTripped } = await roundTrip(content);
-      expect(roundTripped.updatedAt).toBeDefined();
-      expect(roundTripped.updatedAt).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+      expect(roundTripped.updatedAt).toBe('2026-01-20');
     });
 
     it('should preserve reporter field', async () => {
@@ -2402,7 +2399,7 @@ Summary text.
     });
 
     it('should round-trip a CLI-produced task file with zero diff', async () => {
-      // Canonical backlog.md CLI output: single-quoted dates, block-style
+      // Canonical backlog.md v1.57.4 output: single-quoted UTC timestamps, block-style
       // arrays, canonical field order, blank line between frontmatter and body.
       const cliProduced = `---
 id: TASK-10
@@ -2410,8 +2407,8 @@ title: Example task
 status: In Progress
 assignee:
   - '@alice'
-created_date: '2026-02-09 10:00'
-updated_date: '2026-02-10 12:00'
+created_date: '2026-02-09T10:00:00Z'
+updated_date: '2026-02-10T12:00:00Z'
 labels:
   - parser
   - upstream
@@ -2435,8 +2432,11 @@ Canonical example.
       vi.mocked(fs.readFileSync).mockReturnValue(cliProduced);
       mockReaddirSync(['task-10.md']);
 
-      // No-op update: write the file back with no field changes.
-      await writer.updateTask('TASK-10', {}, mockParser);
+      // Rewrite the file from a status change; the frozen clock matches updated_date.
+      vi.mocked(fs.readFileSync).mockReturnValue(
+        cliProduced.replace('status: In Progress', 'status: To Do')
+      );
+      await writer.updateTask('TASK-10', { status: 'In Progress' }, mockParser);
 
       const writtenContent = vi.mocked(fs.writeFileSync).mock.calls[0][1] as string;
       expect(writtenContent).toBe(cliProduced);
@@ -2450,8 +2450,8 @@ id: TASK-11
 title: Minimal task
 status: To Do
 assignee: []
-created_date: '2026-02-10 12:00'
-updated_date: '2026-02-10 12:00'
+created_date: '2026-02-10T12:00:00Z'
+updated_date: '2026-02-10T12:00:00Z'
 labels: []
 dependencies: []
 ---
@@ -2461,10 +2461,10 @@ dependencies: []
 Body.
 `;
 
-      vi.mocked(fs.readFileSync).mockReturnValue(cliProduced);
+      vi.mocked(fs.readFileSync).mockReturnValue(cliProduced.replace('Minimal task', 'Old title'));
       mockReaddirSync(['task-11.md']);
 
-      await writer.updateTask('TASK-11', {}, mockParser);
+      await writer.updateTask('TASK-11', { title: 'Minimal task' }, mockParser);
 
       const writtenContent = vi.mocked(fs.writeFileSync).mock.calls[0][1] as string;
       expect(writtenContent).toBe(cliProduced);
@@ -2476,7 +2476,7 @@ Body.
       const cliProduced = `---
 id: DECISION-001
 title: Use TypeScript
-date: '2026-02-10 12:00'
+date: '2026-02-10T12:00:00Z'
 status: proposed
 ---
 ## Context
@@ -2516,8 +2516,8 @@ Steeper learning curve.
 id: DOC-001
 title: API Guide
 type: guide
-created_date: '2026-02-09 10:00'
-updated_date: '2026-02-10 12:00'
+created_date: '2026-02-09T10:00:00Z'
+updated_date: '2026-02-10T12:00:00Z'
 tags:
   - api
 ---

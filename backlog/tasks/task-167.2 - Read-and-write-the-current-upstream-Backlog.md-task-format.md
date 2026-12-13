@@ -1,9 +1,10 @@
 ---
 id: TASK-167.2
 title: Read and write the current upstream Backlog.md task format
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-13T00:48:00Z'
+updated_date: '2026-12-13T05:23:00Z'
 labels: []
 dependencies:
   - TASK-167.1
@@ -11,6 +12,18 @@ references:
   - https://github.com/MrLesk/Backlog.md/releases/tag/v1.57.4
 documentation:
   - AGENTS.md
+modified_files:
+  - AGENTS.MD
+  - e2e/content-detail.spec.ts
+  - src/core/BacklogParser.ts
+  - src/core/BacklogWriter.ts
+  - src/core/types.ts
+  - src/core/utcTimestamp.ts
+  - src/test/unit/BacklogWriter.test.ts
+  - src/test/unit/upstreamTaskFormat.test.ts
+  - src/webview/components/content-detail/ContentDetail.svelte
+  - src/webview/components/kanban/KanbanColumn.svelte
+  - src/webview/lib/date-display.ts
 parent_task_id: TASK-167
 priority: medium
 type: enhancement
@@ -21,28 +34,70 @@ type: enhancement
 <!-- SECTION:DESCRIPTION:BEGIN -->
 Upstream Backlog.md changed its task file format and several data rules between v1.44.0 and v1.57.4. The extension's parser and writer still follow the older format. As a result it misreads some upstream-written files, ignores new fields, and churns git diffs by rewriting values in the old style. None of these destroy data on their own; those cases are covered by the sibling data-integrity subtask.
 
-What changed upstream (compare against the `v1.57.4` tag; serializer in `src/markdown/serializer.ts`, sections in `structured-sections.ts`):
+This task covers the frontmatter format. Priorities and final-status rules are in TASK-167.4; Comments and decision section markers are in TASK-167.5.
+
+What changed upstream (compare against the `v1.57.4` tag; serializer in `src/markdown/serializer.ts`, timestamps in `src/utils/utc-timestamp.ts`):
 - **New task frontmatter fields:** `due_date` (date-only `YYYY-MM-DD`, also allowed on milestones; upstream throws on invalid values; v1.51 89aae73b, 53bbf721), `modified_files` (v1.45 b2b259cc), `type` (v1.48 25e34ff3; config `types` defaults to bug/feature/enhancement/task/chore/docs/spike), and `project` (v1.51 7f9eabcd; config `projects`).
 - **Serialization order is now:** id, title, status, assignee, reporter, created_date, updated_date, due_date, labels, milestone, dependencies, references, documentation, modified_files, parent_task_id, subtasks, priority, type, project, ordinal, onStatusChange. The extension currently puts `type` right after `title` and appends the other new fields at the end.
 - **Timestamps** are now written as quoted explicit UTC with seconds, e.g. `'2026-11-20T23:18:43Z'` (v1.55 6615b0cd; v1.56 5e678e5f). Legacy `YYYY-MM-DD HH:mm` values are treated as UTC and rewritten on the next edit. The extension can't parse the new form for display: it shows the raw string. The Kanban column also reads legacy strings as local time, so mixed formats sort wrongly.
-- **Custom priorities:** priority can be any value from config `priorities`, stored lowercased (v1.48 0efd50f2, BACK-530). The extension maps priorities by substring ("highest" becomes high, "critical" is dropped) and hardcodes high/medium/low in task detail.
-- **Final status** is the last configured status everywhere (v1.56 3f9571d7, b461c98d). The extension's parser turns any status containing "done" or "complete" into Done before consulting config, and one Kanban column check still uses `/done|complete/i`.
-- **Comments section:** `## Comments` with `<!-- COMMENTS:BEGIN/END -->`, then per comment `<!-- COMMENT:BEGIN/END -->` with `author:`/`created:` lines and the body between `---` delimiters. It sits between Implementation Notes and Final Summary (v1.46 51e74170). The extension ignores it safely, but adds a missing Notes section after Comments instead of before.
-- **Decisions:** section bodies are wrapped in `<!-- SECTION:CONTEXT|DECISION|CONSEQUENCES|ALTERNATIVES:BEGIN/END -->`, and decisions gain `updated_date` and `superseded_by` (v1.56 e1c9be1f, 6bad2e63). The extension keeps the marker lines inside the section text.
 - **updated_date** is no longer bumped by ordinal-only reorders (v1.48 a0193e50). The extension bumps it on every drag reorder.
-
-This may be large enough to split into more than one PR. If it is, create sibling subtasks under the parent rather than growing this one.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Parser reads due_date, modified_files, type, and project from task frontmatter, and writer round-trips them in upstream v1.57.4's field order (byte-for-byte serializer tests against upstream-written fixtures)
-- [ ] #2 New and edited tasks get created_date/updated_date in upstream's quoted UTC 'YYYY-MM-DDTHH:mm:ssZ' form; legacy values still parse as UTC, display as localized dates, and sort correctly mixed with new-form values
-- [ ] #3 Priorities come from config priorities when set (any value, stored lowercased) and default to high/medium/low otherwise; priority controls and sorting use the configured list
-- [ ] #4 Status parsing never rewrites a configured status (e.g. 'Completed', 'Not Done'); 'done' logic everywhere uses the last configured status
-- [ ] #5 Task Comments sections written by upstream are parsed and preserved on save, and Implementation Notes is inserted before Comments when added
-- [ ] #6 Decision sections with upstream markers parse to clean section text, and updated_date/superseded_by are read
-- [ ] #7 Drag-to-reorder that only changes ordinal does not change updated_date
-- [ ] #8 AGENTS.md 'Upstream Backlog.md Reference' (frontmatter fields, serialization order, date formats, body sections, config keys) is updated to v1.57.4
-- [ ] #9 Unit tests cover each behavior; bun run test, lint, typecheck, and test:playwright pass
+- [x] #1 Parser reads due_date, modified_files, type, and project from task frontmatter, and writer round-trips them in upstream v1.57.4's field order (byte-for-byte serializer tests against upstream-written fixtures)
+- [x] #2 New and edited tasks get created_date/updated_date in upstream's quoted UTC 'YYYY-MM-DDTHH:mm:ssZ' form; legacy values still parse as UTC, display as localized dates, and sort correctly mixed with new-form values
+- [x] #3 Drag-to-reorder that only changes ordinal does not change updated_date
+- [x] #4 AGENTS.md 'Upstream Backlog.md Reference' (frontmatter fields, serialization order, date formats, config keys) is updated to v1.57.4
+- [x] #5 Unit tests cover each behavior; bun run test, lint, typecheck, and test:playwright pass
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Split on 2026-12-12: priorities and final-status rules moved to TASK-167.4; Comments and decision section markers moved to TASK-167.5. This task keeps the frontmatter format: new fields, field order, UTC timestamps, and ordinal-only reorders.
+
+Fixtures in upstreamTaskFormat.test.ts are real upstream output: generated by running serializeTask/serializeDocument from a v1.57.4 worktree (tmp/upstream-1574).
+
+Found while matching byte-for-byte: upstream patches gray-matter to dump with js-yaml 4 (patches/gray-matter@4.0.3.patch + overrides js-yaml 4.3.2). Our gray-matter used its bundled js-yaml 3, which quotes more strings (URLs, legacy 'YYYY-MM-DD HH:mm'). BacklogWriter now passes a js-yaml 4 engine to matter.stringify.
+
+Timestamps: src/core/utcTimestamp.ts ports formatUtcTimestamp/parseStoredUtcDate/normalizeStoredTimestamp/normalizeDueDate; shared by host and webviews. Every task/document write normalizes created_date/updated_date (decisions: date) like upstream saveTask. New tasks/drafts/subtasks/documents get created_date only (upstream createTask).
+
+updated_date is bumped only when the stored record (minus ordinal/updated_date) changes, as upstream hasUpdatedDateRelevantChanges; an update that changes nothing no longer writes the file at all.
+
+Deliberate divergence: upstream refuses to load a task with an invalid due_date; the parser ignores the value instead so the task still shows (the writer still refuses invalid input).
+
+Also fixed: date-only values displayed as the previous day in timezones west of UTC (toLocaleDateString without timeZone: 'UTC'). Document and decision dates in the content view are now localized too, with the stored value in <time datetime/title>.
+
+Not in scope, noticed: createDocument writes uppercase DOC-NNN ids while upstream writes lowercase doc-N; parser.getDocument is case-sensitive on the uppercased id. Candidate for TASK-167.5 or a follow-up.
+
+Local Codex review (15 rounds before push) hardened the writer's edge cases; every finding was fixed except two declined P3s:
+- Explicit YAML tags: the writer reads with a rewrite schema that accepts only `!!timestamp` (any spelling) on a date field the record kind owns, rewritten as upstream's quoted string; any other tagged metadata, or a tagged mapping key, makes the rewrite refuse the file. Document/decision/milestone rewrites refuse unreadable frontmatter too.
+- Checklist toggles edit only the checkbox plus the updated_date/legacy created_date values (comments kept, BOM and trailing-space delimiters recognized); when the dates can't be edited in place the header is left exactly as written and updated_date is not stamped (never a full rewrite).
+- updated_date comparison: owned fields only, lists read as the parser reads them (missing = [], scalar = one item, legacy `assignees`); a section saved with its text (ignoring surrounding blank lines, LF-normalized) or a checklist with the same items (id, checked, text, using the parser's shared CHECKLIST_ITEM_PATTERN) leaves the body as written.
+- Done columns sort by ordinal first, then most recently changed (upstream sortTasksForStatus), so drags in Done stick.
+- New Task panel promotes with `asNewTask`, so panel-created tasks get created_date only.
+- Milestones have their own format (id, title). Empty-value omission applies only to the kind's own fields.
+- assignee/reporter lists at any depth are unshared before dumping so no anchor lands on those lines (verified against upstream v1.57.4 parseTask); the parser's @-quoting skips anchors, aliases and comment-only values.
+- Status callbacks are read from parsed YAML (Task.onStatusChange) instead of regex-stripped raw lines.
+- Declined (P3): YAML timestamp spellings with a single-digit hour (`9:30:00`) or an hour-only offset (`+02`) are not parsed, matching upstream's parseStoredUtcDate; nothing writes them and the value is still shown as written.
+<!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Brings the task frontmatter format in line with upstream Backlog.md v1.57.4.
+
+- Parser reads `due_date`, `modified_files`, `type`, `project`; writer can set and clear them and writes tasks, documents and decisions in upstream's per-kind field order.
+- Timestamps are written as quoted explicit UTC (`'2026-11-20T23:18:43Z'`); legacy timezone-less values read as UTC and are rewritten on the next save. New records get `created_date` only.
+- Serialization uses js-yaml 4 like upstream's patched gray-matter, so upstream-written files round-trip byte-for-byte (tests use fixtures generated by upstream v1.57.4's serializer).
+- Ordinal-only reorders and no-op edits keep `updated_date`; no-op edits don't touch the file.
+- Webviews show UTC timestamps as local dates; the Done column sorts mixed legacy/UTC values by instant; date-only values no longer show as the previous day west of UTC.
+- AGENTS.md upstream reference updated (fields, order, YAML engine, timestamps, config `types`/`projects`).
+
+Split out during the work: TASK-167.4 (configured priorities, final status) and TASK-167.5 (Comments and decision section markers).
+
+Verification: unit 1015 pass, Playwright 289 pass, CDP 12 pass, lint/typecheck/format clean. Visual proof in tmp/visual-proof-task-167.2.md (gitignored).
+
+After the local Codex review fixes: unit 1057 pass, Playwright 291 pass, CDP 12 pass, lint/typecheck clean.
+<!-- SECTION:FINAL_SUMMARY:END -->

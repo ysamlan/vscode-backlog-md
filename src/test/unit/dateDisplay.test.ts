@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { parseStoredUtcDate, formatStoredUtcDateForDisplay } from '../../webview/lib/date-display';
+import { parseStoredUtcDate } from '../../core/utcTimestamp';
+import { formatStoredUtcDateForDisplay } from '../../webview/lib/date-display';
 
 describe('parseStoredUtcDate', () => {
   it('parses date-only string', () => {

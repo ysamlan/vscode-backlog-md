@@ -248,14 +248,14 @@ created_date: "2025-06-03 14:30"
       expect(task!.createdAt).toBe('2025-06-03 14:30');
     });
 
-    it('should convert ISO datetime to space-separated', () => {
+    it('should keep an ISO datetime as written, like upstream', () => {
       const content = `---
 id: TASK-12
 title: "ISO datetime test"
 created_date: "2025-06-03T14:30"
 ---`;
       const task = parseTask(content, '/fake/path/task-12 - ISO-datetime-test.md');
-      expect(task!.createdAt).toBe('2025-06-03 14:30');
+      expect(task!.createdAt).toBe('2025-06-03T14:30');
     });
 
     it('should parse DD/MM/YY legacy format', () => {
@@ -279,8 +279,7 @@ created_date: 08.06.25
     });
 
     it('should handle Date objects from YAML parsing (unquoted dates)', () => {
-      // When js-yaml parses an unquoted date like `created_date: 2025-06-08`,
-      // it may return a Date object. Local normalizeDateValue handles this.
+      // Frontmatter is read with CORE_SCHEMA, so an unquoted date stays the string written.
       const content = `---
 id: TASK-15
 title: "Unquoted date"

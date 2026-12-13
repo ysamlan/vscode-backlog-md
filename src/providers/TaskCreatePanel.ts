@@ -200,12 +200,16 @@ export class TaskCreatePanel {
       if (this.draftId) {
         // Save final content to the draft, then promote it
         await this.writer.updateTask(this.draftId, updates, this.parser);
-        newTaskId = await this.writer.promoteDraft(this.draftId, this.parser);
+        newTaskId = await this.writer.promoteDraft(this.draftId, this.parser, undefined, {
+          asNewTask: true,
+        });
       } else {
         // Fallback: no draft was created (init failed), create+promote inline
         const result = await this.writer.createDraft(this.backlogPath, this.parser);
         await this.writer.updateTask(result.id, updates, this.parser);
-        newTaskId = await this.writer.promoteDraft(result.id, this.parser);
+        newTaskId = await this.writer.promoteDraft(result.id, this.parser, undefined, {
+          asNewTask: true,
+        });
       }
 
       vscode.window.showInformationMessage(`Created task "${trimmedTitle}"`);

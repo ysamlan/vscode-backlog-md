@@ -15,7 +15,6 @@ import {
   isReadOnlyTask,
   getReadOnlyTaskContext,
 } from '../core/types';
-import * as fs from 'fs';
 import { BacklogParser, computeSubtasks } from '../core/BacklogParser';
 import { BacklogWriter } from '../core/BacklogWriter';
 import { TaskDetailProvider } from './TaskDetailProvider';
@@ -394,15 +393,18 @@ export class TasksController {
           if (task && this.parser) {
             const config = await this.parser.getConfig();
             const backlogPath = this.parser.getBacklogPath();
-            const taskContent = task.filePath ? fs.readFileSync(task.filePath, 'utf-8') : '';
-            const taskFm = taskContent.match(/onStatusChange:\s*(.+)/);
-            const taskCallback = taskFm?.[1]?.trim().replace(/^['"]|['"]$/g, '');
-            await StatusCallbackRunner.run(backlogPath, taskCallback, config.on_status_change, {
-              taskId,
-              oldStatus: originalStatus,
-              newStatus: message.status,
-              taskTitle: task.title,
-            });
+            // The callback as YAML reads it, so quoting inside the command survives
+            await StatusCallbackRunner.run(
+              backlogPath,
+              task.onStatusChange,
+              config.on_status_change,
+              {
+                taskId,
+                oldStatus: originalStatus,
+                newStatus: message.status,
+                taskTitle: task.title,
+              }
+            );
           }
 
           // Also update any additional cards that needed ordinals assigned

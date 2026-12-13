@@ -2,6 +2,7 @@
   import type { BacklogDocument, BacklogDecision } from '../../lib/types';
   import { vscode, onMessage } from '../../stores/vscode.svelte';
   import { renderMermaidAction } from '../../lib/mermaidAction';
+  import { formatStoredUtcDateForDisplay } from '../../lib/date-display';
 
   type ViewMode = 'document' | 'decision' | 'loading';
 
@@ -75,6 +76,10 @@
   }
 </script>
 
+{#snippet storedDate(value: string)}
+  <time datetime={value} title={value}>{formatStoredUtcDateForDisplay(value)}</time>
+{/snippet}
+
 <div class="content-detail" data-testid="content-detail">
   {#if viewMode === 'loading'}
     <div class="loading-state">
@@ -103,10 +108,10 @@
       {#if document.createdAt || document.updatedAt}
         <div class="detail-dates">
           {#if document.createdAt}
-            <span class="date-label">Created: {document.createdAt}</span>
+            <span class="date-label">Created: {@render storedDate(document.createdAt)}</span>
           {/if}
           {#if document.updatedAt}
-            <span class="date-label">Updated: {document.updatedAt}</span>
+            <span class="date-label">Updated: {@render storedDate(document.updatedAt)}</span>
           {/if}
         </div>
       {/if}
@@ -138,7 +143,7 @@
           <span class="status-badge {getStatusBadgeClass(decision.status)}">{decision.status}</span>
         {/if}
         {#if decision.date}
-          <span class="date-label">{decision.date}</span>
+          <span class="date-label">{@render storedDate(decision.date)}</span>
         {/if}
       </div>
     </div>
