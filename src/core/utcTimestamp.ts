@@ -69,6 +69,13 @@ export function storedDateTime(value: string | undefined): number {
   return parseStoredUtcDate(value)?.getTime() ?? 0;
 }
 
+function compareTimesDesc(aId: string, aTime: number, bId: string, bTime: number): number {
+  if (!aTime && !bTime) return aId.localeCompare(bId);
+  if (!aTime) return 1;
+  if (!bTime) return -1;
+  return bTime - aTime;
+}
+
 /**
  * Newest `updatedAt` first, by instant, so legacy and UTC values sort together. Tasks without a
  * readable date go last, ordered by ID.
@@ -77,12 +84,15 @@ export function compareUpdatedDesc(
   a: { id: string; updatedAt?: string },
   b: { id: string; updatedAt?: string }
 ): number {
-  const aTime = storedDateTime(a.updatedAt);
-  const bTime = storedDateTime(b.updatedAt);
-  if (!aTime && !bTime) return a.id.localeCompare(b.id);
-  if (!aTime) return 1;
-  if (!bTime) return -1;
-  return bTime - aTime;
+  return compareTimesDesc(a.id, storedDateTime(a.updatedAt), b.id, storedDateTime(b.updatedAt));
+}
+
+/** A copy of `tasks` in compareUpdatedDesc order, parsing each date once. */
+export function sortByUpdatedDesc<T extends { id: string; updatedAt?: string }>(tasks: T[]): T[] {
+  return tasks
+    .map((task) => ({ task, time: storedDateTime(task.updatedAt) }))
+    .sort((a, b) => compareTimesDesc(a.task.id, a.time, b.task.id, b.time))
+    .map(({ task }) => task);
 }
 
 // A due date names a day. An older value that carries a time keeps its day, but the time and
@@ -102,10 +112,9 @@ export function normalizeDueDate(value: unknown): string | undefined {
       : String(value).trim();
   if (!input) return undefined;
   const match = input.match(DUE_DATE_PATTERN);
-  const invalid = new Error(
-    'Due date must be a date in YYYY-MM-DD format (for example, 2026-08-10).'
-  );
-  if (!match) throw invalid;
+  const invalid = () =>
+    new Error('Due date must be a date in YYYY-MM-DD format (for example, 2026-08-10).');
+  if (!match) throw invalid();
   const [, year, month, day] = match;
   const check = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
   if (
@@ -113,7 +122,7 @@ export function normalizeDueDate(value: unknown): string | undefined {
     check.getUTCMonth() !== Number(month) - 1 ||
     check.getUTCDate() !== Number(day)
   ) {
-    throw invalid;
+    throw invalid();
   }
   return `${year}-${month}-${day}`;
 }

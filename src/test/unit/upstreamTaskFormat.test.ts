@@ -13,6 +13,7 @@ import { BacklogWriter } from '../../core/BacklogWriter';
 import { BacklogParser } from '../../core/BacklogParser';
 import {
   compareUpdatedDesc,
+  sortByUpdatedDesc,
   formatUtcTimestamp,
   normalizeDueDate,
   normalizeStoredTimestamp,
@@ -193,6 +194,9 @@ describe('UTC timestamps (upstream utc-timestamp.ts)', () => {
       'TASK-5',
       'TASK-4',
     ]);
+    expect(sortByUpdatedDesc(tasks).map((t) => t.id)).toEqual(
+      [...tasks].sort(compareUpdatedDesc).map((t) => t.id)
+    );
     expect(storedDateTime('nonsense')).toBe(0);
   });
 });

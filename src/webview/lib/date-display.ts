@@ -8,8 +8,6 @@
  */
 import { hasStoredTime, parseStoredUtcDate } from '../../core/utcTimestamp';
 
-export { parseStoredUtcDate };
-
 export function formatStoredUtcDateForDisplay(dateStr: string): string {
   const parsed = parseStoredUtcDate(dateStr);
   if (!parsed) return dateStr;

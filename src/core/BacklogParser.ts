@@ -17,7 +17,7 @@ import {
 } from './types';
 import { GitBranchService } from './GitBranchService';
 import { CrossBranchTaskLoader } from './CrossBranchTaskLoader';
-import { formatUtcTimestamp, normalizeDueDate } from './utcTimestamp';
+import { normalizeDueDate } from './utcTimestamp';
 
 /**
  * Raw frontmatter structure from YAML parsing
@@ -555,7 +555,10 @@ export class BacklogParser {
       // Parse frontmatter using js-yaml
       try {
         const frontmatterYaml = preprocessFrontmatter(frontmatterLines.join('\n'));
-        const frontmatter = yaml.load(frontmatterYaml) as RawFrontmatter | null;
+        // CORE_SCHEMA keeps dates as written strings (the default schema makes Date objects)
+        const frontmatter = yaml.load(frontmatterYaml, {
+          schema: yaml.CORE_SCHEMA,
+        }) as RawFrontmatter | null;
         if (frontmatter) {
           this.applyFrontmatter(frontmatter, task);
         }
@@ -740,7 +743,7 @@ export class BacklogParser {
       try {
         task.dueDate = normalizeDueDate(fm.due_date);
       } catch {
-        task.dueDate = undefined;
+        // Leave dueDate unset
       }
     }
     if (fm.reporter) {
@@ -915,48 +918,17 @@ export class BacklogParser {
   }
 
   /**
-   * Normalize a date value that may be a Date object (from yaml.load)
-   * or a string. Preserves HH:mm time when present. Handles legacy formats
-   * (DD-MM-YY, DD/MM/YY, DD.MM.YY) for upstream compatibility.
+   * A stored date as written, like upstream's normalizeDate: frontmatter is read with
+   * CORE_SCHEMA, so dates stay strings and keep their exact form (see core/utcTimestamp.ts).
+   * Legacy DD-MM-YY, DD/MM/YY and DD.MM.YY dates are converted to YYYY-MM-DD.
    */
   private normalizeDateValue(value: unknown): string {
     if (!value) return '';
-    if (value instanceof Date) {
-      const hours = value.getUTCHours();
-      const minutes = value.getUTCMinutes();
-      const seconds = value.getUTCSeconds();
-      if (hours === 0 && minutes === 0 && seconds === 0) {
-        return value.toISOString().slice(0, 10);
-      }
-      return formatUtcTimestamp(value);
-    }
     const str = String(value)
       .trim()
       .replace(/^['"]|['"]$/g, '');
-    if (!str) return '';
-
-    // YYYY-MM-DD HH:mm (already correct)
-    if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(str)) return str;
-
-    // YYYY-MM-DDTHH:mm → convert T to space
-    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(str)) return str.replace('T', ' ');
-
-    // YYYY-MM-DD (standard)
-    if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
-
-    // Legacy: DD-MM-YY
-    let match = str.match(/^(\d{2})-(\d{2})-(\d{2})$/);
-    if (match) return `20${match[3]}-${match[2]}-${match[1]}`;
-
-    // Legacy: DD/MM/YY
-    match = str.match(/^(\d{2})\/(\d{2})\/(\d{2})$/);
-    if (match) return `20${match[3]}-${match[2]}-${match[1]}`;
-
-    // Legacy: DD.MM.YY
-    match = str.match(/^(\d{2})\.(\d{2})\.(\d{2})$/);
-    if (match) return `20${match[3]}-${match[2]}-${match[1]}`;
-
-    return str;
+    const legacy = str.match(/^(\d{2})([-/.])(\d{2})\2(\d{2})$/);
+    return legacy ? `20${legacy[4]}-${legacy[3]}-${legacy[1]}` : str;
   }
 
   private parseStatus(value: string): TaskStatus {
@@ -1123,7 +1095,9 @@ export class BacklogParser {
       lineIndex++; // Skip closing ---
 
       try {
-        const fm = yaml.load(frontmatterLines.join('\n')) as Record<string, unknown> | null;
+        const fm = yaml.load(frontmatterLines.join('\n'), {
+          schema: yaml.CORE_SCHEMA,
+        }) as Record<string, unknown> | null;
         if (fm) {
           if (fm.id) doc.id = String(fm.id).toUpperCase();
           if (fm.title) doc.title = String(fm.title);
@@ -1200,7 +1174,9 @@ export class BacklogParser {
       lineIndex++; // Skip closing ---
 
       try {
-        const fm = yaml.load(frontmatterLines.join('\n')) as Record<string, unknown> | null;
+        const fm = yaml.load(frontmatterLines.join('\n'), {
+          schema: yaml.CORE_SCHEMA,
+        }) as Record<string, unknown> | null;
         if (fm) {
           if (fm.id) decision.id = String(fm.id).toUpperCase();
           if (fm.title) decision.title = String(fm.title);

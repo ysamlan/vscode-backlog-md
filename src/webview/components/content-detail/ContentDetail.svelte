@@ -76,6 +76,10 @@
   }
 </script>
 
+{#snippet storedDate(value: string)}
+  <time datetime={value} title={value}>{formatStoredUtcDateForDisplay(value)}</time>
+{/snippet}
+
 <div class="content-detail" data-testid="content-detail">
   {#if viewMode === 'loading'}
     <div class="loading-state">
@@ -104,18 +108,10 @@
       {#if document.createdAt || document.updatedAt}
         <div class="detail-dates">
           {#if document.createdAt}
-            <span class="date-label"
-              >Created: <time datetime={document.createdAt} title={document.createdAt}
-                >{formatStoredUtcDateForDisplay(document.createdAt)}</time
-              ></span
-            >
+            <span class="date-label">Created: {@render storedDate(document.createdAt)}</span>
           {/if}
           {#if document.updatedAt}
-            <span class="date-label"
-              >Updated: <time datetime={document.updatedAt} title={document.updatedAt}
-                >{formatStoredUtcDateForDisplay(document.updatedAt)}</time
-              ></span
-            >
+            <span class="date-label">Updated: {@render storedDate(document.updatedAt)}</span>
           {/if}
         </div>
       {/if}
@@ -147,11 +143,7 @@
           <span class="status-badge {getStatusBadgeClass(decision.status)}">{decision.status}</span>
         {/if}
         {#if decision.date}
-          <span class="date-label"
-            ><time datetime={decision.date} title={decision.date}
-              >{formatStoredUtcDateForDisplay(decision.date)}</time
-            ></span
-          >
+          <span class="date-label">{@render storedDate(decision.date)}</span>
         {/if}
       </div>
     </div>

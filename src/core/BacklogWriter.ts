@@ -171,6 +171,7 @@ export interface CreateTaskOptions {
 const YAML_ENGINE = {
   engines: {
     yaml: {
+      // Only stringify is used: the writer reads frontmatter with js-yaml directly.
       parse: (source: string) => yaml.load(source) as object,
       stringify: (data: object) => yaml.dump(data),
     },
@@ -756,8 +757,6 @@ export class BacklogWriter {
       }
     }
 
-    // Validate before changing anything, so a refused value writes nothing
-    const dueDate = updates.dueDate !== undefined ? normalizeDueDate(updates.dueDate) : undefined;
     const before = this.updatedDateComparable(frontmatter, body);
 
     // Apply updates to frontmatter
@@ -798,7 +797,7 @@ export class BacklogWriter {
       frontmatter.project = updates.project;
     }
     if (updates.dueDate !== undefined) {
-      frontmatter.due_date = dueDate;
+      frontmatter.due_date = normalizeDueDate(updates.dueDate);
     }
     if (updates.reporter !== undefined) {
       frontmatter.reporter = updates.reporter;
@@ -1560,36 +1559,54 @@ export class BacklogWriter {
   }
 
   /**
-   * Frontmatter field order per record kind, as upstream v1.57.4's serializeTask,
-   * serializeDocument and serializeDecision write it. Fields a kind does not own keep their
-   * place after the owned ones.
+   * How each record kind is written, as upstream v1.57.4's serializeTask, serializeDocument
+   * and serializeDecision do it:
+   * - `order`: frontmatter field order. Fields a kind does not own keep their place after these.
+   * - `timestamps`: fields rewritten as explicit UTC on every save (upstream saveTask and
+   *   saveDocument; updateDecisionFromInput for a decision's `date`).
+   * - `blankLine`: only serializeTask puts a blank line between frontmatter and body.
    */
-  private static readonly FIELD_ORDER: Record<RecordKind, readonly string[]> = {
-    task: [
-      'id',
-      'title',
-      'status',
-      'assignee',
-      'reporter',
-      'created_date',
-      'updated_date',
-      'due_date',
-      'labels',
-      'milestone',
-      'dependencies',
-      'references',
-      'documentation',
-      'modified_files',
-      'parent_task_id',
-      'subtasks',
-      'priority',
-      'type',
-      'project',
-      'ordinal',
-      'onStatusChange',
-    ],
-    document: ['id', 'title', 'type', 'created_date', 'updated_date', 'tags'],
-    decision: ['id', 'title', 'date', 'status', 'updated_date', 'superseded_by'],
+  private static readonly FORMAT: Record<
+    RecordKind,
+    { order: readonly string[]; timestamps: readonly string[]; blankLine: boolean }
+  > = {
+    task: {
+      order: [
+        'id',
+        'title',
+        'status',
+        'assignee',
+        'reporter',
+        'created_date',
+        'updated_date',
+        'due_date',
+        'labels',
+        'milestone',
+        'dependencies',
+        'references',
+        'documentation',
+        'modified_files',
+        'parent_task_id',
+        'subtasks',
+        'priority',
+        'type',
+        'project',
+        'ordinal',
+        'onStatusChange',
+      ],
+      timestamps: ['created_date', 'updated_date'],
+      blankLine: true,
+    },
+    document: {
+      order: ['id', 'title', 'type', 'created_date', 'updated_date', 'tags'],
+      timestamps: ['created_date', 'updated_date'],
+      blankLine: false,
+    },
+    decision: {
+      order: ['id', 'title', 'date', 'status', 'updated_date', 'superseded_by'],
+      timestamps: ['date', 'updated_date'],
+      blankLine: false,
+    },
   };
 
   /** Fields whose empty-array/empty-string value should be omitted entirely. */
@@ -1615,26 +1632,19 @@ export class BacklogWriter {
   /**
    * Reconstruct file from frontmatter and body using gray-matter to match
    * upstream Backlog.md byte-for-byte: single-quoted strings (only when needed),
-   * block-style arrays, and consistently quoted dates.
+   * block-style arrays, and consistently quoted dates, in the kind's FORMAT.
    *
-   * Upstream only inserts a blank line between frontmatter and body in
-   * `serializeTask`; `serializeDecision` and `serializeDocument` emit the
-   * gray-matter default (single newline).
-   *
-   * Like upstream's saveTask/saveDocument (and updateDecisionFromInput for a decision's
-   * `date`), every write rewrites a legacy timezone-less time as explicit UTC; calendar dates
-   * stay dates. js-yaml 4 would otherwise leave a legacy `2026-01-15 09:00` unquoted.
+   * Legacy timezone-less times are rewritten as explicit UTC; calendar dates stay dates.
+   * js-yaml 4 would otherwise leave a legacy `2026-01-15 09:00` unquoted.
    */
   private reconstructFile(
     frontmatter: FrontmatterData,
     body: string,
-    opts: { kind?: RecordKind } = {}
+    kind: RecordKind = 'task'
   ): string {
-    const { kind = 'task' } = opts;
+    const format = BacklogWriter.FORMAT[kind];
     const ordered = this.orderFrontmatter(frontmatter, kind);
-    for (const key of kind === 'decision'
-      ? ['date', 'updated_date']
-      : ['created_date', 'updated_date']) {
+    for (const key of format.timestamps) {
       if (typeof ordered[key] === 'string') {
         ordered[key] = normalizeStoredTimestamp(ordered[key] as string);
       }
@@ -1647,7 +1657,7 @@ export class BacklogWriter {
     // Pass the body as file content: given a string, gray-matter would parse a body that
     // starts with a `---` horizontal rule as another frontmatter block.
     const serialized = matter.stringify({ content: trimmedBody }, ordered, YAML_ENGINE);
-    if (kind !== 'task') return serialized;
+    if (!format.blankLine) return serialized;
     return serialized.replace(/^(---\n(?:.*\n)*?---)\n(?!$)/, '$1\n\n');
   }
 
@@ -1660,7 +1670,7 @@ export class BacklogWriter {
     kind: RecordKind = 'task'
   ): Record<string, unknown> {
     const result: Record<string, unknown> = {};
-    const order = BacklogWriter.FIELD_ORDER[kind];
+    const order = BacklogWriter.FORMAT[kind].order;
     const omitIfEmpty = BacklogWriter.FRONTMATTER_OMIT_IF_EMPTY;
 
     const shouldSkip = (key: string, value: unknown): boolean => {
@@ -1756,7 +1766,7 @@ export class BacklogWriter {
     }
 
     const body = `\n${options?.content || ''}\n`;
-    const content = this.reconstructFile(frontmatter, body, { kind: 'document' });
+    const content = this.reconstructFile(frontmatter, body, 'document');
     fs.writeFileSync(filePath, content, 'utf-8');
 
     return { id: docId.toUpperCase(), filePath };
@@ -1787,7 +1797,7 @@ export class BacklogWriter {
 
     const updatedBody = updates.content !== undefined ? `\n${updates.content}\n` : body;
     const updatedContent = restoreLineEndings(
-      this.reconstructFile(frontmatter, updatedBody, { kind: 'document' }),
+      this.reconstructFile(frontmatter, updatedBody, 'document'),
       hasCRLF
     );
     fs.writeFileSync(doc.filePath, updatedContent, 'utf-8');
@@ -1851,7 +1861,7 @@ export class BacklogWriter {
     body += `\n## Consequences\n\n${options?.consequences || ''}\n`;
     body += `\n## Alternatives\n\n${options?.alternatives || ''}\n`;
 
-    const content = this.reconstructFile(frontmatter, body, { kind: 'decision' });
+    const content = this.reconstructFile(frontmatter, body, 'decision');
     fs.writeFileSync(filePath, content, 'utf-8');
 
     return { id: decisionId.toUpperCase(), filePath };
@@ -1908,7 +1918,7 @@ export class BacklogWriter {
     }
 
     const updatedContent = restoreLineEndings(
-      this.reconstructFile(frontmatter, updatedBody, { kind: 'decision' }),
+      this.reconstructFile(frontmatter, updatedBody, 'decision'),
       hasCRLF
     );
     fs.writeFileSync(dec.filePath, updatedContent, 'utf-8');
