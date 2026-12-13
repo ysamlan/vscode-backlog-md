@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import type { BacklogParser } from '../core/BacklogParser';
+import { ARCHIVED_TASK_FOLDERS, type BacklogParser } from '../core/BacklogParser';
 
 /** Pattern matching task IDs like TASK-1, TASK-001, TASK-5.1 */
 const TASK_ID_PATTERN = /\b([A-Z]+-\d+(?:\.\d+)*)\b/g;
@@ -24,7 +24,7 @@ export class BacklogDocumentLinkProvider implements vscode.DocumentLinkProvider 
 
     // Build a set of known task IDs for fast lookup
     const knownIds = new Set<string>();
-    const folders = ['tasks', 'drafts', 'completed', 'archive/tasks'] as const;
+    const folders = ['tasks', 'drafts', ...ARCHIVED_TASK_FOLDERS];
     for (const folder of folders) {
       const tasks = await this.parser.getTasksFromFolder(folder);
       for (const task of tasks) {

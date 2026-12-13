@@ -4,6 +4,9 @@ import { TaskCreatePanel } from '../../providers/TaskCreatePanel';
 import { BacklogParser } from '../../core/BacklogParser';
 import { BacklogWriter } from '../../core/BacklogWriter';
 import { TaskDetailProvider } from '../../providers/TaskDetailProvider';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 
 // vscode mock is provided via vitest.config.mts alias
 
@@ -454,6 +457,21 @@ describe('TaskCreatePanel', () => {
 
       expect(mockParser.getTask).toHaveBeenCalledWith('DRAFT-1');
       expect(mockPanel.dispose).toHaveBeenCalled();
+    });
+
+    it('does not delete the draft once it has been archived elsewhere', async () => {
+      const archivedPath = path.join(os.tmpdir(), `archived-draft-${Date.now()}.md`);
+      fs.writeFileSync(archivedPath, 'archived', 'utf-8');
+      (mockParser.getTask as Mock).mockResolvedValue({
+        id: 'DRAFT-1',
+        folder: 'archive',
+        filePath: archivedPath,
+      });
+
+      await messageHandler({ type: 'discardDraft' });
+
+      expect(fs.existsSync(archivedPath)).toBe(true);
+      fs.unlinkSync(archivedPath);
     });
 
     it('should delete draft even when content was typed', async () => {

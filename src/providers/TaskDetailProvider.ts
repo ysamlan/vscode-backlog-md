@@ -1,11 +1,10 @@
 import * as vscode from 'vscode';
-import { resolveDependencyBlockers } from '../core/dependencyReadiness';
+import { createDependencyLookup, resolveDependencyBlockers } from '../core/dependencyReadiness';
 import * as fs from 'fs';
 import * as path from 'path';
 import { BacklogParser, computeSubtasks } from '../core/BacklogParser';
 import { BacklogWriter, computeContentHash, FileConflictError } from '../core/BacklogWriter';
 import {
-  canonicalTaskId,
   isArchivedTask,
   isReadOnlyTask,
   getReadOnlyTaskContext,
@@ -361,18 +360,9 @@ export class TaskDetailProvider {
         .sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
 
       // Check if task is blocked by active dependencies and track unresolved links
-      // Keyed by canonical ID so `task-1` and `TASK-001` resolve to the same record
-      const activeTaskById = new Map(
-        contextTasks.map((activeTask) => [canonicalTaskId(activeTask.id), activeTask])
-      );
-      const archivedTaskById = new Map(
-        archivedTasks.map((archived) => [canonicalTaskId(archived.id), archived])
-      );
       const { missing: missingDependencyIds, unsatisfied } = resolveDependencyBlockers(
-        contextTask.dependencies,
-        (depId) =>
-          activeTaskById.get(canonicalTaskId(depId)) ??
-          archivedTaskById.get(canonicalTaskId(depId)),
+        contextTask,
+        createDependencyLookup(contextTasks, archivedTasks),
         statuses
       );
       const isBlocked = unsatisfied.length > 0;

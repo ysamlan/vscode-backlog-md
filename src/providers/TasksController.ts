@@ -1,5 +1,9 @@
 import * as vscode from 'vscode';
-import { isTerminalStatus, resolveDependencyBlockers } from '../core/dependencyReadiness';
+import {
+  createDependencyLookup,
+  isTerminalStatus,
+  resolveDependencyBlockers,
+} from '../core/dependencyReadiness';
 import {
   WebviewMessage,
   ExtensionMessage,
@@ -8,7 +12,6 @@ import {
   TaskSource,
   TaskIdDisplayMode,
   TasksViewSettings,
-  canonicalTaskId,
   isReadOnlyTask,
   getReadOnlyTaskContext,
 } from '../core/types';
@@ -230,13 +233,7 @@ export class TasksController {
       // Compute subtask relationships from parentTaskId fields
       computeSubtasks(tasks);
 
-      // Keyed by canonical ID so `task-1` and `TASK-001` resolve to the same record
-      const archivedTaskById = new Map(
-        archivedTasks.map((task) => [canonicalTaskId(task.id), task])
-      );
-      const activeTaskByCanonicalId = new Map(
-        tasks.map((task) => [canonicalTaskId(task.id), task])
-      );
+      const dependencyLookup = createDependencyLookup(tasks, archivedTasks);
 
       // Build reverse dependency map and task-by-id lookup once — O(n)
       const taskById = new Map<string, Task>();
@@ -263,10 +260,8 @@ export class TasksController {
           blocksTaskIds: reverseDeps.get(task.id) || [],
         };
         const { unsatisfied: blockingDependencyIds } = resolveDependencyBlockers(
-          task.dependencies,
-          (depId) =>
-            activeTaskByCanonicalId.get(canonicalTaskId(depId)) ??
-            archivedTaskById.get(canonicalTaskId(depId)),
+          task,
+          dependencyLookup,
           statuses
         );
         if (blockingDependencyIds.length > 0) {

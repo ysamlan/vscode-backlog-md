@@ -302,7 +302,8 @@ export class TaskCreatePanel {
     if (!this.draftId) return;
     try {
       const task = await this.parser.getTask(this.draftId);
-      if (task?.filePath && fs.existsSync(task.filePath)) {
+      // Only the panel's own draft: once archived (from the detail view) it is kept
+      if (task?.folder === 'drafts' && task.filePath && fs.existsSync(task.filePath)) {
         fs.unlinkSync(task.filePath);
       }
     } catch {

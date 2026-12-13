@@ -3,7 +3,7 @@ import * as path from 'path';
 import * as crypto from 'crypto';
 import * as yaml from 'js-yaml';
 import matter from 'gray-matter';
-import { canonicalTaskId, isArchivedTask, Milestone, Task, TaskStatus } from './types';
+import { isArchivedTask, Milestone, Task, taskIdPrefix, taskIdsEqual, TaskStatus } from './types';
 import { ARCHIVED_TASK_FOLDERS, BacklogParser, preprocessFrontmatter } from './BacklogParser';
 
 /**
@@ -73,6 +73,19 @@ const TASK_ID_FOLDERS = [
  * config.yml's default_assignee may be a single string or (since upstream v1.50)
  * a list. Either way a new task gets a flat assignee list.
  */
+/** A dependency names a task by ID; a bare number takes the task's prefix, as upstream. */
+function isDependencyOn(value: string, taskId: string): boolean {
+  return taskIdsEqual(value, taskId);
+}
+
+/**
+ * References are free text (URLs, paths, IDs), so only an explicitly prefixed ID counts as a
+ * link to a task: `task-005` points at TASK-5, a bare `5` does not.
+ */
+function isReferenceTo(value: string, taskId: string): boolean {
+  return taskIdPrefix(value) !== undefined && taskIdsEqual(value, taskId);
+}
+
 function defaultAssignees(value: unknown): string[] {
   const values = Array.isArray(value) ? value : [value];
   return values
@@ -374,7 +387,7 @@ export class BacklogWriter {
     }
     const corpus = await this.getLinkCorpus(parser);
     const subtaskIds = corpus
-      .filter((other) => other.parentTaskId && this.areTaskIdsEqual(other.parentTaskId, task.id))
+      .filter((other) => other.parentTaskId && taskIdsEqual(other.parentTaskId, task.id))
       .map((other) => other.id);
     if (subtaskIds.length > 0) {
       throw new Error(
@@ -475,6 +488,12 @@ export class BacklogWriter {
       fs.mkdirSync(destDir, { recursive: true });
     }
 
+    // Check every record that links to the vacated ID can be rewritten before moving
+    // anything. This is the last async step, so the draft ID below is allocated and claimed
+    // without a gap another operation could use.
+    const cleanup = this.planVacatedLinkCleanup(task, await this.getLinkCorpus(parser));
+    const { frontmatter, body, hasCRLF } = this.readFrontmatterForRewrite(task);
+
     // Generate a new draft ID
     const nextId = this.getNextDraftId(backlogPath);
     const newDraftId = `DRAFT-${nextId}`;
@@ -486,26 +505,27 @@ export class BacklogWriter {
       .substring(0, 50);
     const newFileName = `draft-${nextId} - ${sanitizedTitle}.md`;
     const destPath = path.join(destDir, newFileName);
-
-    // Check every record that links to the vacated ID can be rewritten before moving anything
-    const cleanup = this.planVacatedLinkCleanup(task, await this.getLinkCorpus(parser));
-    const { frontmatter, body, hasCRLF } = this.readFrontmatterForRewrite(task);
+    if (fs.existsSync(destPath)) {
+      throw new Error(`Cannot demote ${task.id}: ${newFileName} already exists in drafts/.`);
+    }
 
     // Move task file to drafts/ with new name
     fs.renameSync(task.filePath, destPath);
     parser.invalidateTaskCache(task.filePath);
 
     // Update frontmatter: new ID, status Draft, updated_date, and no links to its old ID
-    const keepLink = (value: unknown) =>
-      typeof value !== 'string' || !this.areTaskIdsEqual(value, task.id);
     frontmatter.id = newDraftId;
     frontmatter.status = 'Draft';
     frontmatter.updated_date = nowTimestamp();
     if (Array.isArray(frontmatter.dependencies)) {
-      frontmatter.dependencies = frontmatter.dependencies.filter(keepLink);
+      frontmatter.dependencies = frontmatter.dependencies.filter(
+        (value) => typeof value !== 'string' || !isDependencyOn(value, task.id)
+      );
     }
     if (Array.isArray(frontmatter.references)) {
-      frontmatter.references = frontmatter.references.filter(keepLink);
+      frontmatter.references = frontmatter.references.filter(
+        (value) => typeof value !== 'string' || !isReferenceTo(value, task.id)
+      );
     }
     const updatedContent = restoreLineEndings(this.reconstructFile(frontmatter, body), hasCRLF);
     fs.writeFileSync(destPath, updatedContent, 'utf-8');
@@ -565,20 +585,23 @@ export class BacklogWriter {
     vacated: Task,
     corpus: Task[]
   ): Array<{ record: Task; updates: Partial<Task> }> {
-    const isVacated = (value: string) => this.areTaskIdsEqual(value, vacated.id);
     const plan: Array<{ record: Task; updates: Partial<Task> }> = [];
     for (const record of corpus) {
       if (record.filePath === vacated.filePath) continue;
       const dependencies = record.dependencies ?? [];
       const references = record.references ?? [];
-      if (!dependencies.some(isVacated) && !references.some(isVacated)) continue;
+      const keptDependencies = dependencies.filter((value) => !isDependencyOn(value, vacated.id));
+      const keptReferences = references.filter((value) => !isReferenceTo(value, vacated.id));
+      if (
+        keptDependencies.length === dependencies.length &&
+        keptReferences.length === references.length
+      ) {
+        continue;
+      }
       this.readFrontmatterForRewrite(record);
       plan.push({
         record,
-        updates: {
-          dependencies: dependencies.filter((value) => !isVacated(value)),
-          references: references.filter((value) => !isVacated(value)),
-        },
+        updates: { dependencies: keptDependencies, references: keptReferences },
       });
     }
     return plan;
@@ -592,10 +615,6 @@ export class BacklogWriter {
     for (const { record, updates } of plan) {
       await this.writeTaskUpdates(record, updates, parser);
     }
-  }
-
-  private areTaskIdsEqual(left: string, right: string): boolean {
-    return canonicalTaskId(left) === canonicalTaskId(right);
   }
 
   /**
@@ -840,14 +859,15 @@ export class BacklogWriter {
       fs.mkdirSync(draftsDir, { recursive: true });
     }
 
+    // Finish async work before allocating, so concurrent calls never pick the same ID
+    const config = parser ? await parser.getConfig() : {};
+
     // Generate next draft ID
     const nextId = this.getNextDraftId(backlogPath);
     const draftId = `DRAFT-${nextId}`;
 
     const fileName = `draft-${nextId} - Untitled.md`;
     const filePath = path.join(draftsDir, fileName);
-
-    const config = parser ? await parser.getConfig() : {};
 
     // Build frontmatter
     const today = nowTimestamp();
@@ -866,9 +886,9 @@ export class BacklogWriter {
     const body =
       '\n## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\n<!-- SECTION:DESCRIPTION:END -->\n\n## Acceptance Criteria\n<!-- AC:BEGIN -->\n<!-- AC:END -->\n';
 
-    // Build content
+    // Build content; 'wx' refuses to replace an existing file
     const content = this.reconstructFile(frontmatter, body);
-    fs.writeFileSync(filePath, content, 'utf-8');
+    fs.writeFileSync(filePath, content, { encoding: 'utf-8', flag: 'wx' });
 
     return { id: draftId, filePath };
   }
@@ -1022,10 +1042,8 @@ export class BacklogWriter {
   private readFrontmatterId(filePath: string): string | undefined {
     try {
       const content = normalizeToLF(String(fs.readFileSync(filePath, 'utf-8') ?? ''));
-      if (!content.startsWith('---\n')) return undefined;
-      const end = content.indexOf('\n---', 3);
-      const block = content.slice(4, end === -1 ? undefined : end);
-      return block.match(/^id:\s*['"]?([^'"\n#]+?)['"]?\s*$/m)?.[1];
+      const id = this.extractFrontmatter(content).frontmatter.id;
+      return id === undefined || id === null ? undefined : String(id).trim();
     } catch {
       return undefined;
     }
@@ -1386,18 +1404,22 @@ export class BacklogWriter {
       return { frontmatter: {}, body: content, unreadable: true };
     }
 
-    // Quote bare @-values the same way the parser does, so files it reads can be rewritten
-    const frontmatterYaml = preprocessFrontmatter(lines.slice(1, endIndex).join('\n'));
+    const frontmatterYaml = lines.slice(1, endIndex).join('\n');
     const body = lines.slice(endIndex + 1).join('\n');
 
-    try {
-      // Use JSON_SCHEMA to prevent date strings from being parsed as Date objects
-      const frontmatter =
-        (yaml.load(frontmatterYaml, { schema: yaml.JSON_SCHEMA }) as FrontmatterData) || {};
-      return { frontmatter, body };
-    } catch {
-      return { frontmatter: {}, body: content, unreadable: true };
+    // Read valid YAML as is. Only when it fails, quote bare @-values the way the parser
+    // does (`reporter: @alice` is not valid YAML), so files the parser reads can be rewritten.
+    for (const source of [frontmatterYaml, preprocessFrontmatter(frontmatterYaml)]) {
+      try {
+        // Use JSON_SCHEMA to prevent date strings from being parsed as Date objects
+        const frontmatter =
+          (yaml.load(source, { schema: yaml.JSON_SCHEMA }) as FrontmatterData) || {};
+        return { frontmatter, body };
+      } catch {
+        // Try the next form
+      }
     }
+    return { frontmatter: {}, body: content, unreadable: true };
   }
 
   /**
@@ -1488,7 +1510,9 @@ export class BacklogWriter {
     // this, any pre-existing blank line would compound with the post-process
     // regex to produce a double blank line.
     const trimmedBody = body.replace(/^\n+/, '');
-    const serialized = matter.stringify(trimmedBody, ordered);
+    // Pass the body as file content: given a string, gray-matter would parse a body that
+    // starts with a `---` horizontal rule as another frontmatter block.
+    const serialized = matter.stringify({ content: trimmedBody }, ordered);
     if (!blankLineAfterFrontmatter) return serialized;
     return serialized.replace(/^(---\n(?:.*\n)*?---)\n(?!$)/, '$1\n\n');
   }

@@ -3074,6 +3074,9 @@ Summary
         '---\nid: TASK-5\ntitle: Some Task\nstatus: In Progress\n---\n\n## Description\nContent\n';
       vi.mocked(fs.readFileSync).mockReturnValue(taskContent);
       mockReaddirSync(['task-5 - Some-Task.md']);
+      vi.mocked(fs.existsSync).mockImplementation(
+        (p) => !String(p).endsWith('.md') || String(p).includes('task-5')
+      );
 
       const newDraftId = await writer.demoteTask('TASK-5', mockParser);
 

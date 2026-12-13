@@ -12,8 +12,12 @@ import * as yaml from 'js-yaml';
 import { BacklogWriter } from '../../core/BacklogWriter';
 import { BacklogParser } from '../../core/BacklogParser';
 import { initializeBacklog } from '../../core/initBacklog';
-import { resolveDependencyBlockers, isTerminalStatus } from '../../core/dependencyReadiness';
-import { canonicalTaskId, type Task } from '../../core/types';
+import {
+  createDependencyLookup,
+  isTerminalStatus,
+  resolveDependencyBlockers,
+} from '../../core/dependencyReadiness';
+import { canonicalTaskId, taskIdsEqual, type Task } from '../../core/types';
 
 let root: string;
 let backlog: string;
@@ -374,14 +378,45 @@ describe('dependency readiness (AC #9)', () => {
       ['TASK-3', task('TASK-3', 'In Progress')],
     ]);
 
-    const result = resolveDependencyBlockers(
-      ['TASK-1', 'TASK-2', 'TASK-3', 'TASK-404'],
-      (id) => lookup.get(id),
-      statuses
-    );
+    const holder = {
+      ...task('TASK-9', 'To Do'),
+      dependencies: ['TASK-1', 'TASK-2', 'TASK-3', 'TASK-404'],
+    };
+    const result = resolveDependencyBlockers(holder, (id) => lookup.get(id), statuses);
 
     expect(result.blocking).toEqual(['TASK-2', 'TASK-3']);
     expect(result.missing).toEqual(['TASK-404']);
+  });
+
+  it('never marks a finished or archived task as blocked, but still reports missing links', () => {
+    const lookup = createDependencyLookup([], [task('TASK-2', 'To Do')]);
+    const finished = { ...task('TASK-9', 'Done'), dependencies: ['TASK-2', 'TASK-404'] };
+    const archived = {
+      ...task('TASK-8', 'To Do'),
+      folder: 'archive' as const,
+      dependencies: ['TASK-2'],
+    };
+
+    expect(resolveDependencyBlockers(finished, lookup, statuses)).toEqual({
+      blocking: [],
+      missing: ['TASK-404'],
+      unsatisfied: [],
+    });
+    expect(resolveDependencyBlockers(archived, lookup, statuses).unsatisfied).toEqual([]);
+  });
+
+  it('looks dependencies up by canonical ID, giving bare numbers the holder prefix', () => {
+    const lookup = createDependencyLookup(
+      [task('BUG-7', 'Done')],
+      [task('BUG-008', 'To Do'), task('TASK-7', 'To Do')]
+    );
+    const holder = { ...task('BUG-1', 'To Do'), dependencies: ['bug-07', '8', 'BUG-404'] };
+
+    expect(resolveDependencyBlockers(holder, lookup, statuses)).toEqual({
+      blocking: ['8'],
+      missing: ['BUG-404'],
+      unsatisfied: ['8', 'BUG-404'],
+    });
   });
 });
 
@@ -511,5 +546,91 @@ describe('Codex review follow-ups', () => {
     expect(canonicalTaskId('TASK-2.01')).toBe(canonicalTaskId('task-2.1'));
     expect(canonicalTaskId('TASK-10')).not.toBe(canonicalTaskId('TASK-1'));
     expect(canonicalTaskId('BUG-1')).not.toBe(canonicalTaskId('TASK-1'));
+    expect(canonicalTaskId('TASK-9007199254740992')).not.toBe(
+      canonicalTaskId('TASK-9007199254740993')
+    );
+    expect(canonicalTaskId('TASK-0')).toBe('TASK-0');
+    expect(taskIdsEqual('5', 'TASK-005')).toBe(true);
+    expect(taskIdsEqual('bug-5', '5')).toBe(true);
+    expect(taskIdsEqual('BUG-5', 'TASK-5')).toBe(false);
+  });
+
+  it('reserves an archived frontmatter ID even when the line has a YAML comment', async () => {
+    const filePath = path.join(backlog, 'archive/tasks/task-2 - Old.md');
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(
+      filePath,
+      '---\nid: TASK-3 # retained identity\ntitle: Old\nstatus: Done\n---\n\nBody\n',
+      'utf-8'
+    );
+
+    const created = await writer.createTask(backlog, { title: 'New' }, parser);
+
+    expect(created.id).toBe('TASK-4');
+  });
+
+  it('keeps a dependent body that starts with a horizontal rule intact during link cleanup', async () => {
+    writeTask('tasks', 'TASK-5');
+    const dependent = path.join(backlog, 'tasks/task-9 - Title.md');
+    const body = '---\n\nA paragraph between rules.\n\n---\n\nTail\n';
+    fs.writeFileSync(
+      dependent,
+      `---\nid: TASK-9\ntitle: Dependent\nstatus: To Do\nassignee: []\ndependencies:\n  - TASK-5\n---\n\n${body}`,
+      'utf-8'
+    );
+
+    await writer.demoteTask('TASK-5', parser);
+
+    const content = fs.readFileSync(dependent, 'utf-8');
+    expect(content).toContain(body);
+    expect(readFrontmatter(dependent).dependencies).toEqual([]);
+  });
+
+  it('does not reinterpret valid YAML when rewriting a record', async () => {
+    const filePath = path.join(backlog, 'tasks/task-9 - Title.md');
+    fs.writeFileSync(
+      filePath,
+      '---\nid: TASK-9\ntitle: T\nstatus: To Do\nreporter: alice # note\nassignee: ["last,first"]\ndependencies: []\n---\n\nBody\n',
+      'utf-8'
+    );
+
+    await writer.updateTask('TASK-9', { priority: 'high' }, parser);
+
+    const fm = readFrontmatter(filePath);
+    expect(fm.reporter).toBe('alice');
+    expect(fm.assignee).toEqual(['last,first']);
+  });
+
+  it('gives concurrent new drafts different IDs and files', async () => {
+    writeConfig(['default_assignee: "@alice"']);
+
+    const [a, b] = await Promise.all([
+      writer.createDraft(backlog, parser),
+      writer.createDraft(backlog, parser),
+    ]);
+
+    expect(a.id).not.toBe(b.id);
+    expect(fs.existsSync(a.filePath) && fs.existsSync(b.filePath)).toBe(true);
+  });
+
+  it('treats a bare numeric parent or dependency as the same task', async () => {
+    const target = writeTask('archive/tasks', 'TASK-5');
+    writeTask('tasks', 'TASK-6', { parent_task_id: '5' });
+    await expect(writer.deleteTask('TASK-5', parser)).rejects.toThrow(/TASK-6/);
+    expect(fs.existsSync(target)).toBe(true);
+  });
+
+  it('removes bare numeric dependencies on a vacated ID but keeps bare free-text references', async () => {
+    writeTask('tasks', 'TASK-5');
+    const dependent = writeTask('tasks', 'TASK-9', {
+      dependencies: ['5', 'TASK-6'],
+      references: ['5', 'task-005', 'docs/a.md'],
+    });
+
+    await writer.demoteTask('TASK-5', parser);
+
+    const fm = readFrontmatter(dependent);
+    expect(fm.dependencies).toEqual(['TASK-6']);
+    expect(fm.references).toEqual(['5', 'docs/a.md']);
   });
 });

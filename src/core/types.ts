@@ -81,17 +81,44 @@ export interface Task {
  * Returns true when a task should be treated as read-only in the UI.
  * Cross-branch/remote tasks are view-only and must not allow mutations.
  */
+const TASK_ID_BODY = /^(?:([a-z][a-z0-9_]*)-)?(\d+(?:\.\d+)*)$/i;
+
+/** The prefix of a task ID (`TASK` for `task-5`), or undefined for a bare number like `5`. */
+export function taskIdPrefix(id: string): string | undefined {
+  return (
+    id.trim().match(TASK_ID_BODY)?.[1]?.toUpperCase() ??
+    id
+      .trim()
+      .match(/^([a-z]+)-/i)?.[1]
+      ?.toUpperCase()
+  );
+}
+
 /**
- * A task ID in comparable form: trimmed, uppercased, and with leading zeros dropped from each
- * numeric segment, so `task-001`, `TASK-1` and ` Task-01 ` are the same task, as in upstream.
- * The prefix still has to match.
+ * A task ID in comparable form, as upstream's canonicalTaskId: uppercased, with leading zeros
+ * dropped from each numeric segment as strings (no number coercion, so very long IDs stay
+ * distinct). A bare number such as `5` takes `defaultPrefix`. `task-001`, `TASK-1` and `1`
+ * are the same task; `BUG-1` is not.
  */
-export function canonicalTaskId(id: string): string {
-  const trimmed = id.trim().toUpperCase();
-  const match = trimmed.match(/^(.+?)-(\d+(?:\.\d+)*)$/);
-  if (!match) return trimmed;
-  const segments = match[2].split('.').map((segment) => String(Number.parseInt(segment, 10)));
-  return `${match[1]}-${segments.join('.')}`;
+export function canonicalTaskId(id: string, defaultPrefix = 'TASK'): string {
+  const trimmed = id.trim();
+  const match = trimmed.match(TASK_ID_BODY);
+  if (!match) return trimmed.toUpperCase();
+  const prefix = (match[1] ?? defaultPrefix).toUpperCase();
+  const body = match[2]
+    .split('.')
+    .map((segment) => segment.replace(/^0+/, '') || '0')
+    .join('.');
+  return `${prefix}-${body}`;
+}
+
+/**
+ * Whether two task IDs name the same task, as upstream's taskIdsEqual: a bare number takes
+ * the other side's prefix, and leading zeros are cosmetic.
+ */
+export function taskIdsEqual(left: string, right: string): boolean {
+  const prefix = taskIdPrefix(left) ?? taskIdPrefix(right) ?? 'TASK';
+  return canonicalTaskId(left, prefix) === canonicalTaskId(right, prefix);
 }
 
 /**

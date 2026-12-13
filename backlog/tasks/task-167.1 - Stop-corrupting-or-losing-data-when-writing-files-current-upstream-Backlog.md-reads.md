@@ -7,7 +7,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-13T00:48:00Z'
-updated_date: '2026-12-13T02:38:00Z'
+updated_date: '2026-12-13T02:46:00Z'
 labels: []
 dependencies: []
 references:
@@ -67,6 +67,8 @@ The upstream review that found these is summarized in the parent task. Compare a
 - [x] #15 Rewrites never drop frontmatter they cannot parse, and bare @-values are preprocessed the same way the parser does
 - [x] #16 default_assignee applies to new drafts, so the New Task (create, then promote) flow picks it up
 - [x] #17 Legacy DRAFT- records in archive/tasks/ restore to drafts/
+- [x] #18 Second Codex round: frontmatter IDs are read as YAML (comments allowed); a dependent body starting with a --- rule survives rewrites; valid YAML is not reinterpreted by @-preprocessing; draft IDs are allocated after async work and never replace a file; IDs compare as strings (no number coercion) and a bare number takes the other ID's prefix for parents and dependencies, but not for free-text references
+- [x] #19 Finished or archived tasks are never shown as blocked; the Create Task panel never deletes a draft that was archived; archived drafts and completed/ tasks are linkable in the Markdown editor
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -97,6 +99,8 @@ User decision (2026-12-12): match upstream on delete. Only archived tasks can be
 Removed: BacklogWriter.completeTask and the unused 'completeTask' webview message (no webview sent it).
 
 Local Codex review follow-ups: fixed 8 of its 9 findings (see the added ACs). Declined: the finding that a stored status matching a configured name gets normalized (for example 'Completed' parsed as 'Done' by parseStatus). That normalization predates this branch, it affects the board as well as readiness, and it belongs with the format work in TASK-167.2. Also declined: flagging active/archived ID collisions as unresolved. The canonical lookup still prefers the active record.
+
+Second local Codex review: 9 findings, all fixed except one part of the precision finding. Canonical ID comparison now strips leading zeros as strings, but the allocator still increments with Number. A task number above 2^53 is not a realistic backlog, so that part was declined. The readiness lookup is now one shared createDependencyLookup used by both providers.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
@@ -114,4 +118,6 @@ Brought the extension's writes in line with upstream Backlog.md v1.57.4 so files
 Tests: new real-fs suite upstreamDataIntegrity.test.ts, provider tests for archived readiness, Playwright tests for archived lock, Archive Draft, and no Delete on active tasks. bun run test (958), lint, typecheck, format:check, Playwright (287), CDP (12) pass.
 
 Codex review follow-ups: archived draft IDs and frontmatter-claimed IDs are now reserved (this supersedes the earlier note that draft IDs scan drafts/ only); IDs are compared canonically; demote checks every dependent can be rewritten before moving anything and clears its own self-links; rewrites refuse unparseable frontmatter rather than dropping it; new drafts get default_assignee; legacy archived drafts restore to drafts/. Final checks: bun run test (970), lint, typecheck, format:check, Playwright (288), CDP (12) all pass.
+
+Second Codex round fixed: YAML-based frontmatter ID reservation; gray-matter given the body as content so a leading --- rule is not parsed as frontmatter; valid YAML parsed before falling back to @-preprocessing; draft ID allocation after async work, written with the wx flag; upstream-style ID equality (string zero-stripping, bare numbers for parents and dependencies only); finished and archived tasks never blocked; the create panel does not delete archived drafts; the link provider covers archived drafts. Checks: unit 980, Playwright 288, CDP 12, lint, typecheck and format all pass.
 <!-- SECTION:FINAL_SUMMARY:END -->
