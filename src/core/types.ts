@@ -35,7 +35,8 @@ export type TaskSource = 'local' | 'remote' | 'completed' | 'local-branch';
 /**
  * Which folder a task lives in within the backlog directory
  */
-export type TaskFolder = 'tasks' | 'drafts' | 'completed' | 'archive';
+/** 'archive' covers archive/tasks/, archive/drafts/ and the legacy completed/ folder */
+export type TaskFolder = 'tasks' | 'drafts' | 'archive';
 
 /**
  * Represents a Backlog.md task
@@ -80,6 +81,13 @@ export interface Task {
  * Returns true when a task should be treated as read-only in the UI.
  * Cross-branch/remote tasks are view-only and must not allow mutations.
  */
+/**
+ * Archived tasks are read-only until restored (upstream Backlog.md v1.54+).
+ */
+export function isArchivedTask(task?: Pick<Task, 'folder'>): boolean {
+  return task?.folder === 'archive';
+}
+
 export function isReadOnlyTask(task?: Pick<Task, 'source' | 'branch'>): boolean {
   if (!task) return false;
   return task.source === 'remote' || task.source === 'local-branch';

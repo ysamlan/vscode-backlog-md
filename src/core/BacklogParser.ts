@@ -136,7 +136,7 @@ export function computeSubtasks(tasks: Task[]): void {
  * Folders read as archived. completed/ is where older Backlog.md versions moved finished
  * tasks; upstream v1.54+ reads it as archived until `backlog doctor --fix` migrates it.
  */
-const ARCHIVED_TASK_FOLDERS = ['archive/tasks', 'completed', 'archive/drafts'];
+export const ARCHIVED_TASK_FOLDERS = ['archive/tasks', 'completed', 'archive/drafts'];
 
 /**
  * Parses Backlog.md task files from the filesystem

@@ -3,8 +3,8 @@ import * as path from 'path';
 import * as crypto from 'crypto';
 import * as yaml from 'js-yaml';
 import matter from 'gray-matter';
-import { Milestone, Task, TaskStatus } from './types';
-import { BacklogParser } from './BacklogParser';
+import { isArchivedTask, Milestone, Task, TaskStatus } from './types';
+import { ARCHIVED_TASK_FOLDERS, BacklogParser } from './BacklogParser';
 
 /**
  * Compute an MD5 hash of file content for conflict detection
@@ -60,25 +60,14 @@ export class FileConflictError extends Error {
 }
 
 /**
- * Folders whose task files reserve a task ID. Upstream Backlog.md (v1.54+) never
- * reuses the ID of an archived task, and still reads the legacy completed/ folder
- * as archived.
+ * Folders whose task files reserve a task ID: the board plus every archived task folder.
+ * Upstream Backlog.md (v1.54+) never reuses the ID of an archived task. Drafts have their
+ * own DRAFT-N namespace, so archive/drafts/ is not included.
  */
-const TASK_ID_FOLDERS = ['tasks', path.join('archive', 'tasks'), 'completed'];
-
-/**
- * The backlog root for a task file in tasks/, drafts/, completed/, archive/tasks/
- * or archive/drafts/.
- */
-function backlogRootOf(taskFilePath: string): string {
-  const folder = path.dirname(taskFilePath);
-  const parent = path.dirname(folder);
-  return path.basename(parent) === 'archive' ? path.dirname(parent) : parent;
-}
-
-function isArchivedTask(task: Pick<Task, 'folder'>): boolean {
-  return task.folder === 'archive';
-}
+const TASK_ID_FOLDERS = [
+  'tasks',
+  ...ARCHIVED_TASK_FOLDERS.filter((folder) => folder !== 'archive/drafts'),
+];
 
 /**
  * config.yml's default_assignee may be a single string or (since upstream v1.50)
@@ -425,7 +414,7 @@ export class BacklogWriter {
   ): Promise<string> {
     const task = await this.getEditableTask(taskId, parser);
 
-    const backlogPath = path.dirname(path.dirname(task.filePath));
+    const backlogPath = parser.getBacklogPath();
     const destDir = path.join(backlogPath, 'tasks');
 
     if (!fs.existsSync(destDir)) {
@@ -476,7 +465,7 @@ export class BacklogWriter {
   async demoteTask(taskId: string, parser: BacklogParser): Promise<string> {
     const task = await this.getEditableTask(taskId, parser);
 
-    const backlogPath = path.dirname(path.dirname(task.filePath));
+    const backlogPath = parser.getBacklogPath();
     const destDir = path.join(backlogPath, 'drafts');
 
     if (!fs.existsSync(destDir)) {
@@ -524,7 +513,7 @@ export class BacklogWriter {
     destFolder: string,
     parser: BacklogParser
   ): Promise<string> {
-    const destDir = path.join(backlogRootOf(task.filePath), destFolder);
+    const destDir = path.join(parser.getBacklogPath(), destFolder);
     const destPath = path.join(destDir, path.basename(task.filePath));
 
     if (!fs.existsSync(destDir)) {
@@ -573,18 +562,14 @@ export class BacklogWriter {
       const references = record.references ?? [];
       if (!dependencies.some(isVacated) && !references.some(isVacated)) continue;
 
-      const rawContent = fs.readFileSync(record.filePath, 'utf-8');
-      const hasCRLF = detectCRLF(rawContent);
-      const { frontmatter, body } = this.extractFrontmatter(normalizeToLF(rawContent));
-      frontmatter.dependencies = dependencies.filter((value) => !isVacated(value));
-      frontmatter.references = references.filter((value) => !isVacated(value));
-      frontmatter.updated_date = nowTimestamp();
-      fs.writeFileSync(
-        record.filePath,
-        restoreLineEndings(this.reconstructFile(frontmatter, body), hasCRLF),
-        'utf-8'
+      await this.writeTaskUpdates(
+        record,
+        {
+          dependencies: dependencies.filter((value) => !isVacated(value)),
+          references: references.filter((value) => !isVacated(value)),
+        },
+        parser
       );
-      parser.invalidateTaskCache(record.filePath);
     }
   }
 
@@ -619,7 +604,19 @@ export class BacklogWriter {
     expectedHash?: string
   ): Promise<void> {
     const task = await this.getEditableTask(taskId, parser);
+    await this.writeTaskUpdates(task, updates, parser, expectedHash);
+  }
 
+  /**
+   * Apply partial changes to a task file at its own path, without the archived-task guard.
+   * Callers decide whether the task may be changed.
+   */
+  private async writeTaskUpdates(
+    task: Task,
+    updates: Partial<Task>,
+    parser: BacklogParser,
+    expectedHash?: string
+  ): Promise<void> {
     const rawContent = fs.readFileSync(task.filePath, 'utf-8');
 
     // Conflict detection: if expectedHash is provided, verify file hasn't changed

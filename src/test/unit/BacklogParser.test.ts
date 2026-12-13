@@ -2285,7 +2285,7 @@ status: Done
                 id: 'TASK-5',
                 title: 'Completed',
                 status: 'Done' as const,
-                folder: 'completed' as const,
+                folder: 'archive' as const,
                 filePath: '/fake/backlog/completed/task-5.md',
                 labels: [],
                 assignee: [],
@@ -2299,7 +2299,7 @@ status: Done
         });
 
         const task = await parser.getTask('TASK-5');
-        expect(task?.folder).toBe('completed');
+        expect(task?.filePath).toBe('/fake/backlog/completed/task-5.md');
       });
 
       it('should return undefined when task not found in any folder', async () => {

@@ -831,6 +831,7 @@ Old description
           definitionOfDone: [],
         }),
         getConfig: vi.fn().mockResolvedValue({ default_status: 'Backlog' }),
+        getBacklogPath: () => '/fake/backlog',
         invalidateTaskCache: vi.fn(),
       } as unknown as BacklogParser;
 
@@ -1475,10 +1476,11 @@ milestone: "v1.0-beta.1"
       expect(newPath).toBe('/fake/backlog/archive/tasks/task-5 - Feature.md');
     });
 
-    it('should handle task file in nested backlog structure', async () => {
+    it('should handle a custom backlog directory', async () => {
       mockReaddirSync(['task-1.md']);
+      const customParser = new BacklogParser('/project/my-backlog');
 
-      vi.spyOn(mockParser, 'getTask').mockResolvedValue({
+      vi.spyOn(customParser, 'getTask').mockResolvedValue({
         id: 'TASK-1',
         title: 'Test',
         status: 'Done',
@@ -1491,7 +1493,7 @@ milestone: "v1.0-beta.1"
         definitionOfDone: [],
       });
 
-      await writer.archiveTask('TASK-1', mockParser);
+      await writer.archiveTask('TASK-1', customParser);
 
       expect(fs.renameSync).toHaveBeenCalledWith(
         '/project/my-backlog/tasks/task-1.md',

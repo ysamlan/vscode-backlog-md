@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { resolveDependencyBlockers } from '../core/dependencyReadiness';
+import { isTerminalStatus, resolveDependencyBlockers } from '../core/dependencyReadiness';
 import {
   WebviewMessage,
   ExtensionMessage,
@@ -204,9 +204,10 @@ export class TasksController {
         this.dataSourceMode = 'cross-branch';
       }
 
+      const archivedLoader = this.parser.getArchivedTasks();
       let taskLoader: Promise<Task[]>;
       if (this.viewMode === 'archived') {
-        taskLoader = this.parser.getArchivedTasks();
+        taskLoader = archivedLoader;
       } else if (this.viewMode === 'drafts') {
         taskLoader = this.parser.getDrafts();
       } else if (this.dataSourceMode === 'cross-branch') {
@@ -222,14 +223,12 @@ export class TasksController {
         this.viewMode !== 'drafts'
           ? this.parser.getDrafts().then((d) => d.length)
           : Promise.resolve(0),
-        this.parser.getArchivedTasks(),
+        archivedLoader,
       ]);
 
       // Compute subtask relationships from parentTaskId fields
       computeSubtasks(tasks);
 
-      // The last configured status is treated as the "done" status
-      const doneStatus = statuses.length > 0 ? statuses[statuses.length - 1] : 'Done';
       const archivedTaskById = new Map(archivedTasks.map((task) => [task.id, task]));
 
       // Build reverse dependency map and task-by-id lookup once — O(n)
@@ -256,13 +255,10 @@ export class TasksController {
           ...task,
           blocksTaskIds: reverseDeps.get(task.id) || [],
         };
-        const { blocking, missing } = resolveDependencyBlockers(
+        const { unsatisfied: blockingDependencyIds } = resolveDependencyBlockers(
           task.dependencies,
           (depId) => taskById.get(depId) ?? archivedTaskById.get(depId),
           statuses
-        );
-        const blockingDependencyIds = task.dependencies.filter(
-          (depId) => blocking.includes(depId) || missing.includes(depId)
         );
         if (blockingDependencyIds.length > 0) {
           enhanced.blockingDependencyIds = blockingDependencyIds;
@@ -271,7 +267,7 @@ export class TasksController {
           const total = task.subtasks.length;
           const done = task.subtasks.filter((childId) => {
             const child = taskById.get(childId);
-            return child?.status === doneStatus;
+            return isTerminalStatus(child?.status, statuses);
           }).length;
           enhanced.subtaskProgress = { total, done };
         }

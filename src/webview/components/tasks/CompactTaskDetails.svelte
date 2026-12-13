@@ -1,6 +1,7 @@
 <script lang="ts">
   import {
     getReadOnlyTaskContext,
+    isArchivedTask,
     isReadOnlyTask,
     type ChecklistItem,
     type Task,
@@ -68,7 +69,9 @@
     onOpenWorkspaceFile(relativePath, fragment ?? null);
   }
 
-  let isReadOnly = $derived(task ? isReadOnlyTask(task) : false);
+  // Archived tasks are read-only until restored (upstream Backlog.md v1.54+)
+  let isArchived = $derived(isArchivedTask(task ?? undefined));
+  let isReadOnly = $derived(task ? isReadOnlyTask(task) || isArchived : false);
   let readOnlyContext = $derived(task ? getReadOnlyTaskContext(task) : '');
   const priorityLabel: Record<TaskPriority, string> = {
     high: 'P1',
@@ -114,7 +117,11 @@
 
     {#if isReadOnly}
       <div class="compact-readonly" data-testid="compact-readonly-banner">
-        Read-only task from {readOnlyContext}.
+        {#if isArchived}
+          Archived task — read-only. Restore it to make changes.
+        {:else}
+          Read-only task from {readOnlyContext}.
+        {/if}
       </div>
     {/if}
 

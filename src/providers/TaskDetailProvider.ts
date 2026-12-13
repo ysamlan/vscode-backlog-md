@@ -4,7 +4,13 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { BacklogParser, computeSubtasks } from '../core/BacklogParser';
 import { BacklogWriter, computeContentHash, FileConflictError } from '../core/BacklogWriter';
-import { isReadOnlyTask, getReadOnlyTaskContext, type Task, type TaskSource } from '../core/types';
+import {
+  isArchivedTask,
+  isReadOnlyTask,
+  getReadOnlyTaskContext,
+  type Task,
+  type TaskSource,
+} from '../core/types';
 import { StatusCallbackRunner } from '../core/StatusCallbackRunner';
 import { openWorkspaceFile, isValidLinkString } from '../core/openWorkspaceFile';
 import { createMarkdownRenderer, getWebviewResourceRoots } from './webviewMarkdown';
@@ -356,12 +362,12 @@ export class TaskDetailProvider {
       // Check if task is blocked by active dependencies and track unresolved links
       const activeTaskById = new Map(contextTasks.map((activeTask) => [activeTask.id, activeTask]));
       const archivedTaskById = new Map(archivedTasks.map((archived) => [archived.id, archived]));
-      const { blocking, missing: missingDependencyIds } = resolveDependencyBlockers(
+      const { missing: missingDependencyIds, unsatisfied } = resolveDependencyBlockers(
         contextTask.dependencies,
         (depId) => activeTaskById.get(depId) ?? archivedTaskById.get(depId),
         statuses
       );
-      const isBlocked = blocking.length > 0 || missingDependencyIds.length > 0;
+      const isBlocked = unsatisfied.length > 0;
 
       // Parse body section markdown
       const parseMarkdown = createMarkdownRenderer(
@@ -424,7 +430,7 @@ export class TaskDetailProvider {
         notesHtml,
         finalSummaryHtml,
         isDraft: task.folder === 'drafts',
-        isArchived: task.folder === 'archive',
+        isArchived: isArchivedTask(task),
         isReadOnly: isReadOnlyTask(task),
         readOnlyReason: isReadOnlyTask(task)
           ? `Task is from ${getReadOnlyTaskContext(task)} and is read-only.`

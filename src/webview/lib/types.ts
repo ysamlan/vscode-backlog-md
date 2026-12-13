@@ -29,7 +29,7 @@ export type {
   ExtensionMessage,
   DataSourceMode,
 } from '../../core/types';
-export { isReadOnlyTask, getReadOnlyTaskContext } from '../../core/types';
+export { isArchivedTask, isReadOnlyTask, getReadOnlyTaskContext } from '../../core/types';
 
 /**
  * Dashboard statistics data structure

@@ -367,6 +367,34 @@ test.describe('Task Preview Panel', () => {
     });
   });
 
+  test.describe('Archived task (read-only, upstream v1.54+)', () => {
+    test.beforeEach(async ({ page }) => {
+      await installVsCodeMock(page);
+      await page.goto('/task-preview.html');
+      await page.waitForTimeout(100);
+      await postMessageToWebview(page, {
+        ...readOnlyPreviewData,
+        task: {
+          ...sampleTask,
+          folder: 'archive' as const,
+          filePath: '/workspace/backlog/archive/tasks/task-1.md',
+          acceptanceCriteria: [{ id: 1, text: 'Archived criterion', checked: false }],
+        },
+        isReadOnly: true,
+        readOnlyReason: undefined,
+      });
+      await page.waitForTimeout(50);
+    });
+
+    test('shows an archived banner and disables editing', async ({ page }) => {
+      await expect(page.locator('[data-testid="compact-readonly-banner"]')).toContainText(
+        'Archived'
+      );
+      await expect(page.locator('[data-testid="compact-status-select"]')).toBeDisabled();
+      await expect(page.locator('[data-testid="compact-priority-select"]')).toBeDisabled();
+    });
+  });
+
   test.describe('Acceptance Criteria / Definition of Done checklists', () => {
     test.beforeEach(async ({ page }) => {
       await installVsCodeMock(page);
