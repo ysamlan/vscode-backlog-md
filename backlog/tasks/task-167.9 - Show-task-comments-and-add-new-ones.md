@@ -4,6 +4,7 @@ title: Show task comments and add new ones
 status: To Do
 assignee: []
 created_date: '2026-12-13T15:56:00Z'
+updated_date: '2026-12-13T16:43:00Z'
 labels: []
 dependencies:
   - TASK-167.5
@@ -27,7 +28,7 @@ Research upstream first (AGENTS.md behavior alignment policy): `git show v1.57.4
 - [ ] #1 Task detail and the sidebar preview list a task's comments oldest first with author, local date/time (UTC on hover) and rendered, sanitized markdown
 - [ ] #2 Task detail has an add-comment form; the new comment is appended in upstream's v1.57 format, creating the Comments section in upstream's position when absent, byte-identical to upstream's serializer output
 - [ ] #3 Author and created timestamp are chosen as upstream does
-- [ ] #4 Bodies or authors containing comment marker lines or a standalone '---' line are refused with a clear message, as upstream does
+- [ ] #4 A body or author is refused with a clear message, as upstream does, when it contains a comment marker anywhere (upstream's containsCommentMarker: /<!--\s*COMMENTS?:/i, inline and in any letter case, not just whole lines) or a standalone '---' line
 - [ ] #5 Adding a comment stamps updated_date; archived and cross-branch read-only tasks cannot be commented on
-- [ ] #6 Unit tests compare written output to upstream fixtures; Playwright tests cover display and the form; bun run test, lint, typecheck and test:playwright pass
+- [ ] #6 Unit tests compare written output to upstream fixtures and include an inline marker (e.g. 'Invalid <!-- COMMENT:BEGIN --> marker'); Playwright tests cover display and the form; bun run test, lint, typecheck and test:playwright pass
 <!-- AC:END -->
