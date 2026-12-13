@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { isTerminalStatus, type Task, type Milestone, type PriorityOption, type TaskIdDisplayMode } from '../../lib/types';
+  import { inStatusColumn, isTerminalStatus, type Task, type Milestone, type PriorityOption, type TaskIdDisplayMode } from '../../lib/types';
   import KanbanColumn from './KanbanColumn.svelte';
   import MilestoneSection from './MilestoneSection.svelte';
   import { calculateOrdinalsForDrop, type CardData } from '../../../core/ordinalUtils';
@@ -63,18 +63,16 @@
   // Configured statuses, in order: the last is the final ("done") status
   let statuses = $derived(columns.map((c) => c.status));
 
-  // A column per configured status, then one per other status a task holds, so no task is
-  // hidden (upstream's buildKanbanStatusGroups)
+  // A column per configured status (any letter case), then one per other status a task holds,
+  // spelled exactly, so no task is hidden (upstream's buildKanbanStatusGroups)
   let boardColumns = $derived.by(() => {
-    const known = new Set(statuses.map((s) => s.trim().toLowerCase()));
-    const extra: StatusColumn[] = [];
+    const configured = new Set(statuses.map((s) => s.trim().toLowerCase()));
+    const extra = new Set<string>();
     for (const task of topLevelTasks) {
       const status = task.status.trim();
-      if (!status || known.has(status.toLowerCase())) continue;
-      known.add(status.toLowerCase());
-      extra.push({ status, label: status });
+      if (status && !configured.has(status.toLowerCase())) extra.add(status);
     }
-    return [...columns, ...extra];
+    return [...columns, ...[...extra].map((status) => ({ status, label: status }))];
   });
 
   // Group tasks by milestone
@@ -205,7 +203,7 @@
 {:else}
   <div class="kanban-board">
     {#each boardColumns as col (col.status)}
-      {@const columnTasks = topLevelTasks.filter((t) => t.status.toLowerCase() === col.status.toLowerCase())}
+      {@const columnTasks = topLevelTasks.filter((t) => inStatusColumn(t.status, col.status, statuses))}
       <KanbanColumn
         status={col.status}
         label={col.label}

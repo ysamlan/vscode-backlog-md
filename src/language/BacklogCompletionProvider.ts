@@ -24,7 +24,7 @@ export class BacklogCompletionProvider implements vscode.CompletionItemProvider 
     const fmContext = getFrontmatterContext(document, position);
 
     if (fmContext.inFrontmatter && fmContext.fieldName) {
-      return this.getFrontmatterCompletions(fmContext.fieldName);
+      return this.getFrontmatterCompletions(fmContext.fieldName, document, position);
     }
 
     // Body context: offer task ID completions
@@ -32,7 +32,9 @@ export class BacklogCompletionProvider implements vscode.CompletionItemProvider 
   }
 
   private async getFrontmatterCompletions(
-    fieldName: string
+    fieldName: string,
+    document: vscode.TextDocument,
+    position: vscode.Position
   ): Promise<vscode.CompletionList | undefined> {
     const items: vscode.CompletionItem[] = [];
 
@@ -47,12 +49,18 @@ export class BacklogCompletionProvider implements vscode.CompletionItemProvider 
         break;
       }
       case 'priority': {
+        const valueRange = scalarValueRange(document, position);
         for (const { value } of await this.parser.getPriorityOptions()) {
           const item = new vscode.CompletionItem(value, vscode.CompletionItemKind.EnumMember);
           item.detail = 'Task priority';
-          // A configured priority such as '#1' or 'urgent: now' needs quotes to stay a YAML string
+          // A configured priority such as '#1' or 'urgent: now' needs quotes to stay a YAML
+          // string; it replaces the whole value, quotes included, so none are doubled
           const yamlValue = yaml.dump(value, { lineWidth: -1 }).trimEnd();
           if (yamlValue !== value) item.insertText = yamlValue;
+          if (valueRange) {
+            item.range = valueRange;
+            item.filterText = yamlValue;
+          }
           items.push(item);
         }
         break;
@@ -130,4 +138,25 @@ export class BacklogCompletionProvider implements vscode.CompletionItemProvider 
     if (items.length === 0) return undefined;
     return new vscode.CompletionList(items, false);
   }
+}
+
+/**
+ * The value of a `key: value` frontmatter line, from after the colon's spaces to the end of
+ * the line (trailing spaces excluded); undefined when the cursor is not in it.
+ */
+function scalarValueRange(
+  document: vscode.TextDocument,
+  position: vscode.Position
+): vscode.Range | undefined {
+  const text = document.lineAt(position.line).text;
+  const colon = text.indexOf(':');
+  if (colon === -1) return undefined;
+  const start =
+    colon + 1 + (text.slice(colon + 1).length - text.slice(colon + 1).trimStart().length);
+  const end = Math.max(start, text.trimEnd().length);
+  if (position.character < start || position.character > end) return undefined;
+  return new vscode.Range(
+    new vscode.Position(position.line, start),
+    new vscode.Position(position.line, end)
+  );
 }

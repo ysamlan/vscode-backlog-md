@@ -102,6 +102,24 @@ describe('BacklogCompletionProvider', () => {
       expect(result!.items.map((i) => i.insertText)).toEqual(["'#1'", "'urgent: now'", undefined]);
     });
 
+    it('replaces the whole value, quotes included, so completing inside quotes stays valid', async () => {
+      parser = createMockParser({
+        getPriorityOptions: vi.fn().mockResolvedValue(getPriorityOptions(['#1', 'Low'])),
+      });
+      provider = new BacklogCompletionProvider(parser);
+      const doc = createMockTextDocument("---\npriority: ''\n---\n");
+      const result = await provider.provideCompletionItems(
+        doc as never,
+        new Position(1, 11),
+        mockToken,
+        mockContext
+      );
+      const item = result!.items[0];
+      expect(item.insertText).toBe("'#1'");
+      const range = item.range as { start: Position; end: Position };
+      expect([range.start.character, range.end.character]).toEqual([10, 12]);
+    });
+
     it('provides milestone completions', async () => {
       const doc = createMockTextDocument('---\nmilestone: \n---\n');
       const result = await provider.provideCompletionItems(

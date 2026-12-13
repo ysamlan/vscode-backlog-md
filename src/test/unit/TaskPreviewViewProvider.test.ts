@@ -789,10 +789,14 @@ describe('TaskPreviewViewProvider', () => {
       );
       const handler = webview.onDidReceiveMessage.mock.calls[0]?.[0];
 
+      const refreshSpy = vi.spyOn(provider, 'refresh');
+
       await handler({ type: 'updateTask', taskId: 'TASK-1', updates: { priority: sent } });
 
       if (written === undefined) {
         expect(updateSpy).not.toHaveBeenCalled();
+        // Re-sends the stored value and the current choices instead of leaving the selection
+        expect(refreshSpy).toHaveBeenCalled();
       } else {
         expect(updateSpy).toHaveBeenCalledWith('TASK-1', { priority: written }, parser);
       }

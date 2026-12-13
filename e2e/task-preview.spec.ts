@@ -143,6 +143,24 @@ test.describe('Task Preview Panel', () => {
       await expect(priorityChip).toHaveAttribute('title', 'High');
     });
 
+    test('status menu shows a status config does not list, and clearing priority is labelled', async ({
+      page,
+    }) => {
+      await postMessageToWebview(page, {
+        ...samplePreviewData,
+        task: { ...samplePreviewData.task, status: 'Completed' },
+      });
+      const statusSelect = page.locator('[data-testid="compact-status-select"]');
+      await expect(statusSelect).toHaveValue('Completed');
+      await expect(statusSelect.locator('option')).toHaveText([
+        ...samplePreviewData.statuses,
+        'Completed',
+      ]);
+      await expect(
+        page.locator('[data-testid="compact-priority-select"] option').first()
+      ).toHaveText('No priority');
+    });
+
     test('shows a custom priority by its label, not a position that could name another', async ({
       page,
     }) => {

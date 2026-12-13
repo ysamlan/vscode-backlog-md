@@ -184,7 +184,11 @@ export class TaskPreviewViewProvider extends BaseViewProvider {
           const priority = await this.parser.resolvePriorityUpdate(message.updates.priority);
           if (priority !== undefined) updates.priority = priority;
         }
-        if (Object.keys(updates).length === 0) return;
+        if (Object.keys(updates).length === 0) {
+          // A priority config no longer lists: show the stored value and current choices again
+          await this.refresh();
+          return;
+        }
 
         const writer = new BacklogWriter();
         await writer.updateTask(message.taskId, updates, this.parser);

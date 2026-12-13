@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { TaskStatus, TaskPriority, PriorityOption } from '../../lib/types';
+  import { statusMenuOptions, type TaskStatus, type TaskPriority, type PriorityOption } from '../../lib/types';
   import { priorityClassName, priorityMenuOptions } from '../../../core/priorityConfig';
   import { statusToClass, customStatusStyle } from '../../lib/statusColors';
   import PriorityIcon from '../shared/PriorityIcon.svelte';
@@ -54,6 +54,7 @@
   const statusInlineStyle = $derived(customStatusStyle(status));
   const priorityClass = $derived(priority ? `priority-${priorityClassName(priority)}` : '');
   const priorityOptions = $derived(priorityMenuOptions(priorities, priority));
+  const statusOptions = $derived(statusMenuOptions(statuses, status));
 
   function autoResize() {
     if (!titleEl) return;
@@ -111,7 +112,7 @@
       disabled={isReadOnly}
       onchange={handleStatusChange}
     >
-      {#each statuses as s (s)}
+      {#each statusOptions as s (s)}
         <option value={s}>{s}</option>
       {/each}
     </select>

@@ -3,6 +3,7 @@
     getReadOnlyTaskContext,
     isArchivedTask,
     isReadOnlyTask,
+    statusMenuOptions,
     type ChecklistItem,
     type PriorityOption,
     type Task,
@@ -84,6 +85,7 @@
   let isReadOnly = $derived(task ? isReadOnlyTask(task) || isArchived : false);
   let readOnlyContext = $derived(task ? getReadOnlyTaskContext(task) : '');
   let priorityOptions = $derived(priorityMenuOptions(priorities, task?.priority));
+  let statusOptions = $derived(statusMenuOptions(statuses, task?.status));
   let usesDefaultPriorities = $derived(
     priorities.length === DEFAULT_PRIORITY_OPTIONS.length &&
       priorities.every((p, i) => p.value === DEFAULT_PRIORITY_OPTIONS[i].value)
@@ -162,7 +164,7 @@
           disabled={isReadOnly}
           onchange={(e) => onUpdateStatus(task, (e.target as HTMLSelectElement).value)}
         >
-          {#each statuses as status (status)}
+          {#each statusOptions as status (status)}
             <option value={status}>{status}</option>
           {/each}
         </select>
@@ -180,7 +182,7 @@
             onUpdatePriority(task, raw);
           }}
         >
-          <option value="">None</option>
+          <option value="">No priority</option>
           {#each priorityOptions as option (option.value)}
             <option value={option.value}>{option.label}</option>
           {/each}

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { isTerminalStatus, type PriorityOption, type Task, type Milestone, type TaskIdDisplayMode } from '../../lib/types';
+  import { inStatusColumn, isTerminalStatus, type PriorityOption, type Task, type Milestone, type TaskIdDisplayMode } from '../../lib/types';
   import KanbanColumn from './KanbanColumn.svelte';
 
   type TaskWithBlocks = Task & { blocksTaskIds?: string[] };
@@ -98,7 +98,7 @@
   <div class="milestone-content">
     <div class="kanban-board nested">
       {#each columns as col (col.status)}
-        {@const columnTasks = tasks.filter((t) => t.status.toLowerCase() === col.status.toLowerCase())}
+        {@const columnTasks = tasks.filter((t) => inStatusColumn(t.status, col.status, statuses))}
         <KanbanColumn
           status={col.status}
           label={col.label}

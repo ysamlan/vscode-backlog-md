@@ -33,6 +33,8 @@ export {
   isArchivedTask,
   isReadOnlyTask,
   isTerminalStatus,
+  inStatusColumn,
+  statusMenuOptions,
   getReadOnlyTaskContext,
 } from '../../core/types';
 export type { PriorityOption } from '../../core/priorityConfig';

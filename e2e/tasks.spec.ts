@@ -1020,6 +1020,7 @@ test.describe('Tasks View', () => {
           { ...task('TASK-4', 'high'), status: 'Completed' },
           { ...task('TASK-5'), status: 'Done' },
           { ...task('TASK-6'), status: 'Completed', ordinal: 1000 },
+          { ...task('TASK-7'), status: 'completed' },
         ],
       });
       await postMessageToWebview(page, { type: 'viewModeChanged', viewMode: 'kanban' });
@@ -1027,11 +1028,13 @@ test.describe('Tasks View', () => {
       const columns = await page
         .locator('.kanban-board [data-testid^="column-"]')
         .evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')));
+      // Upstream groups a status config does not list by its exact spelling
       expect(columns).toEqual([
         'column-To Do',
         'column-In Progress',
         'column-Done',
         'column-Completed',
+        'column-completed',
       ]);
       const ids = await page
         .locator('[data-testid="column-Completed"] .task-card')

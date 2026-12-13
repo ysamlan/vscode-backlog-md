@@ -596,7 +596,14 @@ export class TaskDetailProvider {
               updates[message.field] = await this.parser.resolveMilestone(message.value as string);
             } else if (message.field === 'priority') {
               const priority = await this.parser.resolvePriorityUpdate(message.value);
-              if (priority === undefined) return;
+              if (priority === undefined) {
+                // Not a configured priority (config.yml may have changed): show the stored
+                // value and the current choices again rather than an unsaved selection
+                if (TaskDetailProvider.currentPanel) {
+                  await this.sendTaskData(TaskDetailProvider.currentPanel.webview, task);
+                }
+                return;
+              }
               updates.priority = priority;
             } else {
               updates[message.field] = message.value;

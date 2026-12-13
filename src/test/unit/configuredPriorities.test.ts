@@ -11,6 +11,7 @@ import * as path from 'path';
 import { BacklogParser } from '../../core/BacklogParser';
 import { BacklogWriter } from '../../core/BacklogWriter';
 import { compareByOrdinal, sortCardsByOrdinal } from '../../core/ordinalUtils';
+import { inStatusColumn, statusMenuOptions } from '../../core/types';
 import {
   formatPriorityLabel,
   getPriorityOptions,
@@ -96,6 +97,22 @@ describe('priorityConfig', () => {
       { label: 'Urgent', value: 'urgent' },
       { label: 'Later', value: 'later' },
     ]);
+  });
+});
+
+describe('statuses config does not list', () => {
+  const statuses = ['To Do', 'In Progress', 'Done'];
+
+  it('adds a task status config does not list to its status menu', () => {
+    expect(statusMenuOptions(statuses, 'done')).toEqual(statuses);
+    expect(statusMenuOptions(statuses, 'Completed')).toEqual([...statuses, 'Completed']);
+    expect(statusMenuOptions(statuses, undefined)).toEqual(statuses);
+  });
+
+  it('matches configured columns in any letter case and other columns only as spelled', () => {
+    expect(inStatusColumn('to do', 'To Do', statuses)).toBe(true);
+    expect(inStatusColumn('Blocked', 'Blocked', statuses)).toBe(true);
+    expect(inStatusColumn('blocked', 'Blocked', statuses)).toBe(false);
   });
 });
 

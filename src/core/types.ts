@@ -17,6 +17,33 @@ export function effectiveStatuses(
 }
 
 /**
+ * Whether a task belongs in a board column: a configured status matches in any letter case,
+ * any other status only as spelled (upstream's buildKanbanStatusGroups).
+ */
+export function inStatusColumn(
+  taskStatus: string,
+  column: string,
+  statuses: readonly string[]
+): boolean {
+  const status = taskStatus.trim();
+  if (status === column) return true;
+  const lower = column.toLowerCase();
+  return status.toLowerCase() === lower && statuses.some((s) => s.trim().toLowerCase() === lower);
+}
+
+/**
+ * Choices for a status menu: the configured statuses, plus a task's current status when config
+ * does not list it, so the menu shows what the file holds.
+ */
+export function statusMenuOptions(statuses: readonly string[], current?: string): string[] {
+  const status = current?.trim();
+  if (!status || statuses.some((s) => s.trim().toLowerCase() === status.toLowerCase())) {
+    return [...statuses];
+  }
+  return [...statuses, status];
+}
+
+/**
  * The final ("done") status is the last configured status, or upstream's default `Done`
  * when none are configured. Compared trimmed and case-insensitively, as upstream.
  */
