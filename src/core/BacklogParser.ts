@@ -57,7 +57,7 @@ interface RawMilestoneFrontmatter {
  * so bare values like `reporter: @alice` cause parse errors.
  * Matches upstream Backlog.md behavior (src/markdown/parser.ts).
  */
-function preprocessFrontmatter(raw: string): string {
+export function preprocessFrontmatter(raw: string): string {
   return raw
     .split(/\r?\n/)
     .map((line) => {

@@ -3,8 +3,8 @@ import * as path from 'path';
 import * as crypto from 'crypto';
 import * as yaml from 'js-yaml';
 import matter from 'gray-matter';
-import { isArchivedTask, Milestone, Task, TaskStatus } from './types';
-import { ARCHIVED_TASK_FOLDERS, BacklogParser } from './BacklogParser';
+import { canonicalTaskId, isArchivedTask, Milestone, Task, TaskStatus } from './types';
+import { ARCHIVED_TASK_FOLDERS, BacklogParser, preprocessFrontmatter } from './BacklogParser';
 
 /**
  * Compute an MD5 hash of file content for conflict detection
@@ -355,7 +355,9 @@ export class BacklogWriter {
     if (!isArchivedTask(task)) {
       throw new Error(`Task ${task.id} is not archived`);
     }
-    const isDraft = path.basename(path.dirname(task.filePath)) === 'drafts';
+    // Older versions archived drafts into archive/tasks/; their DRAFT- ID still marks them.
+    const isDraft =
+      path.basename(path.dirname(task.filePath)) === 'drafts' || /^DRAFT-/i.test(task.id);
     return this.moveTaskToFolder(task, isDraft ? 'drafts' : 'tasks', parser);
   }
 
@@ -379,7 +381,8 @@ export class BacklogWriter {
         `Task ${task.id} has subtasks (${subtaskIds.join(', ')}). Delete or reparent them first.`
       );
     }
-    await this.removeVacatedTaskLinks(task.id, task.filePath, corpus, parser);
+    const cleanup = this.planVacatedLinkCleanup(task, corpus);
+    await this.applyVacatedLinkCleanup(cleanup, parser);
     fs.unlinkSync(task.filePath);
     parser.invalidateTaskCache(task.filePath);
   }
@@ -473,7 +476,7 @@ export class BacklogWriter {
     }
 
     // Generate a new draft ID
-    const nextId = this.getNextDraftId(destDir);
+    const nextId = this.getNextDraftId(backlogPath);
     const newDraftId = `DRAFT-${nextId}`;
 
     // Build new filename from task title
@@ -484,23 +487,31 @@ export class BacklogWriter {
     const newFileName = `draft-${nextId} - ${sanitizedTitle}.md`;
     const destPath = path.join(destDir, newFileName);
 
+    // Check every record that links to the vacated ID can be rewritten before moving anything
+    const cleanup = this.planVacatedLinkCleanup(task, await this.getLinkCorpus(parser));
+    const { frontmatter, body, hasCRLF } = this.readFrontmatterForRewrite(task);
+
     // Move task file to drafts/ with new name
     fs.renameSync(task.filePath, destPath);
     parser.invalidateTaskCache(task.filePath);
 
-    // Update frontmatter: new ID, status Draft, and updated_date
-    const rawContent = fs.readFileSync(destPath, 'utf-8');
-    const hasCRLF = detectCRLF(rawContent);
-    const content = normalizeToLF(rawContent);
-    const { frontmatter, body } = this.extractFrontmatter(content);
+    // Update frontmatter: new ID, status Draft, updated_date, and no links to its old ID
+    const keepLink = (value: unknown) =>
+      typeof value !== 'string' || !this.areTaskIdsEqual(value, task.id);
     frontmatter.id = newDraftId;
     frontmatter.status = 'Draft';
     frontmatter.updated_date = nowTimestamp();
+    if (Array.isArray(frontmatter.dependencies)) {
+      frontmatter.dependencies = frontmatter.dependencies.filter(keepLink);
+    }
+    if (Array.isArray(frontmatter.references)) {
+      frontmatter.references = frontmatter.references.filter(keepLink);
+    }
     const updatedContent = restoreLineEndings(this.reconstructFile(frontmatter, body), hasCRLF);
     fs.writeFileSync(destPath, updatedContent, 'utf-8');
     parser.invalidateTaskCache(destPath);
 
-    await this.removeVacatedTaskLinks(task.id, destPath, await this.getLinkCorpus(parser), parser);
+    await this.applyVacatedLinkCleanup(cleanup, parser);
 
     return newDraftId;
   }
@@ -544,37 +555,47 @@ export class BacklogWriter {
   }
 
   /**
-   * Remove a vacated task ID (demoted or deleted) from the dependencies and exact-ID
+   * Plan removing a vacated task ID (demoted or deleted) from the dependencies and exact-ID
    * references of every other record, so a later task given the same ID is not linked by
-   * accident. Mirrors upstream's vacated-ID cleanup. Records are rewritten in place at
-   * their own path, so archived records stay archived.
+   * accident. Mirrors upstream's vacated-ID cleanup. Every record to rewrite is checked up
+   * front, so a record that cannot be rewritten safely stops the operation before anything
+   * moves.
    */
-  private async removeVacatedTaskLinks(
-    vacatedTaskId: string,
-    vacatedFilePath: string,
-    corpus: Task[],
-    parser: BacklogParser
-  ): Promise<void> {
-    const isVacated = (value: string) => this.areTaskIdsEqual(value, vacatedTaskId);
+  private planVacatedLinkCleanup(
+    vacated: Task,
+    corpus: Task[]
+  ): Array<{ record: Task; updates: Partial<Task> }> {
+    const isVacated = (value: string) => this.areTaskIdsEqual(value, vacated.id);
+    const plan: Array<{ record: Task; updates: Partial<Task> }> = [];
     for (const record of corpus) {
-      if (record.filePath === vacatedFilePath) continue;
+      if (record.filePath === vacated.filePath) continue;
       const dependencies = record.dependencies ?? [];
       const references = record.references ?? [];
       if (!dependencies.some(isVacated) && !references.some(isVacated)) continue;
-
-      await this.writeTaskUpdates(
+      this.readFrontmatterForRewrite(record);
+      plan.push({
         record,
-        {
+        updates: {
           dependencies: dependencies.filter((value) => !isVacated(value)),
           references: references.filter((value) => !isVacated(value)),
         },
-        parser
-      );
+      });
+    }
+    return plan;
+  }
+
+  /** Rewrite the planned records in place at their own path, so archived records stay archived. */
+  private async applyVacatedLinkCleanup(
+    plan: Array<{ record: Task; updates: Partial<Task> }>,
+    parser: BacklogParser
+  ): Promise<void> {
+    for (const { record, updates } of plan) {
+      await this.writeTaskUpdates(record, updates, parser);
     }
   }
 
   private areTaskIdsEqual(left: string, right: string): boolean {
-    return left.trim().toUpperCase() === right.trim().toUpperCase();
+    return canonicalTaskId(left) === canonicalTaskId(right);
   }
 
   /**
@@ -617,7 +638,7 @@ export class BacklogWriter {
     parser: BacklogParser,
     expectedHash?: string
   ): Promise<void> {
-    const rawContent = fs.readFileSync(task.filePath, 'utf-8');
+    const { rawContent, frontmatter, body, hasCRLF } = this.readFrontmatterForRewrite(task);
 
     // Conflict detection: if expectedHash is provided, verify file hasn't changed
     if (expectedHash) {
@@ -626,11 +647,6 @@ export class BacklogWriter {
         throw new FileConflictError('File has been modified externally', rawContent);
       }
     }
-
-    const hasCRLF = detectCRLF(rawContent);
-    const content = normalizeToLF(rawContent);
-
-    const { frontmatter, body } = this.extractFrontmatter(content);
 
     // Apply updates to frontmatter
     if (updates.status !== undefined) {
@@ -815,7 +831,7 @@ export class BacklogWriter {
    */
   async createDraft(
     backlogPath: string,
-    _parser?: BacklogParser
+    parser?: BacklogParser
   ): Promise<{ id: string; filePath: string }> {
     const draftsDir = path.join(backlogPath, 'drafts');
 
@@ -825,11 +841,13 @@ export class BacklogWriter {
     }
 
     // Generate next draft ID
-    const nextId = this.getNextDraftId(draftsDir);
+    const nextId = this.getNextDraftId(backlogPath);
     const draftId = `DRAFT-${nextId}`;
 
     const fileName = `draft-${nextId} - Untitled.md`;
     const filePath = path.join(draftsDir, fileName);
+
+    const config = parser ? await parser.getConfig() : {};
 
     // Build frontmatter
     const today = nowTimestamp();
@@ -838,7 +856,7 @@ export class BacklogWriter {
       title: 'Untitled',
       status: 'Draft',
       labels: [],
-      assignee: [],
+      assignee: defaultAssignees(config.default_assignee),
       dependencies: [],
       created_date: today,
       updated_date: today,
@@ -856,23 +874,15 @@ export class BacklogWriter {
   }
 
   /**
-   * Get the next available draft ID number
+   * Get the next available draft ID number. Archived drafts (archive/drafts/, or
+   * archive/tasks/ where older versions put them) keep their ID too, so an archived draft is
+   * never shadowed by a new draft with the same ID.
    */
-  private getNextDraftId(draftsDir: string): number {
-    const files = fs.existsSync(draftsDir) ? fs.readdirSync(draftsDir) : [];
-    let maxId = 0;
-
-    for (const file of files) {
-      const match = file.match(/^draft-(\d+)/i);
-      if (match) {
-        const id = parseInt(match[1], 10);
-        if (id > maxId) {
-          maxId = id;
-        }
-      }
-    }
-
-    return maxId + 1;
+  private getNextDraftId(backlogPath: string): number {
+    const files = this.listMarkdownFiles(
+      ['drafts', 'archive/drafts', 'archive/tasks'].map((folder) => path.join(backlogPath, folder))
+    );
+    return BacklogWriter.maxIdNumber(this.listClaimedIds(files), /^draft-(\d+)/i) + 1;
   }
 
   /**
@@ -903,18 +913,10 @@ export class BacklogWriter {
     const taskPrefix = prefixMatch ? prefixMatch[1] : 'TASK';
     const lowerPrefix = taskPrefix.toLowerCase();
 
-    // Scan existing files for subtask numbering (prefix-N.M pattern). Archived subtasks
+    // Scan existing records for subtask numbering (prefix-N.M pattern). Archived subtasks
     // keep their IDs, so they count too.
-    let maxSubId = 0;
-    const subPattern = new RegExp(`^${lowerPrefix}-${parentNum}\\.(\\d+)`, 'i');
-    for (const file of this.listTaskIdFiles(backlogPath)) {
-      const match = file.match(subPattern);
-      if (match) {
-        const subId = parseInt(match[1], 10);
-        if (subId > maxSubId) maxSubId = subId;
-      }
-    }
-    const nextSubId = maxSubId + 1;
+    const subPattern = new RegExp(`^${lowerPrefix}-0*${Number(parentNum)}\\.(\\d+)`, 'i');
+    const nextSubId = BacklogWriter.maxIdNumber(this.listTaskIdClaims(backlogPath), subPattern) + 1;
 
     const taskId = `${taskPrefix}-${parentNum}.${nextSubId}`.toUpperCase();
     const fileName = `${lowerPrefix}-${parentNum}.${nextSubId} - Untitled.md`;
@@ -963,51 +965,80 @@ export class BacklogWriter {
   }
 
   /**
-   * Get the next available task ID number. Task files on the board, in the archive and in
-   * the legacy completed/ folder all reserve their ID, matching upstream allocation.
-   * Optionally scans cross-branch task IDs to avoid collisions.
+   * Get the next available task ID number. Records on the board, in the archive and in the
+   * legacy completed/ folder all reserve their ID (by file name and by frontmatter id),
+   * matching upstream allocation. Optionally scans cross-branch task IDs to avoid collisions.
    */
   private getNextTaskId(
     backlogPath: string,
     prefix: string = 'task',
-    crossBranchIds?: string[]
+    crossBranchIds: string[] = []
   ): number {
-    let maxId = 0;
-
-    const pattern = new RegExp(`^${prefix}-(\\d+)`, 'i');
-    for (const file of this.listTaskIdFiles(backlogPath)) {
-      const match = file.match(pattern);
-      if (match) {
-        const id = parseInt(match[1], 10);
-        if (id > maxId) {
-          maxId = id;
-        }
-      }
-    }
-
-    // Also check cross-branch task IDs to avoid collisions
-    if (crossBranchIds) {
-      const idPattern = new RegExp(`^${prefix}-(\\d+)$`, 'i');
-      for (const taskId of crossBranchIds) {
-        const match = taskId.match(idPattern);
-        if (match) {
-          const id = parseInt(match[1], 10);
-          if (id > maxId) {
-            maxId = id;
-          }
-        }
-      }
-    }
-
-    return maxId + 1;
+    const local = BacklogWriter.maxIdNumber(
+      this.listTaskIdClaims(backlogPath),
+      new RegExp(`^${prefix}-(\\d+)`, 'i')
+    );
+    const crossBranch = BacklogWriter.maxIdNumber(
+      crossBranchIds,
+      new RegExp(`^${prefix}-(\\d+)$`, 'i')
+    );
+    return Math.max(local, crossBranch) + 1;
   }
 
-  /** File names in every folder whose task files reserve a task ID. */
-  private listTaskIdFiles(backlogPath: string): string[] {
-    return TASK_ID_FOLDERS.flatMap((folder) => {
-      const dir = path.join(backlogPath, folder);
-      return fs.existsSync(dir) ? fs.readdirSync(dir) : [];
-    });
+  /** Identities claimed by every record whose ID is reserved for tasks. */
+  private listTaskIdClaims(backlogPath: string): string[] {
+    return this.listClaimedIds(
+      this.listMarkdownFiles(TASK_ID_FOLDERS.map((folder) => path.join(backlogPath, folder)))
+    );
+  }
+
+  /** Markdown files directly inside each existing directory. */
+  private listMarkdownFiles(dirs: string[]): string[] {
+    return dirs.flatMap((dir) =>
+      fs.existsSync(dir)
+        ? fs
+            .readdirSync(dir)
+            .filter((name) => name.endsWith('.md'))
+            .map((name) => path.join(dir, name))
+        : []
+    );
+  }
+
+  /**
+   * The identities a set of record files claim: each file's name and the `id` in its
+   * frontmatter. Upstream reserves both, so a renamed or hand-edited file never has its ID
+   * handed out again.
+   */
+  private listClaimedIds(filePaths: string[]): string[] {
+    const ids: string[] = [];
+    for (const filePath of filePaths) {
+      ids.push(path.basename(filePath));
+      const frontmatterId = this.readFrontmatterId(filePath);
+      if (frontmatterId) ids.push(frontmatterId);
+    }
+    return ids;
+  }
+
+  private readFrontmatterId(filePath: string): string | undefined {
+    try {
+      const content = normalizeToLF(String(fs.readFileSync(filePath, 'utf-8') ?? ''));
+      if (!content.startsWith('---\n')) return undefined;
+      const end = content.indexOf('\n---', 3);
+      const block = content.slice(4, end === -1 ? undefined : end);
+      return block.match(/^id:\s*['"]?([^'"\n#]+?)['"]?\s*$/m)?.[1];
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** The highest number captured by `pattern` across `ids` (0 when none match). */
+  private static maxIdNumber(ids: readonly string[], pattern: RegExp): number {
+    let max = 0;
+    for (const id of ids) {
+      const match = id.match(pattern);
+      if (match) max = Math.max(max, Number.parseInt(match[1], 10));
+    }
+    return max;
   }
 
   private getNextMilestoneId(milestonesDir: string, archivedMilestonesDir: string): number {
@@ -1328,7 +1359,12 @@ export class BacklogWriter {
   /**
    * Extract YAML frontmatter and body from file content
    */
-  private extractFrontmatter(content: string): { frontmatter: FrontmatterData; body: string } {
+  private extractFrontmatter(content: string): {
+    frontmatter: FrontmatterData;
+    body: string;
+    /** True when the file opens a frontmatter block that could not be read */
+    unreadable?: boolean;
+  } {
     const lines = content.split('\n');
 
     if (lines[0]?.trim() !== '---') {
@@ -1347,10 +1383,11 @@ export class BacklogWriter {
 
     if (endIndex === -1) {
       // Malformed frontmatter
-      return { frontmatter: {}, body: content };
+      return { frontmatter: {}, body: content, unreadable: true };
     }
 
-    const frontmatterYaml = lines.slice(1, endIndex).join('\n');
+    // Quote bare @-values the same way the parser does, so files it reads can be rewritten
+    const frontmatterYaml = preprocessFrontmatter(lines.slice(1, endIndex).join('\n'));
     const body = lines.slice(endIndex + 1).join('\n');
 
     try {
@@ -1359,8 +1396,28 @@ export class BacklogWriter {
         (yaml.load(frontmatterYaml, { schema: yaml.JSON_SCHEMA }) as FrontmatterData) || {};
       return { frontmatter, body };
     } catch {
-      return { frontmatter: {}, body: content };
+      return { frontmatter: {}, body: content, unreadable: true };
     }
+  }
+
+  /**
+   * Read a task's frontmatter for a rewrite. Throws instead of returning empty frontmatter
+   * when the file's frontmatter cannot be read, so a rewrite never drops it.
+   */
+  private readFrontmatterForRewrite(task: Pick<Task, 'id' | 'filePath'>): {
+    rawContent: string;
+    frontmatter: FrontmatterData;
+    body: string;
+    hasCRLF: boolean;
+  } {
+    const rawContent = fs.readFileSync(task.filePath, 'utf-8');
+    const { frontmatter, body, unreadable } = this.extractFrontmatter(normalizeToLF(rawContent));
+    if (unreadable) {
+      throw new Error(
+        `Cannot rewrite ${task.id}: the frontmatter in ${path.basename(task.filePath)} could not be parsed. Fix the file and try again.`
+      );
+    }
+    return { rawContent, frontmatter, body, hasCRLF: detectCRLF(rawContent) };
   }
 
   /**
@@ -1476,33 +1533,15 @@ export class BacklogWriter {
       ...this.getMarkdownFilesRecursive(docsDir),
       ...this.getMarkdownFilesRecursive(archivedDocsDir),
     ];
-    let maxId = 0;
-    for (const file of files) {
-      const match = path.basename(file).match(/^doc-(\d+)/i);
-      if (match) {
-        const id = parseInt(match[1], 10);
-        if (id > maxId) maxId = id;
-      }
-    }
-    return maxId + 1;
+    return BacklogWriter.maxIdNumber(this.listClaimedIds(files), /^doc-(\d+)/i) + 1;
   }
 
   /**
    * Get the next available decision ID number. Archived decisions keep their ID.
    */
   private getNextDecisionId(decisionsDir: string, archivedDecisionsDir: string): number {
-    const files = [decisionsDir, archivedDecisionsDir].flatMap((dir) =>
-      fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.md')) : []
-    );
-    let maxId = 0;
-    for (const file of files) {
-      const match = file.match(/^decision-(\d+)/i);
-      if (match) {
-        const id = parseInt(match[1], 10);
-        if (id > maxId) maxId = id;
-      }
-    }
-    return maxId + 1;
+    const files = this.listMarkdownFiles([decisionsDir, archivedDecisionsDir]);
+    return BacklogWriter.maxIdNumber(this.listClaimedIds(files), /^decision-(\d+)/i) + 1;
   }
 
   private getMarkdownFilesRecursive(dirPath: string): string[] {

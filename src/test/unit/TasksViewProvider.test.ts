@@ -1533,6 +1533,31 @@ describe('TasksViewProvider', () => {
         })
       );
     });
+
+    it('resolves dependencies by canonical ID (case and leading zeros)', async () => {
+      (mockParser.getTasks as Mock).mockResolvedValue([
+        { ...baseTask, id: 'T-1', status: 'To Do', dependencies: ['t-7', 'T-08'] },
+      ]);
+      (mockParser.getArchivedTasks as Mock).mockResolvedValue([
+        { ...baseTask, id: 'T-007', status: 'Done', dependencies: [], folder: 'archive' },
+        { ...baseTask, id: 'T-8', status: 'To Do', dependencies: [], folder: 'archive' },
+      ]);
+
+      const provider = new TasksViewProvider(extensionUri, mockParser, mockContext);
+      resolveView(provider);
+      (mockWebview.postMessage as ReturnType<typeof vi.fn>).mockClear();
+
+      await provider.refresh();
+
+      expect(mockWebview.postMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'tasksUpdated',
+          tasks: expect.arrayContaining([
+            expect.objectContaining({ id: 'T-1', blockingDependencyIds: ['T-08'] }),
+          ]),
+        })
+      );
+    });
   });
 
   describe('selectTask routing and active task highlighting', () => {

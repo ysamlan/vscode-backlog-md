@@ -7,7 +7,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-13T00:48:00Z'
-updated_date: '2026-12-13T02:26:00Z'
+updated_date: '2026-12-13T02:38:00Z'
 labels: []
 dependencies: []
 references:
@@ -61,6 +61,12 @@ The upstream review that found these is summarized in the parent task. Compare a
 - [x] #9 A dependency on an archived task counts as satisfied only when that task is in the final status
 - [x] #10 Unit tests cover each behavior above; bun run test, lint, and typecheck pass; Playwright/CDP tests added or updated where the archive UI changes
 - [x] #11 Only archived tasks can be permanently deleted, matching upstream v1.57.4: the Delete action is removed from active tasks and the writer refuses to delete a task on the board
+- [x] #12 Archived drafts (archive/drafts/ or legacy archive/tasks/) reserve their DRAFT ID, and IDs claimed in frontmatter are reserved alongside filename IDs for tasks, docs and decisions
+- [x] #13 Parent checks and vacated-ID link cleanup compare IDs canonically (case-insensitive, leading zeros ignored), and so does the dependency readiness lookup
+- [x] #14 Demote checks that every dependent record can be rewritten before it moves anything, and strips the demoted draft's links to its own old ID
+- [x] #15 Rewrites never drop frontmatter they cannot parse, and bare @-values are preprocessed the same way the parser does
+- [x] #16 default_assignee applies to new drafts, so the New Task (create, then promote) flow picks it up
+- [x] #17 Legacy DRAFT- records in archive/tasks/ restore to drafts/
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -89,6 +95,8 @@ Deliberate divergences / judgment calls:
 User decision (2026-12-12): match upstream on delete. Only archived tasks can be permanently deleted; the Delete button is gone from active tasks and the writer refuses board deletes.
 
 Removed: BacklogWriter.completeTask and the unused 'completeTask' webview message (no webview sent it).
+
+Local Codex review follow-ups: fixed 8 of its 9 findings (see the added ACs). Declined: the finding that a stored status matching a configured name gets normalized (for example 'Completed' parsed as 'Done' by parseStatus). That normalization predates this branch, it affects the board as well as readiness, and it belongs with the format work in TASK-167.2. Also declined: flagging active/archived ID collisions as unresolved. The canonical lookup still prefers the active record.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
@@ -104,4 +112,6 @@ Brought the extension's writes in line with upstream Backlog.md v1.57.4 so files
 - Archived dependencies satisfy only in the final status (shared dependencyReadiness helper).
 
 Tests: new real-fs suite upstreamDataIntegrity.test.ts, provider tests for archived readiness, Playwright tests for archived lock, Archive Draft, and no Delete on active tasks. bun run test (958), lint, typecheck, format:check, Playwright (287), CDP (12) pass.
+
+Codex review follow-ups: archived draft IDs and frontmatter-claimed IDs are now reserved (this supersedes the earlier note that draft IDs scan drafts/ only); IDs are compared canonically; demote checks every dependent can be rewritten before moving anything and clears its own self-links; rewrites refuse unparseable frontmatter rather than dropping it; new drafts get default_assignee; legacy archived drafts restore to drafts/. Final checks: bun run test (970), lint, typecheck, format:check, Playwright (288), CDP (12) all pass.
 <!-- SECTION:FINAL_SUMMARY:END -->

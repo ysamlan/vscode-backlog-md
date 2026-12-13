@@ -8,6 +8,7 @@ import {
   TaskSource,
   TaskIdDisplayMode,
   TasksViewSettings,
+  canonicalTaskId,
   isReadOnlyTask,
   getReadOnlyTaskContext,
 } from '../core/types';
@@ -229,7 +230,13 @@ export class TasksController {
       // Compute subtask relationships from parentTaskId fields
       computeSubtasks(tasks);
 
-      const archivedTaskById = new Map(archivedTasks.map((task) => [task.id, task]));
+      // Keyed by canonical ID so `task-1` and `TASK-001` resolve to the same record
+      const archivedTaskById = new Map(
+        archivedTasks.map((task) => [canonicalTaskId(task.id), task])
+      );
+      const activeTaskByCanonicalId = new Map(
+        tasks.map((task) => [canonicalTaskId(task.id), task])
+      );
 
       // Build reverse dependency map and task-by-id lookup once — O(n)
       const taskById = new Map<string, Task>();
@@ -257,7 +264,9 @@ export class TasksController {
         };
         const { unsatisfied: blockingDependencyIds } = resolveDependencyBlockers(
           task.dependencies,
-          (depId) => taskById.get(depId) ?? archivedTaskById.get(depId),
+          (depId) =>
+            activeTaskByCanonicalId.get(canonicalTaskId(depId)) ??
+            archivedTaskById.get(canonicalTaskId(depId)),
           statuses
         );
         if (blockingDependencyIds.length > 0) {

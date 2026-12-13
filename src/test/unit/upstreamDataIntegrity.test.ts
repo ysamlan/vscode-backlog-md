@@ -13,7 +13,7 @@ import { BacklogWriter } from '../../core/BacklogWriter';
 import { BacklogParser } from '../../core/BacklogParser';
 import { initializeBacklog } from '../../core/initBacklog';
 import { resolveDependencyBlockers, isTerminalStatus } from '../../core/dependencyReadiness';
-import type { Task } from '../../core/types';
+import { canonicalTaskId, type Task } from '../../core/types';
 
 let root: string;
 let backlog: string;
@@ -382,5 +382,134 @@ describe('dependency readiness (AC #9)', () => {
 
     expect(result.blocking).toEqual(['TASK-2', 'TASK-3']);
     expect(result.missing).toEqual(['TASK-404']);
+  });
+});
+
+describe('Codex review follow-ups', () => {
+  it('reserves draft IDs held by archived drafts so they are not shadowed', async () => {
+    writeRecord('archive/drafts/draft-1 - Old.md', {
+      id: 'DRAFT-1',
+      title: 'Old',
+      status: 'Draft',
+      assignee: [],
+      dependencies: [],
+    });
+    writeRecord('archive/tasks/draft-2 - Legacy.md', {
+      id: 'DRAFT-2',
+      title: 'Legacy',
+      status: 'Draft',
+      assignee: [],
+      dependencies: [],
+    });
+
+    const created = await writer.createDraft(backlog, parser);
+
+    expect(created.id).toBe('DRAFT-3');
+  });
+
+  it('reserves task IDs claimed by archived frontmatter, not just file names', async () => {
+    writeRecord('archive/tasks/task-2 - Old.md', {
+      id: 'TASK-3',
+      title: 'Old',
+      status: 'Done',
+      assignee: [],
+      dependencies: [],
+    });
+
+    const created = await writer.createTask(backlog, { title: 'New' }, parser);
+
+    expect(created.id).toBe('TASK-4');
+  });
+
+  it('reserves doc IDs claimed by archived frontmatter', async () => {
+    writeRecord('archive/docs/doc-001 - Old.md', { id: 'doc-007', title: 'Old' });
+
+    const created = await writer.createDocument(backlog, 'New');
+
+    expect(created.id.toLowerCase()).toBe('doc-008');
+  });
+
+  it('treats leading zeros as cosmetic when matching parents and links', async () => {
+    const target = writeTask('archive/tasks', 'TASK-001');
+    writeTask('tasks', 'TASK-2', { parent_task_id: 'TASK-1' });
+
+    await expect(writer.deleteTask('TASK-001', parser)).rejects.toThrow(/TASK-2/);
+    expect(fs.existsSync(target)).toBe(true);
+  });
+
+  it('removes zero-padded spellings of the vacated ID', async () => {
+    writeTask('tasks', 'TASK-5');
+    const dependent = writeTask('tasks', 'TASK-9', { dependencies: ['TASK-005', 'TASK-6'] });
+
+    await writer.demoteTask('TASK-5', parser);
+
+    expect(readFrontmatter(dependent).dependencies).toEqual(['TASK-6']);
+  });
+
+  it('cleans links in records whose frontmatter has unquoted @ values', async () => {
+    writeTask('tasks', 'TASK-5');
+    const dependent = path.join(backlog, 'tasks/task-9 - Title.md');
+    fs.writeFileSync(
+      dependent,
+      '---\nid: TASK-9\ntitle: Dependent\nstatus: To Do\nreporter: @alice\nassignee: []\ndependencies:\n  - TASK-5\n---\n\nBody stays\n',
+      'utf-8'
+    );
+
+    await writer.demoteTask('TASK-5', parser);
+
+    const fm = readFrontmatter(dependent);
+    expect(fm.dependencies).toEqual([]);
+    expect(fm.reporter).toBe('@alice');
+    expect(fs.readFileSync(dependent, 'utf-8')).toContain('Body stays');
+  });
+
+  it('refuses to rewrite a task whose frontmatter cannot be parsed, instead of dropping it', async () => {
+    const broken = path.join(backlog, 'tasks/task-9 - Title.md');
+    const brokenContent = '---\nid: TASK-9\ntitle: Broken\nlabels: [unclosed\n---\n\nBody\n';
+    fs.writeFileSync(broken, brokenContent, 'utf-8');
+
+    await expect(writer.updateTask('TASK-9', { status: 'Done' }, parser)).rejects.toThrow();
+    expect(fs.readFileSync(broken, 'utf-8')).toBe(brokenContent);
+  });
+
+  it('applies default_assignee to new drafts (the New Task flow creates then promotes a draft)', async () => {
+    writeConfig(['default_assignee: ["@alice", "@bob"]']);
+
+    const draft = await writer.createDraft(backlog, parser);
+    const taskId = await writer.promoteDraft(draft.id, parser);
+
+    const task = await parser.getTask(taskId);
+    expect(task?.assignee).toEqual(['@alice', '@bob']);
+  });
+
+  it('restores a legacy archived draft from archive/tasks/ to drafts/', async () => {
+    writeRecord('archive/tasks/draft-4 - Legacy.md', {
+      id: 'DRAFT-4',
+      title: 'Legacy',
+      status: 'Draft',
+      assignee: [],
+      dependencies: [],
+    });
+
+    const destination = await writer.restoreArchivedTask('DRAFT-4', parser);
+
+    expect(destination).toBe(path.join(backlog, 'drafts/draft-4 - Legacy.md'));
+  });
+
+  it('removes links to its own old ID from the demoted draft', async () => {
+    writeTask('tasks', 'TASK-5', { dependencies: ['TASK-5'], references: ['TASK-5', 'x.md'] });
+
+    const draftId = await writer.demoteTask('TASK-5', parser);
+
+    const draft = await parser.getTask(draftId);
+    expect(draft?.dependencies).toEqual([]);
+    expect(draft?.references).toEqual(['x.md']);
+  });
+
+  it('compares task IDs canonically (case and leading zeros)', () => {
+    expect(canonicalTaskId('task-001')).toBe(canonicalTaskId('TASK-1'));
+    expect(canonicalTaskId('TASK-2.01')).toBe(canonicalTaskId('task-2.1'));
+    expect(canonicalTaskId('TASK-10')).not.toBe(canonicalTaskId('TASK-1'));
+    expect(canonicalTaskId('BUG-1')).not.toBe(canonicalTaskId('TASK-1'));
   });
 });

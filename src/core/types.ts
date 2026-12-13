@@ -82,6 +82,19 @@ export interface Task {
  * Cross-branch/remote tasks are view-only and must not allow mutations.
  */
 /**
+ * A task ID in comparable form: trimmed, uppercased, and with leading zeros dropped from each
+ * numeric segment, so `task-001`, `TASK-1` and ` Task-01 ` are the same task, as in upstream.
+ * The prefix still has to match.
+ */
+export function canonicalTaskId(id: string): string {
+  const trimmed = id.trim().toUpperCase();
+  const match = trimmed.match(/^(.+?)-(\d+(?:\.\d+)*)$/);
+  if (!match) return trimmed;
+  const segments = match[2].split('.').map((segment) => String(Number.parseInt(segment, 10)));
+  return `${match[1]}-${segments.join('.')}`;
+}
+
+/**
  * Archived tasks are read-only until restored (upstream Backlog.md v1.54+).
  */
 export function isArchivedTask(task?: Pick<Task, 'folder'>): boolean {
