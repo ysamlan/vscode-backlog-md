@@ -989,6 +989,56 @@ test.describe('Tasks View', () => {
       await expect(page.locator('tr[data-testid^="task-row-"]')).toHaveCount(1);
       await expect(page.locator('[data-testid="task-row-TASK-2"]')).toBeVisible();
     });
+
+    test('clears a priority filter that the new config no longer lists', async ({ page }) => {
+      await postMessageToWebview(page, { type: 'viewModeChanged', viewMode: 'list' });
+      await page.waitForTimeout(100);
+      await page.locator('[data-testid="priority-filter"]').selectOption('critical');
+      await expect(page.locator('tr[data-testid^="task-row-"]')).toHaveCount(1);
+
+      await postMessageToWebview(page, {
+        type: 'configUpdated',
+        config: {
+          priorities: [
+            { label: 'High', value: 'high' },
+            { label: 'Low', value: 'low' },
+          ],
+        },
+      });
+      await page.waitForTimeout(100);
+      await expect(page.locator('[data-testid="priority-filter"]')).toHaveValue('');
+      await expect(page.locator('tr[data-testid^="task-row-"]')).toHaveCount(3);
+    });
+
+    test('kanban shows a column for a status config does not list, after the configured ones', async ({
+      page,
+    }) => {
+      await postMessageToWebview(page, {
+        type: 'tasksUpdated',
+        tasks: [
+          task('TASK-1', 'low'),
+          { ...task('TASK-4', 'high'), status: 'Completed' },
+          { ...task('TASK-5'), status: 'Done' },
+          { ...task('TASK-6'), status: 'Completed', ordinal: 1000 },
+        ],
+      });
+      await postMessageToWebview(page, { type: 'viewModeChanged', viewMode: 'kanban' });
+      await page.waitForTimeout(100);
+      const columns = await page
+        .locator('.kanban-board [data-testid^="column-"]')
+        .evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')));
+      expect(columns).toEqual([
+        'column-To Do',
+        'column-In Progress',
+        'column-Done',
+        'column-Completed',
+      ]);
+      const ids = await page
+        .locator('[data-testid="column-Completed"] .task-card')
+        .evaluateAll((cards) => cards.map((card) => (card as HTMLElement).dataset.taskId));
+      // Not the final status: sorted by ordinal like any other column
+      expect(ids).toEqual(['TASK-6', 'TASK-4']);
+    });
   });
 
   test.describe('Draft Count Badge', () => {

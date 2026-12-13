@@ -184,7 +184,13 @@
 
       case 'configUpdated':
         projectName = message.config?.projectName;
-        if (message.config?.priorities) priorities = message.config.priorities;
+        if (message.config?.priorities) {
+          priorities = message.config.priorities;
+          // A filter on a priority config no longer lists would hide tasks with no way to clear it
+          if (currentPriority && !priorities.some((p) => p.value === currentPriority)) {
+            currentPriority = '';
+          }
+        }
         break;
 
       case 'integrationBannerState':

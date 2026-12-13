@@ -14,6 +14,8 @@
     milestoneLabel: string;
     tasks: TaskWithBlocks[];
     columns: StatusColumn[];
+    /** Configured statuses, in order: the last is the final ("done") status */
+    statuses: string[];
     /** Configured priorities, highest first */
     priorities: readonly PriorityOption[];
     collapsed: boolean;
@@ -31,6 +33,7 @@
     milestoneLabel,
     tasks,
     columns,
+    statuses,
     priorities,
     collapsed,
     taskIdDisplay,
@@ -48,7 +51,6 @@
   let displayName = $derived(milestoneLabel);
 
   // Progress calculation
-  let statuses = $derived(columns.map((c) => c.status));
   let doneTasks = $derived(tasks.filter((t) => isTerminalStatus(t.status, statuses)).length);
   let totalTasks = $derived(tasks.length);
   let progressPct = $derived(totalTasks > 0 ? Math.round((doneTasks / totalTasks) * 100) : 0);
@@ -95,12 +97,12 @@
   </div>
   <div class="milestone-content">
     <div class="kanban-board nested">
-      {#each columns as col, i (col.status)}
+      {#each columns as col (col.status)}
         {@const columnTasks = tasks.filter((t) => t.status.toLowerCase() === col.status.toLowerCase())}
         <KanbanColumn
           status={col.status}
           label={col.label}
-          isFinal={i === columns.length - 1}
+          isFinal={isTerminalStatus(col.status, statuses)}
           {priorities}
           tasks={columnTasks}
           collapsed={false}

@@ -40,6 +40,12 @@ describe('priorityConfig', () => {
     expect(getPriorityOptions(['  '])).toEqual(defaults);
   });
 
+  it('falls back to the defaults when config priorities is not a list', () => {
+    expect(getPriorityOptions('Critical').map((o) => o.value)).toEqual(['high', 'medium', 'low']);
+    expect(getPriorityOptions(false).map((o) => o.value)).toEqual(['high', 'medium', 'low']);
+    expect(getPriorityOptions({ high: 1 }).map((o) => o.value)).toEqual(['high', 'medium', 'low']);
+  });
+
   it('resolves only configured priorities, in any letter case', () => {
     const configured = ['P0', 'P1', 'P2'];
     expect(resolvePriorityUpdate('p1', configured)).toBe('p1');

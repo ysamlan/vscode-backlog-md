@@ -891,8 +891,8 @@ describe('TasksViewProvider', () => {
               high: 1,
               medium: 1,
               low: 1,
-              none: 1,
             }),
+            noPriority: 1,
           }),
         })
       );
@@ -1124,7 +1124,7 @@ describe('TasksViewProvider', () => {
       );
     });
 
-    it('should count priorities in configured order, then other priorities, then none', async () => {
+    it('should count priorities in configured order, then other priorities, and no priority apart', async () => {
       const baseTask = {
         title: 'Task',
         labels: [],
@@ -1140,8 +1140,12 @@ describe('TasksViewProvider', () => {
         { ...baseTask, id: 'T-2', priority: 'urgent' },
         { ...baseTask, id: 'T-3', priority: 'p1' },
         { ...baseTask, id: 'T-4' },
+        { ...baseTask, id: 'T-5', priority: 'none' },
       ];
-      (mockParser.getPriorityOptions as Mock).mockResolvedValue(getPriorityOptions(['P0', 'P1']));
+      // A configured priority named "None" is not the same as having no priority
+      (mockParser.getPriorityOptions as Mock).mockResolvedValue(
+        getPriorityOptions(['P0', 'P1', 'None'])
+      );
       (mockParser.getTasks as Mock).mockResolvedValue(tasks);
 
       const provider = new TasksViewProvider(extensionUri, mockParser, mockContext);
@@ -1155,9 +1159,10 @@ describe('TasksViewProvider', () => {
       expect(Object.entries(statsMessage.stats.byPriority)).toEqual([
         ['p0', 0],
         ['p1', 2],
-        ['urgent', 1],
         ['none', 1],
+        ['urgent', 1],
       ]);
+      expect(statsMessage.stats.noPriority).toBe(1);
     });
 
     it('should include completedCount from completed folder', async () => {

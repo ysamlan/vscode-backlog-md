@@ -837,3 +837,51 @@ describe('CrossBranchTaskLoader - Resolution Logic', () => {
     });
   });
 });
+
+describe('CrossBranchTaskLoader - most_progressed follows the configured statuses', () => {
+  type Resolver = { resolveTaskConflict(tasks: unknown[], strategy: string): { branch: string } };
+  const copy = (status: string, branch: string) => ({
+    id: 'TASK-1',
+    title: 'Task',
+    status,
+    branch,
+    labels: [],
+    assignee: [],
+    dependencies: [],
+    acceptanceCriteria: [],
+    definitionOfDone: [],
+    filePath: `/${branch}/task-1.md`,
+  });
+  const resolverFor = (config: BacklogConfig) =>
+    new CrossBranchTaskLoader(
+      {} as GitBranchService,
+      {} as BacklogParser,
+      config,
+      '/repo'
+    ) as unknown as Resolver;
+
+  it('lets a custom final status beat an earlier one', () => {
+    const resolver = resolverFor({ statuses: ['To Do', 'In Progress', 'Completed'] });
+    const winner = resolver.resolveTaskConflict(
+      [copy('In Progress', 'main'), copy('Completed', 'feature')],
+      'most_progressed'
+    );
+    expect(winner.branch).toBe('feature');
+  });
+
+  it('uses the default statuses when none are configured, and ranks unconfigured ones first', () => {
+    const resolver = resolverFor({});
+    expect(
+      resolver.resolveTaskConflict(
+        [copy('Blocked', 'main'), copy('To Do', 'feature')],
+        'most_progressed'
+      ).branch
+    ).toBe('main');
+    expect(
+      resolver.resolveTaskConflict(
+        [copy('Blocked', 'main'), copy('done', 'feature')],
+        'most_progressed'
+      ).branch
+    ).toBe('feature');
+  });
+});

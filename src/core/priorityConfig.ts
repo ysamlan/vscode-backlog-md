@@ -26,11 +26,14 @@ export function normalizePriorityValue(value: unknown): string | undefined {
   return normalized.length > 0 ? normalized : undefined;
 }
 
-/** The configured priorities, highest first, without duplicates; the defaults when none are. */
-export function getPriorityOptions(configured?: readonly unknown[] | null): PriorityOption[] {
+/**
+ * The configured priorities, highest first, without duplicates; the defaults when none are, or
+ * when config.yml `priorities` is not a list.
+ */
+export function getPriorityOptions(configured?: unknown): PriorityOption[] {
   const options: PriorityOption[] = [];
   const seen = new Set<string>();
-  for (const entry of configured ?? []) {
+  for (const entry of Array.isArray(configured) ? configured : []) {
     const label = String(entry ?? '')
       .trim()
       .replace(/\s+/g, ' ');
@@ -69,10 +72,7 @@ export function priorityRanker(
  * A priority sent by a webview control: '' clears it (returns ''), a configured priority sets
  * it (returns the stored form), and anything else is ignored (undefined).
  */
-export function resolvePriorityUpdate(
-  value: unknown,
-  configured?: readonly unknown[] | null
-): string | undefined {
+export function resolvePriorityUpdate(value: unknown, configured?: unknown): string | undefined {
   if (value === '') return '';
   const normalized = normalizePriorityValue(value);
   if (!normalized) return undefined;

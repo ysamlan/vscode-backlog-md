@@ -8,6 +8,7 @@
     type Task,
   } from '../../lib/types';
   import {
+    DEFAULT_PRIORITY_OPTIONS,
     formatPriorityLabel,
     priorityClassName,
     priorityMenuOptions,
@@ -83,12 +84,18 @@
   let isReadOnly = $derived(task ? isReadOnlyTask(task) || isArchived : false);
   let readOnlyContext = $derived(task ? getReadOnlyTaskContext(task) : '');
   let priorityOptions = $derived(priorityMenuOptions(priorities, task?.priority));
-  // A configured priority shows its place in the list (P1 is the highest); any other its name
+  let usesDefaultPriorities = $derived(
+    priorities.length === DEFAULT_PRIORITY_OPTIONS.length &&
+      priorities.every((p, i) => p.value === DEFAULT_PRIORITY_OPTIONS[i].value)
+  );
+  // A default priority shows its place in the list (P1 is the highest); any other its name
   let priorityChip = $derived.by(() => {
     const priority = task?.priority;
     if (!priority) return undefined;
-    const index = priorities.findIndex((p) => p.value === priority);
     const title = formatPriorityLabel(priority, priorities);
+    // P1/P2/P3 shorthand only for the default High/Medium/Low: in a custom list such as
+    // P0/P1/P2 a positional number could name a different priority
+    const index = usesDefaultPriorities ? priorities.findIndex((p) => p.value === priority) : -1;
     return { text: index >= 0 ? `P${index + 1}` : title, title, value: priority };
   });
   let hasMeta = $derived(

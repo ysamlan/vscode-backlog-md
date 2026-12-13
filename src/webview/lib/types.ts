@@ -46,7 +46,9 @@ export interface DashboardStats {
   /** Tasks in the final configured status */
   doneCount: number;
   byStatus: Record<string, number>;
+  /** Counts by stored priority value; tasks with none are counted in noPriority */
   byPriority: Record<string, number>;
+  noPriority: number;
   milestones: MilestoneStats[];
 }
 

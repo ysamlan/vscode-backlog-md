@@ -143,6 +143,23 @@ test.describe('Task Preview Panel', () => {
       await expect(priorityChip).toHaveAttribute('title', 'High');
     });
 
+    test('shows a custom priority by its label, not a position that could name another', async ({
+      page,
+    }) => {
+      await postMessageToWebview(page, {
+        ...samplePreviewData,
+        task: { ...samplePreviewData.task, priority: 'p0' },
+        priorities: [
+          { label: 'P0', value: 'p0' },
+          { label: 'P1', value: 'p1' },
+          { label: 'P2', value: 'p2' },
+        ],
+      });
+      const priorityChip = page.locator('.compact-priority-chip');
+      await expect(priorityChip).toHaveText('P0');
+      await expect(priorityChip).toHaveAttribute('title', 'P0');
+    });
+
     test('displays labels', async ({ page }) => {
       await expect(page.locator('.compact-meta-lines')).toContainText('ui, feature');
     });

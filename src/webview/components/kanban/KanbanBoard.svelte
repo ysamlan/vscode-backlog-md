@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Task, Milestone, PriorityOption, TaskIdDisplayMode } from '../../lib/types';
+  import { isTerminalStatus, type Task, type Milestone, type PriorityOption, type TaskIdDisplayMode } from '../../lib/types';
   import KanbanColumn from './KanbanColumn.svelte';
   import MilestoneSection from './MilestoneSection.svelte';
   import { calculateOrdinalsForDrop, type CardData } from '../../../core/ordinalUtils';
@@ -59,6 +59,23 @@
 
   // Filter out subtasks (they are represented by progress on parent cards)
   let topLevelTasks = $derived(tasks.filter((t) => !t.parentTaskId));
+
+  // Configured statuses, in order: the last is the final ("done") status
+  let statuses = $derived(columns.map((c) => c.status));
+
+  // A column per configured status, then one per other status a task holds, so no task is
+  // hidden (upstream's buildKanbanStatusGroups)
+  let boardColumns = $derived.by(() => {
+    const known = new Set(statuses.map((s) => s.trim().toLowerCase()));
+    const extra: StatusColumn[] = [];
+    for (const task of topLevelTasks) {
+      const status = task.status.trim();
+      if (!status || known.has(status.toLowerCase())) continue;
+      known.add(status.toLowerCase());
+      extra.push({ status, label: status });
+    }
+    return [...columns, ...extra];
+  });
 
   // Group tasks by milestone
   let milestoneGroups = $derived.by(() => {
@@ -161,7 +178,8 @@
           milestoneId={group.id}
           milestoneLabel={group.label}
           tasks={group.tasks}
-          {columns}
+          columns={boardColumns}
+          {statuses}
           {priorities}
           collapsed={collapsedMilestones.has(group.id ?? '__uncategorized__')}
           {taskIdDisplay}
@@ -186,12 +204,12 @@
   </div>
 {:else}
   <div class="kanban-board">
-    {#each columns as col, i (col.status)}
+    {#each boardColumns as col (col.status)}
       {@const columnTasks = topLevelTasks.filter((t) => t.status.toLowerCase() === col.status.toLowerCase())}
       <KanbanColumn
         status={col.status}
         label={col.label}
-        isFinal={i === columns.length - 1}
+        isFinal={isTerminalStatus(col.status, statuses)}
         {priorities}
         tasks={columnTasks}
         collapsed={collapsedColumns.has(col.status)}

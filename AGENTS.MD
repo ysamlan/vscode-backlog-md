@@ -371,7 +371,7 @@ Parsed as line-by-line `key: value` (not strict YAML). Comments with `#`.
 
 ```yaml
 project_name: 'My Project' # string, required
-statuses: ['To Do', 'In Progress', 'Done'] # string[], valid task statuses; the last is the final ("done") status
+statuses: ['To Do', 'In Progress', 'Done'] # string[], valid task statuses; the last is the final ("done") status. A task status not listed is kept as written and gets its own Kanban column after these
 default_status: 'To Do' # string, default for new tasks (first status if omitted)
 labels: ['bug', 'feature'] # string[], predefined labels
 priorities: ['Critical', 'High', 'Medium', 'Low'] # string[], highest first, any words (v1.48+; default High, Medium, Low)

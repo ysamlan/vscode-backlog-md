@@ -377,8 +377,10 @@ export type ExtensionMessage =
       stats: {
         totalTasks: number;
         completedCount: number;
+        doneCount: number;
         byStatus: Record<string, number>;
         byPriority: Record<string, number>;
+        noPriority: number;
         milestones: Array<{ name: string; total: number; done: number }>;
       };
     }

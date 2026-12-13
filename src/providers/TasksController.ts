@@ -907,7 +907,7 @@ export class TasksController {
    * The statuses array comes from the backlog config. The last status in the list
    * is the final ("done") status for doneCount and milestone completion, as upstream.
    * byPriority lists the configured priorities highest first, then any other priority a task
-   * holds, then `none`.
+   * holds; tasks with no priority are counted in noPriority, apart from a priority named "none".
    */
   private computeStatistics(
     tasks: Task[],
@@ -920,6 +920,7 @@ export class TasksController {
     doneCount: number;
     byStatus: Record<string, number>;
     byPriority: Record<string, number>;
+    noPriority: number;
     milestones: Array<{ name: string; total: number; done: number }>;
   } {
     // Build byStatus dynamically: start with all config statuses (preserving order)
@@ -957,7 +958,6 @@ export class TasksController {
         if (done) m.done++;
       }
     }
-    byPriority.none = noPriority;
 
     const milestones = Array.from(milestoneMap.entries())
       .map(([name, data]) => ({ name, ...data }))
@@ -973,6 +973,7 @@ export class TasksController {
       doneCount,
       byStatus,
       byPriority,
+      noPriority,
       milestones,
     };
   }

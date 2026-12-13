@@ -81,6 +81,25 @@ describe('BacklogCompletionProvider', () => {
       );
       expect(result).toBeDefined();
       expect(result!.items.map((i) => i.label)).toEqual(['high', 'medium', 'low']);
+      expect(result!.items[0].insertText).toBeUndefined();
+    });
+
+    it('quotes a configured priority that YAML would not read as a plain string', async () => {
+      parser = createMockParser({
+        getPriorityOptions: vi
+          .fn()
+          .mockResolvedValue(getPriorityOptions(['#1', 'Urgent: Now', 'Low'])),
+      });
+      provider = new BacklogCompletionProvider(parser);
+      const doc = createMockTextDocument('---\npriority: \n---\n');
+      const result = await provider.provideCompletionItems(
+        doc as never,
+        new Position(1, 10),
+        mockToken,
+        mockContext
+      );
+      expect(result!.items.map((i) => i.label)).toEqual(['#1', 'urgent: now', 'low']);
+      expect(result!.items.map((i) => i.insertText)).toEqual(["'#1'", "'urgent: now'", undefined]);
     });
 
     it('provides milestone completions', async () => {

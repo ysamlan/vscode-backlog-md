@@ -10,11 +10,8 @@
 
   let { stats, priorities }: Props = $props();
 
-  // Configured priorities first, then any other priority a task holds, then tasks with none
-  let rows = $derived([
-    ...priorityMenuOptions(priorities, ...Object.keys(stats.byPriority).filter((key) => key !== 'none')),
-    { value: 'none', label: 'None' },
-  ]);
+  // Configured priorities first, then any other priority a task holds; tasks with none last
+  let rows = $derived(priorityMenuOptions(priorities, ...Object.keys(stats.byPriority)));
 </script>
 
 <div class="section">
@@ -26,5 +23,9 @@
         <span class="priority-count">{stats.byPriority[row.value] || 0}</span>
       </div>
     {/each}
+    <div class="priority-item priority-none" data-testid="priority-item-no-priority">
+      <span class="priority-label">No priority</span>
+      <span class="priority-count">{stats.noPriority}</span>
+    </div>
   </div>
 </div>

@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import * as yaml from 'js-yaml';
 import type { BacklogParser } from '../core/BacklogParser';
 import { getFrontmatterContext } from './frontmatterContext';
 
@@ -49,6 +50,9 @@ export class BacklogCompletionProvider implements vscode.CompletionItemProvider 
         for (const { value } of await this.parser.getPriorityOptions()) {
           const item = new vscode.CompletionItem(value, vscode.CompletionItemKind.EnumMember);
           item.detail = 'Task priority';
+          // A configured priority such as '#1' or 'urgent: now' needs quotes to stay a YAML string
+          const yamlValue = yaml.dump(value, { lineWidth: -1 }).trimEnd();
+          if (yamlValue !== value) item.insertText = yamlValue;
           items.push(item);
         }
         break;

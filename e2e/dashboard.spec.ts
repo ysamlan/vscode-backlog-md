@@ -27,8 +27,8 @@ const sampleStats: DashboardStats = {
     high: 2,
     medium: 5,
     low: 2,
-    none: 1,
   },
+  noPriority: 1,
   milestones: [
     { name: 'v1.0', total: 5, done: 2 },
     { name: 'v2.0', total: 3, done: 0 },
@@ -48,8 +48,8 @@ const emptyStats: DashboardStats = {
     high: 0,
     medium: 0,
     low: 0,
-    none: 0,
   },
+  noPriority: 0,
   milestones: [],
 };
 
@@ -109,16 +109,19 @@ test.describe('Dashboard Tab', () => {
     await switchToDashboard(page);
     await postMessageToWebview(page, {
       type: 'statsUpdated',
-      stats: { ...sampleStats, byPriority: { p0: 1, p1: 4, urgent: 2, none: 3 } },
+      stats: { ...sampleStats, byPriority: { p0: 1, p1: 4, urgent: 2 }, noPriority: 3 },
     });
 
     await expect(page.locator('.priority-item .priority-label')).toHaveText([
       'P0',
       'P1',
       'Urgent',
-      'None',
+      'No priority',
     ]);
     await expect(page.locator('[data-testid="priority-item-p1"] .priority-count')).toHaveText('4');
+    await expect(
+      page.locator('[data-testid="priority-item-no-priority"] .priority-count')
+    ).toHaveText('3');
   });
 
   test('displays status breakdown bars', async ({ page }) => {
