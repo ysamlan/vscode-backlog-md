@@ -420,8 +420,8 @@ export class BacklogParser {
 
       const content = fs.readFileSync(configPath, 'utf-8');
       const raw = yaml.load(content) as Record<string, unknown> | null;
-      if (!raw) return {};
-      const config = this.normalizeConfigKeys(raw);
+      // An empty config is a config too: the defaults apply, and tasks are re-read under them
+      const config = raw ? this.normalizeConfigKeys(raw) : {};
       // Parsed tasks take their status spelling from config, so a changed config re-parses them
       if (this.cachedConfig) this.taskCache.clear();
       this.cachedConfig = config;
@@ -975,10 +975,14 @@ export class BacklogParser {
    * 'Completed' or 'Not Done' stays as written.
    */
   private parseStatus(value: string): TaskStatus {
-    const status = value.replace(/^[○◒●◑]\s*/, '').trim();
     const configured = effectiveStatuses(this.cachedConfig?.statuses);
-    const lower = status.toLowerCase();
-    return configured.find((s) => s.trim().toLowerCase() === lower) ?? status;
+    const match = (candidate: string) =>
+      configured.find((s) => s.toLowerCase() === candidate.toLowerCase());
+    // A configured status such as '● Released' matches as written; legacy status symbols are
+    // stripped only when it matches nothing
+    const written = value.trim();
+    const stripped = written.replace(/^[○◒●◑]\s*/, '').trim();
+    return match(written) ?? match(stripped) ?? stripped;
   }
 
   private parseChecklistItem(line: string, fallbackIndex: number): ChecklistItem | undefined {

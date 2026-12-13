@@ -149,6 +149,14 @@ describe('BacklogCompletionProvider', () => {
         mockContext
       );
       expect(multiline?.items ?? []).toHaveLength(0);
+      // Nor after a YAML anchor
+      const anchored = await provider.provideCompletionItems(
+        createMockTextDocument('---\npriority: &level high\n---\n') as never,
+        new Position(1, 10),
+        mockToken,
+        mockContext
+      );
+      expect(anchored?.items ?? []).toHaveLength(0);
     });
 
     it('keeps a comment that directly follows an empty value', async () => {

@@ -50,8 +50,9 @@ export class BacklogCompletionProvider implements vscode.CompletionItemProvider 
       }
       case 'priority': {
         const valueRange = scalarValueRange(document, position);
-        // Inside a quoted value that goes on to the next line, no insertion is safe
-        if (valueRange === 'multiline') break;
+        // Inside a quoted value that goes on to the next line, or after a YAML anchor or tag,
+        // no insertion is safe
+        if (valueRange === 'unsafe') break;
         const options = await this.parser.getPriorityOptions();
         for (const [index, { value }] of options.entries()) {
           const item = new vscode.CompletionItem(value, vscode.CompletionItemKind.EnumMember);
@@ -156,12 +157,14 @@ export class BacklogCompletionProvider implements vscode.CompletionItemProvider 
 function scalarValueRange(
   document: vscode.TextDocument,
   position: vscode.Position
-): { range: vscode.Range; quote: string; beforeComment: boolean } | 'multiline' | undefined {
+): { range: vscode.Range; quote: string; beforeComment: boolean } | 'unsafe' | undefined {
   const text = document.lineAt(position.line).text;
   const colon = text.indexOf(':');
   if (colon === -1) return undefined;
   const rest = text.slice(colon + 1);
   const start = colon + 1 + (rest.length - rest.trimStart().length);
+  // A YAML anchor, alias or tag (&level, *level, !tag) is not a value to replace
+  if (/[&*!]/.test(text[start] ?? '')) return position.character >= start ? 'unsafe' : undefined;
   const quote = text[start] === "'" || text[start] === '"' ? text[start] : '';
   let end = -1;
   if (quote) {
@@ -179,7 +182,7 @@ function scalarValueRange(
       }
     }
     // No closing quote on this line: the value goes on below
-    if (end === -1) return position.character > start ? 'multiline' : undefined;
+    if (end === -1) return position.character > start ? 'unsafe' : undefined;
   } else if (text[start] === '#') {
     end = start; // no value yet, only a comment
   } else {

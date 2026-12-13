@@ -18,8 +18,14 @@ export function effectiveStatuses(
 ): readonly string[] {
   const configured = Array.isArray(statuses)
     ? statuses
-        // A number such as 100 is a status too: upstream reads list entries as strings
-        .map((s) => (typeof s === 'string' || typeof s === 'number' ? String(s).trim() : ''))
+        // Upstream reads every list entry as text: 100, true or an unquoted date is a status too
+        .map((s) =>
+          typeof s === 'string' || typeof s === 'number' || typeof s === 'boolean'
+            ? String(s).trim()
+            : s instanceof Date && !isNaN(s.getTime())
+              ? s.toISOString().slice(0, 10)
+              : ''
+        )
         .filter(Boolean)
     : [];
   if (configured.length === 0) return DEFAULT_STATUSES;
