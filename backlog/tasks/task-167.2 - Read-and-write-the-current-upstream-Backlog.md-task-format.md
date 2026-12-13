@@ -4,7 +4,7 @@ title: Read and write the current upstream Backlog.md task format
 status: Done
 assignee: []
 created_date: '2026-12-13T00:48:00Z'
-updated_date: '2026-12-13T03:43:00Z'
+updated_date: '2026-12-13T05:23:00Z'
 labels: []
 dependencies:
   - TASK-167.1
@@ -70,6 +70,17 @@ Deliberate divergence: upstream refuses to load a task with an invalid due_date;
 Also fixed: date-only values displayed as the previous day in timezones west of UTC (toLocaleDateString without timeZone: 'UTC'). Document and decision dates in the content view are now localized too, with the stored value in <time datetime/title>.
 
 Not in scope, noticed: createDocument writes uppercase DOC-NNN ids while upstream writes lowercase doc-N; parser.getDocument is case-sensitive on the uppercased id. Candidate for TASK-167.5 or a follow-up.
+
+Local Codex review (15 rounds before push) hardened the writer's edge cases; every finding was fixed except two declined P3s:
+- Explicit YAML tags: the writer reads with a rewrite schema that accepts only `!!timestamp` (any spelling) on a date field the record kind owns, rewritten as upstream's quoted string; any other tagged metadata, or a tagged mapping key, makes the rewrite refuse the file. Document/decision/milestone rewrites refuse unreadable frontmatter too.
+- Checklist toggles edit only the checkbox plus the updated_date/legacy created_date values (comments kept, BOM and trailing-space delimiters recognized); when the dates can't be edited in place the header is left exactly as written and updated_date is not stamped (never a full rewrite).
+- updated_date comparison: owned fields only, lists read as the parser reads them (missing = [], scalar = one item, legacy `assignees`); a section saved with its text (ignoring surrounding blank lines, LF-normalized) or a checklist with the same items (id, checked, text, using the parser's shared CHECKLIST_ITEM_PATTERN) leaves the body as written.
+- Done columns sort by ordinal first, then most recently changed (upstream sortTasksForStatus), so drags in Done stick.
+- New Task panel promotes with `asNewTask`, so panel-created tasks get created_date only.
+- Milestones have their own format (id, title). Empty-value omission applies only to the kind's own fields.
+- assignee/reporter lists at any depth are unshared before dumping so no anchor lands on those lines (verified against upstream v1.57.4 parseTask); the parser's @-quoting skips anchors, aliases and comment-only values.
+- Status callbacks are read from parsed YAML (Task.onStatusChange) instead of regex-stripped raw lines.
+- Declined (P3): YAML timestamp spellings with a single-digit hour (`9:30:00`) or an hour-only offset (`+02`) are not parsed, matching upstream's parseStoredUtcDate; nothing writes them and the value is still shown as written.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
@@ -87,4 +98,6 @@ Brings the task frontmatter format in line with upstream Backlog.md v1.57.4.
 Split out during the work: TASK-167.4 (configured priorities, final status) and TASK-167.5 (Comments and decision section markers).
 
 Verification: unit 1015 pass, Playwright 289 pass, CDP 12 pass, lint/typecheck/format clean. Visual proof in tmp/visual-proof-task-167.2.md (gitignored).
+
+After the local Codex review fixes: unit 1057 pass, Playwright 291 pass, CDP 12 pass, lint/typecheck clean.
 <!-- SECTION:FINAL_SUMMARY:END -->
