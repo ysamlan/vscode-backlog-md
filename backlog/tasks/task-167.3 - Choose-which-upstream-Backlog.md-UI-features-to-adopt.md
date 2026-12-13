@@ -4,7 +4,7 @@ title: Choose which upstream Backlog.md UI features to adopt
 status: Done
 assignee: []
 created_date: '2026-12-13T00:49:00Z'
-updated_date: '2026-12-13T15:56:00Z'
+updated_date: '2026-12-13T16:33:00Z'
 labels: []
 dependencies:
   - TASK-167.2
@@ -68,26 +68,26 @@ Decisions (user, 2026-12-13).
 
 Adopt, each a subtask of TASK-167, sized to one PR, and each pointing at upstream's v1.57.4 sources:
 - TASK-167.6 Kanban filters (assignee, labels, priority, milestone)
-- TASK-167.7 per-column sort menu (priority, created, due date)
+- TASK-167.7 per-column sort menu (priority, creation date either way; upstream has no due-date sort, despite the candidate list)
 - TASK-167.8 acceptance-criteria progress ring on cards
 - TASK-167.9 show and add task comments
-- TASK-167.10 due dates on tasks and milestones
+- TASK-167.10 due dates on tasks and milestones, milestone due-date editing included
 - TASK-167.11 task IDs in rendered markdown become links
-- TASK-167.12 field search tokens (status:, priority:, label:, ...)
+- TASK-167.12 field search tokens (status:, priority:, label:, modifiedFile:, ...; upstream has no file: token, despite the candidate list)
 - TASK-167.13 docs grouped by folder
 - TASK-167.14 archive and copy-ID shortcuts
 - TASK-167.15 recheck agent integration setup against upstream's CLI-first init
 - TASK-167.16 modified-files list in task detail (was "maybe")
-- TASK-167.17 hide empty columns, config hide_empty_columns (was "maybe")
+- TASK-167.17 hide empty columns, config hide_empty_columns, revealing hidden columns while dragging as upstream (was "maybe")
 - TASK-167.18 tiny-markdown-editor clickable checklist markers, then unpin (was "maybe")
 
-Deferred, each a standalone low-priority follow-up task:
-- TASK-168 multi-select cards and move them together. Deferred because it complicates drag-and-drop and its tests.
-- TASK-169 transitive dependency graph and "ready" filter.
-- TASK-170 cleanup dialog that archives finished tasks.
-- TASK-171 rename and remove milestones.
-- TASK-172 archive and edit documents and decisions.
-- TASK-173 duplicate task ID warning.
+Deferred, each a standalone low-priority follow-up task. The user wants all of them eventually ("the defers sound good but as follow up tasks"); they wait until the adopted batch ships because each is worth less than its effort right now:
+- TASK-168 multi-select cards and move them together: complicates drag-and-drop and its Playwright and CDP tests (M–L).
+- TASK-169 transitive dependency graph and "ready" filter: the existing blocked/ready indicators cover the common case; the full graph is extra UI.
+- TASK-170 cleanup dialog that archives finished tasks: archive already works one task at a time, and the dialog builds on the configured final status (TASK-167.4).
+- TASK-171 rename and remove milestones: milestones change rarely, and the MCP and CLI already rename and remove them.
+- TASK-172 archive and edit documents and decisions: documents and decisions are mostly written by agents through the MCP; the comments and decision-marker format work (TASK-167.5) comes first.
+- TASK-173 duplicate task ID warning: rare in practice; upstream's own fix is mostly a doctor command outside the UI.
 
 Skipped, not picked from the "maybe" list:
 - Task type badge and editing: crowds cards and the preview for little gain. The parser already reads `type`.
@@ -95,7 +95,12 @@ Skipped, not picked from the "maybe" list:
 - Last-modified date on cards: visual noise on every card.
 - Multi-status and exclude-status filters: a new multi-select control that overlaps with the adopted `status:` search token (TASK-167.12).
 
-Skipped, already "probably skip": static site export, phone layout, URL deep links, TUI-only composer fixes, label suggestions (labels already autocomplete).
+Skipped, already "probably skip":
+- Static site export: the extension shows the backlog inside VS Code; there is no web server to export from.
+- Phone layout: VS Code has no phone client.
+- URL deep links: webviews have no addressable URLs; VS Code commands and the task links (TASK-167.11) open tasks instead.
+- TUI-only composer fixes: the extension has no TUI.
+- Label suggestions: labels already autocomplete in task detail and frontmatter.
 
 These can be revived as new tasks if the need changes.
 <!-- SECTION:NOTES:END -->
