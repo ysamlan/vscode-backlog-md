@@ -196,10 +196,38 @@ describe('scanSections', () => {
     expect(scanSections(body).map((s) => s.key)).toEqual(['context']);
   });
 
-  it('treats foreign markers in separate code examples as text when masking', () => {
+  it('masks a foreign pair across code examples, as upstream does', () => {
+    // Upstream's sentinel tokenizer ignores fences, so its parser hides the item between too
     const text =
       '```\n<!-- SECTION:NOTES:BEGIN -->\n```\n\n- [ ] #1 One\n\n```\n<!-- SECTION:NOTES:END -->\n```\n';
-    expect(foreignBlockRanges(text, 'acceptanceCriteria')).toEqual([]);
+    expect(foreignBlockRanges(text, 'acceptanceCriteria')).toEqual([
+      { start: 4, end: text.indexOf('```', text.indexOf('NOTES:END')) },
+    ]);
+  });
+
+  it('keeps a lazy continuation line in its list item', () => {
+    const body =
+      '## Description\n\n1. item\ncontinued\n2. ~~~js\n   code\n   ~~~\n\n## Implementation Notes\n\nNotes.\n';
+    expect(scanSections(body).map((s) => s.key)).toEqual(['description', 'implementationNotes']);
+  });
+
+  it('keeps two marked sections apart when foreign quotes cross between them', () => {
+    const body =
+      '## Context\n\n<!-- SECTION:CONTEXT:BEGIN -->\n<!-- AC:BEGIN -->\n<!-- SECTION:CONTEXT:END -->\n\n## Decision\n\n<!-- SECTION:DECISION:BEGIN -->\nKept.\n<!-- SECTION:DECISION:END -->\n\n## Context\n\n<!-- SECTION:CONTEXT:BEGIN -->\n<!-- AC:END -->\n<!-- SECTION:CONTEXT:END -->\n';
+    expect(scanSections(body).map((s) => s.key)).toEqual(['context', 'decision', 'context']);
+  });
+
+  it('closes a marked body at its END right after a raw HTML line', () => {
+    const body =
+      '## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\n<details>\nMore.\n</details>\n<!-- SECTION:DESCRIPTION:END -->\n\n## Final Summary\n\nDone.\n';
+    expect(scanSections(body).map((s) => s.key)).toEqual(['description', 'finalSummary']);
+    expect(sectionText(body, 'description')).toBe('<details>\nMore.\n</details>\n');
+  });
+
+  it('closes a marked body whose fence is unclosed before a later code example', () => {
+    const body =
+      '## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\n```\nunclosed\n<!-- SECTION:DESCRIPTION:END -->\n\n## Implementation Notes\n\n<!-- SECTION:NOTES:BEGIN -->\n```\ncode\n```\n<!-- SECTION:NOTES:END -->\n';
+    expect(scanSections(body).map((s) => s.key)).toEqual(['description', 'implementationNotes']);
   });
 
   it('scans crossing marker pairs quickly', () => {

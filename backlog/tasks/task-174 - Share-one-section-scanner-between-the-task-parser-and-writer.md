@@ -4,7 +4,7 @@ title: Share one section scanner between the task parser and writer
 status: Done
 assignee: []
 created_date: '2026-12-13T16:33:00Z'
-updated_date: '2026-12-13T20:57:00Z'
+updated_date: '2026-12-13T21:04:00Z'
 labels: []
 dependencies:
   - TASK-167.5
@@ -45,27 +45,35 @@ New module `src/core/sectionScanner.ts`: `scanBody`/`scanSections` makes one pas
 - `sectionText`/`sectionBodyRange` give its text.
 - `foreignBlockRanges`/`withoutForeignBlocks` mask other families' blocks inside a section.
 - `sectionContent` is the editor's text form.
+- `bodyStart` finds the body from the frontmatter delimiters.
 - The code-fence/HTML/list tracker moved here from taskComments.ts.
 
 Users:
 - `BacklogParser.parseTaskContent` and `parseDecisionContent` replace their line state machines with the scan.
 - `BacklogWriter` uses it for sectionText, one shared `replaceSectionText` (behind the description, checklist and structured updates), checklist merging, insertSection anchors, the checklist toggle range and decisionSectionRanges. All the `indexOf` marker lookups are gone.
 
-Rules (upstream v1.57.4 `structured-sections.ts`):
-- Markers are whole unindented lines, with trailing whitespace allowed.
-- Same-family BEGIN/END pairs are depth-counted (`findSentinelBlocks`). Other families' blocks inside are skipped whole, as `resolveChecklistSentinels` masks foreign blocks. A BEGIN with no END is text.
-- A marked body counts when its BEGIN is in the section's own family and follows the heading and blank lines only.
-- Any other paired block is opaque text.
-- Headings are `## ` indented 0-3 spaces, outside fences, raw HTML and list items. List content columns follow CommonMark tab stops, and `- - -` thematic breaks are not list items.
+Marker pairing (upstream v1.57.4 `structured-sections.ts`, ported as is):
+- Markers are whole unindented lines with trailing whitespace allowed (`tokenizeKnownSentinels`).
+- Each family pairs on its own stack (`pairForeignFamily`). So a block ends at the same-family END at depth zero whatever other markers lie between (`findSentinelBlocks`), and nested same-family pairs are depth-counted.
+- A checklist block (AC, DOD) pairs only its markers outside other families' merged ranges (`resolveChecklistSentinels`).
+- Foreign masking inside a section uses the merged other-family ranges (`resolveKnownSentinelRanges`).
+- Pairing ignores code fences, as upstream's does. A BEGIN with no END is text.
+
+Sections:
+- A marked body counts when its BEGIN is in the section's own family and follows the heading and blank lines only. Any other paired block is opaque text.
+- Headings are `## ` indented 0-3 spaces, outside fences, raw HTML and list items. The list tracker follows CommonMark: tab-stop content columns, `- - -` thematic breaks, ordered items numbered other than 1 and empty items can't interrupt a paragraph, an empty item ends at a blank line, lazy continuation lines stay in their item, and autolinks are paragraph text while HTML blocks are not.
 - Titles must match whole.
-- Checklist items inside a foreign block are neither read, toggled nor replaced (`parseChecklist` masking).
-- A checklist edit merges the submitted items into the existing text, as `composeChecklistBody` does, keeping prose and example blocks. Text containing anything other than items replaces the section as given.
+
+Edits:
+- A checklist edit merges the submitted items into the existing text, as `composeChecklistBody` does, keeping prose and example blocks.
+- Description, plan, notes and final summary text holding its own marker line is refused with upstream's message (assertSectionInputHasNoMarkerLines). Checklists, which upstream doesn't check, are checked outside other families' blocks.
+- When the frontmatter has no title, a body edit writes the parsed title into it.
 
 Divergences, documented in the module header:
-- A marker inside a code fence is text.
+- A BEGIN inside a code fence (outside any block) opens no block.
 - The short `## Plan`/`## Notes`/`## Summary` titles are kept, because BacklogWriter.test covers the legacy `## Notes` variant.
 - A checklist section takes its own block anywhere in the section as its marked body, so prose its items-only editor can't show is kept.
-- A task section's text keeps its first line's indentation, so an indented marker example stays an example when saved back. Upstream trims it. Decisions still trim as upstream does, and the decision writer refuses marker lines.
+- A task section's text keeps its first line's indentation. Upstream trims it. Decisions still trim as upstream does.
 
 Behavior changes now that both sides agree:
 - HTML comment lines in sections are shown. Before, they were hidden yet replaced by edits.
@@ -76,54 +84,29 @@ Behavior changes now that both sides agree:
 - The toggle scans only the body after the frontmatter.
 
 Tests:
-- `src/test/unit/sectionScanner.test.ts` has 32 tests.
+- `src/test/unit/sectionScanner.test.ts` has 55 tests.
 - No-op round trips of upstream's full task, comments task and decision fixtures are in upstreamTaskFormat.test and upstreamCommentsDecisions.test.
 - Every new parser/writer test failed against the code it fixes.
 - The regression tests from TASK-167.5 are unchanged and pass.
 
 Review history:
-- /simplify (4 reviewers): shared helpers replace 4 copied slicers and 2 title lookups; dead exports removed.
-- Local Codex pass 1: 6 findings fixed (title fallback, checklist prose, whole-file toggle, foreign-block items, thematic breaks, fenced titles).
-- Local Codex pass 2: 4 findings fixed (example blocks kept on checklist save, END quoted in a foreign block, first-line indentation, tab-stop columns).
-- Skipped as minor (< 1 ms per save): `htmlBlockStart` allocations (moved code), repeated scans within one updateTask.
-- Follow-ups filed: TASK-175 (milestone description edits delete the rest of the file) and TASK-176 (the toggle regex misses items the parser shows).
+- /simplify (4 reviewers): shared helpers replace 4 copied slicers and 2 title lookups; dead exports removed. Skipped as minor: `htmlBlockStart` allocations and repeated scans within one updateTask.
 - Security review (the standard /security-review via subagent): no findings.
-- Checks: unit 1165 passed, lint and typecheck clean, CDP 12/12 passed (before the review fixes).
-
-Local Codex pass 3: 6 findings fixed.
-- P1: pass 2's recursive foreign-block skipping took exponential time on alternating unmatched markers (24 markers took 16 ms, and the time doubles about every 4 markers). Markers are now paired once per scan (`markerPairs`), and `blockEnd` honors a nested foreign block only while the enclosing block still closes; otherwise it falls back to same-family counting (`findSentinelBlocks`). That's polynomial at worst.
-- P2: the same fallback stops a comment quoting `<!-- AC:BEGIN -->` from swallowing the sections after it.
-- P2: a section edit whose text has the section's own marker as a whole line (outside foreign blocks) is refused, as upstream's assertSectionInputHasNoMarkerLines does, with upstream's message. One case is a legacy checklist whose kept fenced example would close the new block.
-- P2: when the frontmatter has no title and the body changes, the parsed title is written to the frontmatter, so a `# ` title that ends up inside new markers is kept.
-- P2: an ordered item numbered other than 1, or an empty item, no longer interrupts a top-level paragraph (CommonMark).
-- P3: CRLF leading blank lines are stripped from section text.
-
-Local Codex pass 4: 4 findings fixed.
-- P1: two foreign quotes in different sections (a PLAN:BEGIN quoted in Description, a PLAN:END quoted in a later comment) paired across the real DESCRIPTION:END, so a description edit deleted the Comments heading. A foreign pair is now skipped only when every third-family marker inside it also pairs inside it (`containedPair`).
-- P2: `foreignBlockRanges` follows code fences, as scanBody does, so a BEGIN and END in separate code examples no longer hide the checklist items between them.
-- P2: an empty list item (`-` alone) ends at the next blank line (CommonMark), so an indented `## ` heading after it is a section. A multi-paragraph item still stays open (test).
-- P2: the toggle finds the body from the `---` delimiters (`bodyStart`), not from the rewrite-schema YAML parse, which returned the whole file for readable but non-rewritable YAML and so scanned the YAML.
-- Scaling check: 2000 mixed markers scan in under 3 ms.
-- Unit tests: 1176 passed; lint and typecheck clean.
-
-Local Codex pass 5: 3 findings fixed.
-- P2: markers in code examples were still paired, so a fenced AC:BEGIN in Description and a fenced AC:END in Notes let the Description block run past its END, and an edit deleted Notes. `markerPairs` now follows fences: a fenced marker is text. The one exception is an END whose family has an open unfenced BEGIN, as before and as upstream.
-- P2: an autolink or inline HTML line (`<https://…>`) counts as paragraph text again; only an HTML block ends a paragraph.
-- P2: `containedPair` was cubic on crossing pairs. Old code: 0.6 s at 800 markers, 39 s at 3200. Each pair's crossing families are now computed once per scan: 34 ms at 800, 0.47 s at 3200.
-- `foreignBlockRanges` uses the fence-aware pairs instead of its own tracker.
-- The new tests (one round-trip edit, one autolink, one crossing-pairs timing) all fail on the old code. sectionScanner.test now has 47 tests; unit total 1180 passed; lint and typecheck clean.
-
-Local Codex pass 6: 3 findings fixed.
-- P1: a fenced END could still close a quoted BEGIN earlier in the body. Pass 5 let a fenced END close its open family so that an unclosed fence inside a block would end with the block, but it also applied this to fences that do close. Now only a fence that runs to the end of the body (`unclosedFrom`) gets that treatment; an END in a closed fence is always text.
-- P2: an HTML block closed on its own line (`<!-- note -->`, type 1-5) ends a paragraph, so a following `2. ```js` item opens a list and its fence closes in the item.
-- P2: description, plan, notes and final summary text is checked line by line for its own markers, as upstream's assertSectionInputHasNoMarkerLines does. Upstream doesn't run that check on checklists, so the extension's checklist check still ignores other families' blocks.
-- Tests: 4 new (3 fail on the old code; the unclosed-fence one is a guard). Unit total 1184 passed; lint and typecheck clean; crossing-pair timing unchanged.
+- Local Codex passes 1-6 found 26 edge cases, all fixed with regression tests: title fallback, checklist prose and example blocks, the whole-file toggle, thematic breaks, tab stops, first-line indentation, CRLF, the paragraph rules, the toggle's frontmatter offset, and marker pairing.
+- Passes 2-6 grew the pairing beyond upstream (foreign-block skipping, crossing checks, fence-aware pairing, unclosed-fence recovery). Each layer fixed one case and caused the next, including exponential and then cubic scan times.
+- Pass 7 (5 findings) traced back to those layers, so they were replaced by upstream's per-family pairing as above. That fixed all 5 with about 80 fewer lines. 3200 crossing marker pairs now scan in 4 ms, against 0.47 s before and 39 s two passes earlier.
+- Pass 7's lazy-continuation finding was fixed in the list tracker.
+- One earlier test (fenced markers in two examples are not masked) now expects upstream's masking.
+- Follow-ups filed: TASK-175 (milestone description edits delete the rest of the file) and TASK-176 (the toggle regex misses items the parser shows).
+- Checks: unit 1188 passed, lint and typecheck clean. CDP 12/12 passed (before the review fixes; to rerun before the PR).
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-The task parser, the decision parser and the writer now find sections with one shared scan, `src/core/sectionScanner.ts`, ported from upstream v1.57.4's rules. Before, each had its own scanner, and an edit could replace text the UI never showed.
+The task parser, the decision parser and the writer now find sections with one shared scan, `src/core/sectionScanner.ts`. Before, each had its own scanner, and an edit could replace text the UI never showed.
+
+Marker pairing is upstream v1.57.4's, ported as is: each family pairs on its own stack, and checklists mask other families' blocks. Heading detection follows the CommonMark rules upstream's mdast parse uses (code fences, raw HTML, list items).
 
 Fixes the four gaps left from TASK-167.5:
 - markers quoted in a comment
@@ -131,12 +114,12 @@ Fixes the four gaps left from TASK-167.5:
 - `## ` lines inside list items
 - nested same-family markers, now depth-counted
 
-Checklist edits now merge the submitted items into the section as upstream does, so prose and example blocks are kept. A section edit that would add its own marker line is refused, as upstream refuses it.
+Checklist edits merge the submitted items into the section as upstream does, so prose and example blocks are kept. A text-section edit that would add its own marker line is refused, as upstream refuses it.
 
 Other fixes: HTML comment lines in sections are shown (they used to be hidden yet dropped on save), and repeated sections show the one the writer edits.
 
 Kept divergences, documented in the module header and AGENTS.md:
-- markers inside code fences are text
+- a BEGIN inside a code fence opens no block
 - the short Plan/Notes/Summary titles count
 - a checklist's marker pair counts anywhere in its section
 - task section text keeps its first line's indentation

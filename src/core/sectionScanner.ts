@@ -5,11 +5,12 @@
  * (`src/markdown/structured-sections.ts`):
  *
  * - A marker is a whole unindented line (`<!-- SECTION:{KEY}:BEGIN -->`, AC, DOD, COMMENTS,
- *   COMMENT), trailing whitespace allowed. A BEGIN line opens a block only when a matching END
- *   follows; same-family BEGIN/END pairs nested inside are depth-counted (`findSentinelBlocks`)
- *   and other families' blocks inside are skipped whole (`resolveChecklistSentinels`).
- *   A block owns its text: no heading, marker of another family or code fence in it is
- *   structure.
+ *   COMMENT), trailing whitespace allowed (`tokenizeKnownSentinels`). A BEGIN line opens a
+ *   block only when a matching END follows. A block ends at the same-family END at depth zero,
+ *   whatever other families' markers lie between (`findSentinelBlocks`); a checklist block (AC,
+ *   DOD) pairs only its markers outside other families' blocks (`resolveChecklistSentinels`).
+ *   Pairing ignores code fences, as upstream's tokenizer does. A block owns its text: no
+ *   heading, marker of another family or code fence in it is structure.
  * - A section's marked body is the block whose BEGIN follows its heading and blank lines only,
  *   in the section's own family (`## Notes` then NOTES). Any other block is text of the
  *   section around it that still hides its contents.
@@ -18,8 +19,9 @@
  * - Titles match whole, case-insensitively.
  *
  * Divergences, kept on purpose:
- * - A marker inside a code fence (outside any block) is text. Upstream's sentinel tokenizer
- *   ignores fences; its mdast heading parse and blank-line collapsing follow them.
+ * - A BEGIN inside a code fence (outside any block) opens no block, so the headings after it
+ *   stay headings. Upstream's sentinel tokenizer ignores fences; its mdast heading parse and
+ *   blank-line collapsing follow them. Pairing itself still matches upstream.
  * - `## Plan`, `## Notes` and `## Summary` name Implementation Plan, Implementation Notes and
  *   Final Summary, as the extension has always read them; upstream knows only the full titles.
  * - A checklist section takes its own block as its marked body even after other text (see
@@ -144,6 +146,9 @@ function createFenceTracker(): FenceTracker {
   let paragraph = false;
   // Whether the innermost list item has no content yet (`-` alone on its line)
   let emptyItem = false;
+  // Whether the last line was paragraph text in a list item, which a less indented line of
+  // plain text continues lazily (CommonMark) without ending the item
+  let itemText = false;
   const withinContainer = (indent: number) =>
     indent <= 3 || containers.some((base) => indent - base >= 0 && indent - base <= 3);
 
@@ -174,12 +179,22 @@ function createFenceTracker(): FenceTracker {
     }
     if (line.trim() === '') {
       paragraph = false;
+      itemText = false;
       // An empty list item ends at a blank line: it can't start with one (CommonMark)
       if (emptyItem) containers.pop();
       emptyItem = false;
       return false;
     }
     const indent = leadingSpaces(line);
+    const lazy =
+      itemText &&
+      indent < (containers[containers.length - 1] ?? 0) &&
+      !LIST_ITEM_MARKER.test(line) &&
+      !THEMATIC_BREAK.test(line) &&
+      !/^ {0,3}(?:#{1,6}(?:[\t ]|$)|`{3}|~{3}|>)/.test(line) &&
+      !HTML_BLOCK_OPENING.test(line);
+    if (lazy) return false;
+    itemText = false;
     while ((containers[containers.length - 1] ?? 0) > indent) containers.pop();
     // `- - -` and `* * *` are thematic breaks, not list items (CommonMark)
     let item = THEMATIC_BREAK.test(line) ? null : LIST_ITEM_MARKER.exec(line);
@@ -211,6 +226,12 @@ function createFenceTracker(): FenceTracker {
     // An autolink or inline HTML (`<https://…>`) is paragraph text; an HTML block is not, even
     // one closed on its own line (`<!-- note -->`)
     paragraph = paragraphText && htmlBlock === undefined && !HTML_BLOCK_OPENING.test(line);
+    itemText =
+      containers.length > 0 &&
+      !emptyItem &&
+      htmlBlock === undefined &&
+      !THEMATIC_BREAK.test(line) &&
+      !/^ {0,3}#{1,6}(?:[\t ]|$)/.test(item ? line.slice(item[0].length) : line);
     return htmlBlock !== undefined;
   }) as FenceTracker;
   track.reset = () => {
@@ -219,6 +240,7 @@ function createFenceTracker(): FenceTracker {
     containers.length = 0;
     paragraph = false;
     emptyItem = false;
+    itemText = false;
   };
   track.listColumn = () => containers[containers.length - 1] ?? 0;
   return track;
@@ -314,106 +336,83 @@ export interface BodySection {
   marked?: { beginEnd: number; bodyStart: number; bodyEnd: number };
 }
 
-/**
- * Pairs a body's marker lines, built once per scan so every lookup costs one bounded walk.
- * `rawEnd` maps each BEGIN line to the END of its family at depth zero counting only that
- * family (upstream's findSentinelBlocks), or -1 when none closes it; `rawBegin` is the reverse.
- *
- * A marker in a code example is text (`markers` holds null for it), so examples in two places
- * never pair. The exception is an END whose family has a BEGIN open outside any example, in a
- * fence that never closes: a fence left unclosed inside a block ends with the block, as the
- * scan after it starts afresh. An END in a fence that does close is always text.
- */
-interface MarkerPairs {
-  markers: Array<RegExpMatchArray | null>;
-  rawEnd: Map<number, number>;
-  rawBegin: Map<number, number>;
-  /** Per pair, by BEGIN line: the families of markers inside it whose partner is outside it */
-  crossing: Map<number, Set<string>>;
+/** Lines `start` to `end` (inclusive) */
+interface LineRange {
+  start: number;
+  end: number;
 }
 
-function markerPairs(lines: readonly string[]): MarkerPairs {
-  // Lines from `unclosedFrom` on are all in a fence (or HTML block) that runs to the end
-  const plain = createFenceTracker();
-  let unclosedFrom = 0;
-  lines.forEach((line, i) => {
-    if (!plain(line)) unclosedFrom = i + 1;
-  });
-  const inFence = createFenceTracker();
-  const rawEnd = new Map<number, number>();
-  const rawBegin = new Map<number, number>();
+/**
+ * Each family's BEGIN/END pairs, by BEGIN line, as upstream's pairForeignFamily pairs them: one
+ * stack per family, so a pair is the same-family END at depth zero (findSentinelBlocks) and
+ * other families never affect it. Fences are not followed, as upstream's tokenizer does not.
+ */
+function familyPairs(markers: ReadonlyArray<RegExpMatchArray | null>): Map<number, number> {
+  const ends = new Map<number, number>();
   const open = new Map<string, number[]>();
-  const markers = lines.map((line, i) => {
-    const fenced = inFence(line);
-    const marker = line.trimEnd().match(BLOCK_MARKER_PATTERN);
-    if (!marker) return null;
+  markers.forEach((marker, i) => {
+    if (!marker) return;
     const stack = open.get(marker[1]) ?? [];
     open.set(marker[1], stack);
-    if (marker[2] === 'BEGIN') {
-      if (fenced) return null;
-      stack.push(i);
-      rawEnd.set(i, -1);
-      return marker;
+    if (marker[2] === 'BEGIN') stack.push(i);
+    else {
+      const begin = stack.pop();
+      if (begin !== undefined) ends.set(begin, i);
     }
-    if (fenced && i < unclosedFrom) return null;
-    const begin = stack.pop();
-    if (begin === undefined) return fenced ? null : marker;
-    rawEnd.set(begin, i);
-    rawBegin.set(i, begin);
-    inFence.reset();
-    return marker;
   });
-  return { markers, rawEnd, rawBegin, crossing: new Map() };
+  return ends;
 }
 
-/**
- * Whether the foreign pair from line `begin` to `end` is a block of its own inside a block of
- * `family`: every marker of a third family in it pairs inside it too. A pair that crosses
- * another block (an example quoting PLAN:BEGIN in a description and one quoting PLAN:END in a
- * later comment) is two quotes, not a block. Each pair is walked once per scan.
- */
-function containedPair(pairs: MarkerPairs, begin: number, end: number, family: string): boolean {
-  let crossing = pairs.crossing.get(begin);
-  if (!crossing) {
-    crossing = new Set();
-    for (let i = begin + 1; i < end; i++) {
-      const marker = pairs.markers[i];
-      if (!marker) continue;
-      const partner =
-        marker[2] === 'BEGIN' ? (pairs.rawEnd.get(i) ?? -1) : (pairs.rawBegin.get(i) ?? -1);
-      if (partner !== -1 && (partner < begin || partner > end)) crossing.add(marker[1]);
-    }
-    pairs.crossing.set(begin, crossing);
+/** The merged line ranges of every pair not in `family`: upstream's resolveKnownSentinelRanges. */
+function otherFamilyRanges(
+  markers: ReadonlyArray<RegExpMatchArray | null>,
+  ends: ReadonlyMap<number, number>,
+  family: string
+): LineRange[] {
+  const ranges = [...ends]
+    .filter(([begin]) => markers[begin]?.[1] !== family)
+    .map(([start, end]) => ({ start, end }))
+    .sort((a, b) => a.start - b.start);
+  const merged: LineRange[] = [];
+  for (const range of ranges) {
+    const previous = merged[merged.length - 1];
+    if (previous && range.start <= previous.end) previous.end = Math.max(previous.end, range.end);
+    else merged.push({ ...range });
   }
-  const own = pairs.markers[begin]?.[1];
-  return [...crossing].every((crossed) => crossed === own || crossed === family);
+  return merged;
 }
 
+/** The marker families of the checklist sections. */
+const CHECKLIST_FAMILIES = ['AC', 'DOD'];
+
 /**
- * The line where the block a BEGIN marker at `from` opens is closed, or -1 when nothing closes
- * it (it is text then, and hides nothing after it). Nested BEGIN/END pairs of its family are
- * depth-counted. Another family's block inside is skipped whole, so an END quoted in it (an
- * example) is its text, as upstream's resolveChecklistSentinels masks foreign blocks, when that
- * block crosses no other (containedPair). When skipping would leave this block unclosed, that
- * inner BEGIN was itself quoted text (a comment quoting `<!-- AC:BEGIN -->`), and only this
- * family's markers count.
+ * Where each marked block ends, by BEGIN line (absent when nothing closes it: the BEGIN is
+ * text then, and hides nothing after it).
+ * - A checklist block (AC, DOD) pairs only its markers outside other families' blocks, as
+ *   upstream's resolveChecklistSentinels does, so an END quoted in an example block inside the
+ *   checklist is that example's text.
+ * - Any other block ends at the same-family END at depth zero, as upstream's
+ *   findSentinelBlocks finds it.
  */
-function blockEnd(pairs: MarkerPairs, from: number): number {
-  const { markers, rawEnd } = pairs;
-  const family = markers[from]?.[1] ?? '';
-  let depth = 1;
-  for (let i = from + 1; i < markers.length; i++) {
-    const marker = markers[i];
-    if (!marker) continue;
-    if (marker[1] !== family) {
-      const end = marker[2] === 'BEGIN' ? (rawEnd.get(i) ?? -1) : -1;
-      if (end !== -1 && containedPair(pairs, i, end, family)) i = end;
-      continue;
-    }
-    depth += marker[2] === 'BEGIN' ? 1 : -1;
-    if (depth === 0) return i;
+function blockEnds(lines: readonly string[]): {
+  markers: Array<RegExpMatchArray | null>;
+  ends: Map<number, number>;
+} {
+  const markers = lines.map((line) => line.trimEnd().match(BLOCK_MARKER_PATTERN));
+  const pairs = familyPairs(markers);
+  const ends = new Map(pairs);
+  for (const family of CHECKLIST_FAMILIES) {
+    const masked = otherFamilyRanges(markers, pairs, family);
+    let next = 0; // masked is sorted: walk it alongside the lines
+    const own = markers.map((marker, i) => {
+      while (next < masked.length && masked[next].end < i) next++;
+      const hidden = next < masked.length && masked[next].start <= i;
+      return marker?.[1] === family && !hidden ? marker : null;
+    });
+    for (const [begin] of pairs) if (markers[begin]?.[1] === family) ends.delete(begin);
+    for (const [begin, end] of familyPairs(own)) ends.set(begin, end);
   }
-  return rawEnd.get(from) ?? -1;
+  return { markers, ends };
 }
 
 /** Checklist sections, whose editor shows only the items: see scanBody. */
@@ -443,7 +442,7 @@ export function scanBody(body: string): BodyScan {
   const sections: BodySection[] = [];
   let titleHeading: string | undefined;
   const lines = body.split('\n');
-  const pairs = markerPairs(lines);
+  const { markers, ends } = blockEnds(lines);
   const inFence = createFenceTracker();
   // The section whose heading was the last non-blank line: its BEGIN marker may follow
   let awaitingMarker: BodySection | undefined;
@@ -457,8 +456,9 @@ export function scanBody(body: string): BodyScan {
       continue;
     }
     const fenced = inFence(line);
-    const marker = fenced ? null : pairs.markers[i];
-    const endLine = marker?.[2] === 'BEGIN' ? blockEnd(pairs, i) : -1;
+    // A BEGIN in a code example opens no block (a divergence: see the header)
+    const marker = fenced ? null : markers[i];
+    const endLine = marker?.[2] === 'BEGIN' ? (ends.get(i) ?? -1) : -1;
     if (marker && endLine !== -1) {
       // The block owns its text up to the END line: skip it
       let endOffset = offset;
@@ -522,23 +522,17 @@ export function foreignBlockRanges(
 ): Array<{ start: number; end: number }> {
   const { family } = SECTION_DEFINITIONS[key];
   const lines = text.split('\n');
-  // A marker in a code example is text (markerPairs), as in scanBody
-  const pairs = markerPairs(lines);
-  const ranges: Array<{ start: number; end: number }> = [];
+  const markers = lines.map((line) => line.trimEnd().match(BLOCK_MARKER_PATTERN));
+  const offsets: number[] = [];
   let offset = 0;
-  for (let i = 0; i < lines.length; i++) {
-    const marker = pairs.markers[i];
-    const endLine = marker?.[2] === 'BEGIN' && marker[1] !== family ? blockEnd(pairs, i) : -1;
-    if (endLine === -1) {
-      offset += lines[i].length + 1;
-      continue;
-    }
-    const start = offset;
-    for (; i <= endLine; i++) offset += lines[i].length + 1;
-    i = endLine;
-    ranges.push({ start, end: offset });
+  for (const line of lines) {
+    offsets.push(offset);
+    offset += line.length + 1;
   }
-  return ranges;
+  return otherFamilyRanges(markers, familyPairs(markers), family).map((range) => ({
+    start: offsets[range.start],
+    end: offsets[range.end] + lines[range.end].length + 1,
+  }));
 }
 
 const DECISION_KEYS: ReadonlySet<SectionKey> = new Set([
