@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as yaml from 'js-yaml';
 import {
+  canonicalTaskId,
   Task,
   TaskStatus,
   TaskPriority,
@@ -133,6 +134,12 @@ export function computeSubtasks(tasks: Task[]): void {
 }
 
 /**
+ * Folders read as archived. completed/ is where older Backlog.md versions moved finished
+ * tasks; upstream v1.54+ reads it as archived until `backlog doctor --fix` migrates it.
+ */
+export const ARCHIVED_TASK_FOLDERS = ['archive/tasks', 'completed', 'archive/drafts'];
+
+/**
  * Parses Backlog.md task files from the filesystem
  */
 export class BacklogParser {
@@ -231,7 +238,9 @@ export class BacklogParser {
 
         if (task) {
           task.milestone = this.resolveMilestoneValue(task.milestone, milestones);
-          task.folder = (folderName === 'archive/tasks' ? 'archive' : folderName) as TaskFolder;
+          task.folder = (
+            ARCHIVED_TASK_FOLDERS.includes(folderName) ? 'archive' : folderName
+          ) as TaskFolder;
           tasks.push(task);
         }
       } catch (error) {
@@ -286,20 +295,35 @@ export class BacklogParser {
   }
 
   /**
-   * Get archived tasks from the archive/tasks/ folder.
+   * Get archived tasks and drafts: archive/tasks/, the legacy completed/ folder (which
+   * upstream Backlog.md v1.54+ reads as archived), and archive/drafts/.
    * Sets folder: 'archive' on all returned tasks.
    */
   async getArchivedTasks(): Promise<Task[]> {
-    return this.getTasksFromFolder('archive/tasks');
+    const groups = await Promise.all(
+      ARCHIVED_TASK_FOLDERS.map((folder) => this.getTasksFromFolder(folder))
+    );
+    return groups.flat();
   }
 
   /**
-   * Get a single task by ID, searching tasks/, then drafts/, then completed/, then archive/tasks/
+   * Get a single task by ID, searching tasks/, then drafts/, then the archived folders
    */
   async getTask(taskId: string): Promise<Task | undefined> {
-    for (const folder of ['tasks', 'drafts', 'completed', 'archive/tasks']) {
+    const folders = ['tasks', 'drafts', ...ARCHIVED_TASK_FOLDERS];
+    for (const folder of folders) {
       const tasks = await this.getTasksFromFolder(folder);
       const found = tasks.find((t) => t.id === taskId);
+      if (found) return found;
+    }
+    // Then any spelling of the ID (`task-007`, or a bare `7` with the configured prefix), as
+    // dependencies and links may be written that way
+    const prefix = this.cachedConfig?.task_prefix ?? 'TASK';
+    const wanted = canonicalTaskId(taskId, prefix);
+    for (const folder of folders) {
+      const found = (await this.getTasksFromFolder(folder)).find(
+        (t) => canonicalTaskId(t.id) === wanted
+      );
       if (found) return found;
     }
     return undefined;

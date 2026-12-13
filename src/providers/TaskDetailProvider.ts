@@ -1,9 +1,16 @@
 import * as vscode from 'vscode';
+import { createDependencyLookup, resolveDependencyBlockers } from '../core/dependencyReadiness';
 import * as fs from 'fs';
 import * as path from 'path';
 import { BacklogParser, computeSubtasks } from '../core/BacklogParser';
 import { BacklogWriter, computeContentHash, FileConflictError } from '../core/BacklogWriter';
-import { isReadOnlyTask, getReadOnlyTaskContext, type Task, type TaskSource } from '../core/types';
+import {
+  isArchivedTask,
+  isReadOnlyTask,
+  getReadOnlyTaskContext,
+  type Task,
+  type TaskSource,
+} from '../core/types';
 import { StatusCallbackRunner } from '../core/StatusCallbackRunner';
 import { openWorkspaceFile, isValidLinkString } from '../core/openWorkspaceFile';
 import { createMarkdownRenderer, getWebviewResourceRoots } from './webviewMarkdown';
@@ -311,23 +318,15 @@ export class TaskDetailProvider {
       const contextTask = this.resolveTaskFromCollection(contextTasks, task) ?? task;
 
       // Fetch all supporting data
-      const [
-        statuses,
-        uniqueLabels,
-        uniqueAssignees,
-        configMilestones,
-        completedTasks,
-        archivedTasks,
-        localTasks,
-      ] = await Promise.all([
-        this.parser.getStatuses(),
-        this.parser.getUniqueLabels(),
-        this.parser.getUniqueAssignees(),
-        this.parser.getMilestones(),
-        this.parser.getCompletedTasks(),
-        this.parser.getArchivedTasks(),
-        this.parser.getTasks(),
-      ]);
+      const [statuses, uniqueLabels, uniqueAssignees, configMilestones, archivedTasks, localTasks] =
+        await Promise.all([
+          this.parser.getStatuses(),
+          this.parser.getUniqueLabels(),
+          this.parser.getUniqueAssignees(),
+          this.parser.getMilestones(),
+          this.parser.getArchivedTasks(),
+          this.parser.getTasks(),
+        ]);
 
       // Combine config milestones with unique milestones from tasks
       const milestoneOptions = configMilestones.map((milestone) => ({
@@ -361,23 +360,12 @@ export class TaskDetailProvider {
         .sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
 
       // Check if task is blocked by active dependencies and track unresolved links
-      const doneStatus = statuses.length > 0 ? statuses[statuses.length - 1] : 'Done';
-      const activeTaskById = new Map(contextTasks.map((activeTask) => [activeTask.id, activeTask]));
-      const completedTaskIds = new Set(completedTasks.map((completedTask) => completedTask.id));
-      const archivedTaskIds = new Set(archivedTasks.map((archivedTask) => archivedTask.id));
-      const missingDependencyIds: string[] = [];
-      const blockingDependencyIds = contextTask.dependencies.filter((depId) => {
-        if (completedTaskIds.has(depId) || archivedTaskIds.has(depId)) {
-          return false;
-        }
-        const depTask = activeTaskById.get(depId);
-        if (!depTask) {
-          missingDependencyIds.push(depId);
-          return true;
-        }
-        return depTask.status !== doneStatus;
-      });
-      const isBlocked = blockingDependencyIds.length > 0;
+      const { missing: missingDependencyIds, unsatisfied } = resolveDependencyBlockers(
+        contextTask,
+        createDependencyLookup(contextTasks, archivedTasks),
+        statuses
+      );
+      const isBlocked = unsatisfied.length > 0;
 
       // Parse body section markdown
       const parseMarkdown = createMarkdownRenderer(
@@ -440,7 +428,7 @@ export class TaskDetailProvider {
         notesHtml,
         finalSummaryHtml,
         isDraft: task.folder === 'drafts',
-        isArchived: task.folder === 'archive',
+        isArchived: isArchivedTask(task),
         isReadOnly: isReadOnlyTask(task),
         readOnlyReason: isReadOnlyTask(task)
           ? `Task is from ${getReadOnlyTaskContext(task)} and is read-only.`
@@ -730,9 +718,7 @@ export class TaskDetailProvider {
 
         try {
           await this.writer.restoreArchivedTask(TaskDetailProvider.currentTaskId, this.parser);
-          vscode.window.showInformationMessage(
-            `Task ${TaskDetailProvider.currentTaskId} restored to tasks`
-          );
+          vscode.window.showInformationMessage(`Task ${TaskDetailProvider.currentTaskId} restored`);
           TaskDetailProvider.currentPanel?.dispose();
         } catch (error) {
           vscode.window.showErrorMessage(`Failed to restore task: ${error}`);

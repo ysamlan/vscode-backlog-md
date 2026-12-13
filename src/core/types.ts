@@ -35,7 +35,8 @@ export type TaskSource = 'local' | 'remote' | 'completed' | 'local-branch';
 /**
  * Which folder a task lives in within the backlog directory
  */
-export type TaskFolder = 'tasks' | 'drafts' | 'completed' | 'archive';
+/** 'archive' covers archive/tasks/, archive/drafts/ and the legacy completed/ folder */
+export type TaskFolder = 'tasks' | 'drafts' | 'archive';
 
 /**
  * Represents a Backlog.md task
@@ -80,6 +81,53 @@ export interface Task {
  * Returns true when a task should be treated as read-only in the UI.
  * Cross-branch/remote tasks are view-only and must not allow mutations.
  */
+const TASK_ID_BODY = /^(?:([a-z][a-z0-9_]*)-)?(\d+(?:\.\d+)*)$/i;
+
+/** The prefix of a task ID (`TASK` for `task-5`), or undefined for a bare number like `5`. */
+export function taskIdPrefix(id: string): string | undefined {
+  return (
+    id.trim().match(TASK_ID_BODY)?.[1]?.toUpperCase() ??
+    id
+      .trim()
+      .match(/^([a-z]+)-/i)?.[1]
+      ?.toUpperCase()
+  );
+}
+
+/**
+ * A task ID in comparable form, as upstream's canonicalTaskId: uppercased, with leading zeros
+ * dropped from each numeric segment as strings (no number coercion, so very long IDs stay
+ * distinct). A bare number such as `5` takes `defaultPrefix`. `task-001`, `TASK-1` and `1`
+ * are the same task; `BUG-1` is not.
+ */
+export function canonicalTaskId(id: string, defaultPrefix = 'TASK'): string {
+  const trimmed = id.trim();
+  const match = trimmed.match(TASK_ID_BODY);
+  if (!match) return trimmed.toUpperCase();
+  const prefix = (match[1] ?? defaultPrefix).toUpperCase();
+  const body = match[2]
+    .split('.')
+    .map((segment) => segment.replace(/^0+/, '') || '0')
+    .join('.');
+  return `${prefix}-${body}`;
+}
+
+/**
+ * Whether two task IDs name the same task, as upstream's taskIdsEqual: a bare number takes
+ * the other side's prefix, and leading zeros are cosmetic.
+ */
+export function taskIdsEqual(left: string, right: string): boolean {
+  const prefix = taskIdPrefix(left) ?? taskIdPrefix(right) ?? 'TASK';
+  return canonicalTaskId(left, prefix) === canonicalTaskId(right, prefix);
+}
+
+/**
+ * Archived tasks are read-only until restored (upstream Backlog.md v1.54+).
+ */
+export function isArchivedTask(task?: Pick<Task, 'folder'>): boolean {
+  return task?.folder === 'archive';
+}
+
 export function isReadOnlyTask(task?: Pick<Task, 'source' | 'branch'>): boolean {
   if (!task) return false;
   return task.source === 'remote' || task.source === 'local-branch';
@@ -159,7 +207,8 @@ export type TaskResolutionStrategy = 'most_recent' | 'most_progressed';
 export interface BacklogConfig {
   project_name?: string;
   default_status?: string;
-  default_assignee?: string;
+  /** A single assignee, or (upstream v1.50+) a list of them */
+  default_assignee?: string | string[];
   default_reporter?: string;
   default_editor?: string;
   statuses?: string[];
@@ -233,7 +282,6 @@ export type WebviewMessage =
   | { type: 'toggleMilestoneCollapse'; milestone: string }
   | { type: 'filterByStatus'; status: string }
   | { type: 'filterByLabel'; label: string }
-  | { type: 'completeTask'; taskId: string }
   | { type: 'promoteDraft'; taskId: string }
   | { type: 'demoteTask'; taskId: string }
   | { type: 'discardDraft'; taskId: string }

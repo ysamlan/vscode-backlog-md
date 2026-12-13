@@ -2189,7 +2189,7 @@ status: In Progress
     });
 
     describe('getCompletedTasks', () => {
-      it('should return tasks with folder set to completed', async () => {
+      it('should read legacy completed/ tasks as archived', async () => {
         vi.mocked(fs.existsSync).mockReturnValue(true);
         (fs.readdirSync as ReturnType<typeof vi.fn>).mockReturnValue(['task-1 - Done-Task.md']);
         vi.mocked(fs.readFileSync).mockReturnValue(`---
@@ -2203,7 +2203,7 @@ status: Done
         const completed = await parser.getCompletedTasks();
 
         expect(completed).toHaveLength(1);
-        expect(completed[0].folder).toBe('completed');
+        expect(completed[0].folder).toBe('archive');
         expect(completed[0].source).toBe('completed');
       });
 
@@ -2285,7 +2285,7 @@ status: Done
                 id: 'TASK-5',
                 title: 'Completed',
                 status: 'Done' as const,
-                folder: 'completed' as const,
+                folder: 'archive' as const,
                 filePath: '/fake/backlog/completed/task-5.md',
                 labels: [],
                 assignee: [],
@@ -2299,7 +2299,7 @@ status: Done
         });
 
         const task = await parser.getTask('TASK-5');
-        expect(task?.folder).toBe('completed');
+        expect(task?.filePath).toBe('/fake/backlog/completed/task-5.md');
       });
 
       it('should return undefined when task not found in any folder', async () => {
@@ -2544,7 +2544,9 @@ status: To Do
 
     it('should return tasks from archive/tasks/ folder with folder set to archive', async () => {
       vi.mocked(fs.existsSync).mockReturnValue(true);
-      (fs.readdirSync as ReturnType<typeof vi.fn>).mockReturnValue(['task-1 - Archived-Task.md']);
+      (fs.readdirSync as ReturnType<typeof vi.fn>).mockImplementation((dir: string) =>
+        String(dir).endsWith('archive/tasks') ? ['task-1 - Archived-Task.md'] : []
+      );
       vi.mocked(fs.readFileSync).mockReturnValue(`---
 id: TASK-1
 title: Archived Task
@@ -2572,10 +2574,9 @@ status: Done
 
     it('should parse multiple archived tasks', async () => {
       vi.mocked(fs.existsSync).mockReturnValue(true);
-      (fs.readdirSync as ReturnType<typeof vi.fn>).mockReturnValue([
-        'task-1 - First.md',
-        'task-2 - Second.md',
-      ]);
+      (fs.readdirSync as ReturnType<typeof vi.fn>).mockImplementation((dir: string) =>
+        String(dir).endsWith('archive/tasks') ? ['task-1 - First.md', 'task-2 - Second.md'] : []
+      );
 
       const parser = new BacklogParser('/fake/backlog');
       vi.spyOn(parser, 'parseTaskFile').mockImplementation(async (filePath: string) => {

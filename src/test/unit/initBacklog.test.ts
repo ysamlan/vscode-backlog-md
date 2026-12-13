@@ -222,7 +222,6 @@ describe('initBacklog', () => {
       const expectedDirs = [
         path.join('/workspace', 'backlog', 'tasks'),
         path.join('/workspace', 'backlog', 'drafts'),
-        path.join('/workspace', 'backlog', 'completed'),
         path.join('/workspace', 'backlog', 'archive', 'tasks'),
         path.join('/workspace', 'backlog', 'archive', 'drafts'),
         path.join('/workspace', 'backlog', 'archive', 'milestones'),
@@ -234,6 +233,8 @@ describe('initBacklog', () => {
       for (const dir of expectedDirs) {
         expect(mkdirCalls).toContainEqual(dir);
       }
+      // Upstream v1.54+ no longer creates the legacy completed/ folder
+      expect(mkdirCalls).not.toContainEqual(path.join('/workspace', 'backlog', 'completed'));
     });
 
     it('writes config.yml', () => {

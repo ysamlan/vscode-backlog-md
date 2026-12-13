@@ -1340,6 +1340,75 @@ test.describe('Task Detail', () => {
     });
   });
 
+  test.describe('Archived task (read-only, upstream v1.54+)', () => {
+    test.beforeEach(async ({ page }) => {
+      await installVsCodeMock(page);
+      await page.goto('/task-detail.html');
+      await page.waitForTimeout(100);
+      await postMessageToWebview(page, {
+        type: 'taskData',
+        data: { ...sampleTaskData, isArchived: true },
+      });
+      await page.waitForTimeout(50);
+    });
+
+    test('disables editing but keeps restore and delete', async ({ page }) => {
+      await expect(page.locator('[data-testid="title-input"]')).toBeDisabled();
+      await expect(page.locator('[data-testid="status-select"]')).toBeDisabled();
+      await expect(page.locator('[data-testid="priority-select"]')).toBeDisabled();
+      await expect(page.locator('[data-testid="add-label-input"]')).toBeDisabled();
+      await expect(page.locator('[data-testid="add-blocked-by-input"]')).toBeDisabled();
+      await expect(page.locator('[data-testid="archive-btn"]')).toHaveCount(0);
+      await expect(page.locator('[data-testid="restore-btn"]')).toBeVisible();
+      await expect(page.locator('[data-testid="delete-permanently-btn"]')).toBeVisible();
+      await expect(page.locator('[data-testid="readonly-banner"]')).toHaveCount(0);
+      await expect(page.getByText('Archived — read-only')).toBeVisible();
+    });
+
+    test('restore sends restoreTask', async ({ page }) => {
+      await page.locator('[data-testid="restore-btn"]').click();
+      const message = await getLastPostedMessage(page);
+      expect(message).toEqual({ type: 'restoreTask', taskId: sampleTaskData.task.id });
+    });
+  });
+
+  test.describe('Active task actions', () => {
+    test('offers Archive but not Delete (upstream deletes only archived tasks)', async ({
+      page,
+    }) => {
+      await installVsCodeMock(page);
+      await page.goto('/task-detail.html');
+      await page.waitForTimeout(100);
+      await postMessageToWebview(page, { type: 'taskData', data: sampleTaskData });
+      await page.waitForTimeout(50);
+
+      await expect(page.locator('[data-testid="archive-btn"]')).toHaveText(/Archive Task/);
+      await expect(page.locator('[data-testid="delete-btn"]')).toHaveCount(0);
+      await expect(page.locator('[data-testid="delete-permanently-btn"]')).toHaveCount(0);
+    });
+  });
+
+  test.describe('Draft actions', () => {
+    test('offers Archive Draft (not Delete) and sends archiveTask', async ({ page }) => {
+      await installVsCodeMock(page);
+      await page.goto('/task-detail.html');
+      await page.waitForTimeout(100);
+      await postMessageToWebview(page, {
+        type: 'taskData',
+        data: { ...sampleTaskData, isDraft: true },
+      });
+      await page.waitForTimeout(50);
+
+      const archive = page.locator('[data-testid="archive-btn"]');
+      await expect(archive).toHaveText(/Archive Draft/);
+      await expect(page.locator('[data-testid="delete-btn"]')).toHaveCount(0);
+
+      await archive.click();
+      const message = await getLastPostedMessage(page);
+      expect(message).toEqual({ type: 'archiveTask', taskId: sampleTaskData.task.id });
+    });
+  });
+
   test.describe('Mermaid diagram rendering', () => {
     test('renders mermaid code blocks as SVG diagrams', async ({ page }) => {
       await installVsCodeMock(page);

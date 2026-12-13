@@ -132,6 +132,25 @@ describe('BacklogDocumentLinkProvider', () => {
     expect(tooltips).toContain('Open TASK-1.1');
   });
 
+  it('links references to archived drafts and legacy completed tasks', async () => {
+    (parser.getTasksFromFolder as ReturnType<typeof vi.fn>).mockImplementation(
+      async (folder: string) => {
+        if (folder === 'archive/drafts') return [makeTask('DRAFT-4', 'Archived draft')];
+        if (folder === 'completed') return [makeTask('TASK-6', 'Legacy completed')];
+        return [];
+      }
+    );
+
+    const doc = createMockTextDocument(
+      '---\nid: TASK-10\n---\n\nSee DRAFT-4 and TASK-6.',
+      '/test/backlog/tasks/TASK-10 - Current.md'
+    );
+
+    const links = await provider.provideDocumentLinks(doc as never, mockToken);
+
+    expect(links.map((l) => l.tooltip)).toEqual(['Open DRAFT-4', 'Open TASK-6']);
+  });
+
   it('handles document with no task references', async () => {
     const doc = createMockTextDocument(
       '---\nid: TASK-10\n---\n\nJust some plain text with no references.',

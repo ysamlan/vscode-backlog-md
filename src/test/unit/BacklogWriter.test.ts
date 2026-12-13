@@ -26,6 +26,18 @@ vi.mock('fs', async () => {
   };
 });
 
+// Directories exist but the move destination file does not (moves refuse to overwrite)
+// Helper: every path exists except task files under tasks/ (the promote destination)
+function mockNoTaskFileExists() {
+  vi.mocked(fs.existsSync).mockImplementation(
+    (p) => !/[\\/]tasks[\\/][^\\/]+\.md$/.test(String(p))
+  );
+}
+
+function mockDirectoriesOnlyExist() {
+  vi.mocked(fs.existsSync).mockImplementation((p) => !String(p).endsWith('.md'));
+}
+
 // Helper to mock readdirSync with string array (simulating withFileTypes: false)
 function mockReaddirSync(files: string[]) {
   vi.mocked(fs.readdirSync).mockReturnValue(files as unknown as ReturnType<typeof fs.readdirSync>);
@@ -809,7 +821,7 @@ Old description
 
   describe('promoteDraft with config defaults', () => {
     it('should use default_status from config when promoting', async () => {
-      vi.mocked(fs.existsSync).mockReturnValue(true);
+      mockNoTaskFileExists();
 
       const mockParserWithConfig = {
         getTask: vi.fn().mockResolvedValue({
@@ -826,6 +838,7 @@ Old description
           definitionOfDone: [],
         }),
         getConfig: vi.fn().mockResolvedValue({ default_status: 'Backlog' }),
+        getBacklogPath: () => '/fake/backlog',
         invalidateTaskCache: vi.fn(),
       } as unknown as BacklogParser;
 
@@ -1389,37 +1402,10 @@ milestone: "v1.0-beta.1"
   describe('Task Archiving', () => {
     beforeEach(() => {
       vi.spyOn(mockParser, 'getTasks').mockResolvedValue([]);
-    });
-
-    it('should move task to completed/ folder', async () => {
-      vi.mocked(fs.existsSync).mockReturnValue(true);
-      mockReaddirSync(['task-1 - Test-Task.md']);
-
-      // Mock parser.getTask to return a task with file path
-      vi.spyOn(mockParser, 'getTask').mockResolvedValue({
-        id: 'TASK-1',
-        title: 'Test Task',
-        status: 'Done',
-        filePath: '/fake/backlog/tasks/task-1 - Test-Task.md',
-        description: '',
-        labels: [],
-        assignee: [],
-        dependencies: [],
-        acceptanceCriteria: [],
-        definitionOfDone: [],
-      });
-
-      const result = await writer.completeTask('TASK-1', mockParser);
-
-      expect(fs.renameSync).toHaveBeenCalledWith(
-        '/fake/backlog/tasks/task-1 - Test-Task.md',
-        '/fake/backlog/completed/task-1 - Test-Task.md'
-      );
-      expect(result).toBe('/fake/backlog/completed/task-1 - Test-Task.md');
+      mockDirectoriesOnlyExist();
     });
 
     it('should move task to archive/tasks/ folder', async () => {
-      vi.mocked(fs.existsSync).mockReturnValue(true);
       mockReaddirSync(['task-2 - Cancelled-Task.md']);
 
       vi.spyOn(mockParser, 'getTask').mockResolvedValue({
@@ -1461,13 +1447,12 @@ milestone: "v1.0-beta.1"
         definitionOfDone: [],
       });
 
-      await writer.completeTask('TASK-1', mockParser);
+      await writer.archiveTask('TASK-1', mockParser);
 
-      expect(fs.mkdirSync).toHaveBeenCalledWith('/fake/backlog/completed', { recursive: true });
+      expect(fs.mkdirSync).toHaveBeenCalledWith('/fake/backlog/archive/tasks', { recursive: true });
     });
 
     it('should throw error for non-existent task', async () => {
-      vi.mocked(fs.existsSync).mockReturnValue(true);
       mockReaddirSync([]);
 
       vi.spyOn(mockParser, 'getTask').mockResolvedValue(undefined);
@@ -1478,7 +1463,6 @@ milestone: "v1.0-beta.1"
     });
 
     it('should return new file path after move', async () => {
-      vi.mocked(fs.existsSync).mockReturnValue(true);
       mockReaddirSync(['task-5 - Feature.md']);
 
       vi.spyOn(mockParser, 'getTask').mockResolvedValue({
@@ -1494,16 +1478,16 @@ milestone: "v1.0-beta.1"
         definitionOfDone: [],
       });
 
-      const newPath = await writer.completeTask('TASK-5', mockParser);
+      const newPath = await writer.archiveTask('TASK-5', mockParser);
 
-      expect(newPath).toBe('/fake/backlog/completed/task-5 - Feature.md');
+      expect(newPath).toBe('/fake/backlog/archive/tasks/task-5 - Feature.md');
     });
 
-    it('should handle task file in nested backlog structure', async () => {
-      vi.mocked(fs.existsSync).mockReturnValue(true);
+    it('should handle a custom backlog directory', async () => {
       mockReaddirSync(['task-1.md']);
+      const customParser = new BacklogParser('/project/my-backlog');
 
-      vi.spyOn(mockParser, 'getTask').mockResolvedValue({
+      vi.spyOn(customParser, 'getTask').mockResolvedValue({
         id: 'TASK-1',
         title: 'Test',
         status: 'Done',
@@ -1516,16 +1500,16 @@ milestone: "v1.0-beta.1"
         definitionOfDone: [],
       });
 
-      await writer.completeTask('TASK-1', mockParser);
+      await writer.archiveTask('TASK-1', customParser);
 
       expect(fs.renameSync).toHaveBeenCalledWith(
         '/project/my-backlog/tasks/task-1.md',
-        '/project/my-backlog/completed/task-1.md'
+        '/project/my-backlog/archive/tasks/task-1.md'
       );
     });
 
-    it('should sanitize archived task ID from dependencies and exact references in active tasks', async () => {
-      vi.mocked(fs.existsSync).mockReturnValue(true);
+    it('should keep links other tasks hold to the archived task (upstream v1.54+)', async () => {
+      vi.mocked(fs.existsSync).mockImplementation((p) => !String(p).includes('/archive/tasks/'));
 
       vi.spyOn(mockParser, 'getTask').mockResolvedValue({
         id: 'TASK-2',
@@ -1539,120 +1523,18 @@ milestone: "v1.0-beta.1"
         acceptanceCriteria: [],
         definitionOfDone: [],
       });
-
-      vi.spyOn(mockParser, 'getTasks').mockResolvedValue([
-        {
-          id: 'TASK-9',
-          title: 'Depends on archived task',
-          status: 'To Do',
-          filePath: '/fake/backlog/tasks/task-9 - Depends.md',
-          description: 'body content',
-          labels: [],
-          assignee: [],
-          dependencies: ['TASK-2', 'TASK-3'],
-          references: ['TASK-2', 'https://example.com/tasks/TASK-2', 'docs/task-2.md'],
-          acceptanceCriteria: [],
-          definitionOfDone: [],
-        },
-      ]);
-
       const updateTaskSpy = vi.spyOn(writer, 'updateTask').mockResolvedValue(undefined);
 
       await writer.archiveTask('TASK-2', mockParser);
 
-      expect(updateTaskSpy).toHaveBeenCalledTimes(1);
-      expect(updateTaskSpy).toHaveBeenCalledWith(
-        'TASK-9',
-        {
-          dependencies: ['TASK-3'],
-          references: ['https://example.com/tasks/TASK-2', 'docs/task-2.md'],
-        },
-        mockParser
-      );
-    });
-
-    it('should treat task ID reference matching as case-insensitive exact match only', async () => {
-      vi.mocked(fs.existsSync).mockReturnValue(true);
-
-      vi.spyOn(mockParser, 'getTask').mockResolvedValue({
-        id: 'TASK-2',
-        title: 'Cancelled Task',
-        status: 'To Do',
-        filePath: '/fake/backlog/tasks/task-2 - Cancelled-Task.md',
-        description: '',
-        labels: [],
-        assignee: [],
-        dependencies: [],
-        acceptanceCriteria: [],
-        definitionOfDone: [],
-      });
-
-      vi.spyOn(mockParser, 'getTasks').mockResolvedValue([
-        {
-          id: 'TASK-10',
-          title: 'Reference variants',
-          status: 'To Do',
-          filePath: '/fake/backlog/tasks/task-10 - Refs.md',
-          description: '',
-          labels: [],
-          assignee: [],
-          dependencies: ['task-2', 'TASK-20'],
-          references: [' task-2 ', 'TASK-20', 'https://x.example/TASK-2'],
-          acceptanceCriteria: [],
-          definitionOfDone: [],
-        },
-      ]);
-
-      const updateTaskSpy = vi.spyOn(writer, 'updateTask').mockResolvedValue(undefined);
-
-      await writer.archiveTask('TASK-2', mockParser);
-
-      expect(updateTaskSpy).toHaveBeenCalledTimes(1);
-      expect(updateTaskSpy).toHaveBeenCalledWith(
-        'TASK-10',
-        {
-          dependencies: ['TASK-20'],
-          references: ['TASK-20', 'https://x.example/TASK-2'],
-        },
-        mockParser
-      );
-    });
-
-    it('should scope cleanup to active tasks by querying parser.getTasks only', async () => {
-      vi.mocked(fs.existsSync).mockReturnValue(true);
-
-      vi.spyOn(mockParser, 'getTask').mockResolvedValue({
-        id: 'TASK-2',
-        title: 'Cancelled Task',
-        status: 'To Do',
-        filePath: '/fake/backlog/tasks/task-2 - Cancelled-Task.md',
-        description: '',
-        labels: [],
-        assignee: [],
-        dependencies: [],
-        acceptanceCriteria: [],
-        definitionOfDone: [],
-      });
-
-      const getTasksSpy = vi.spyOn(mockParser, 'getTasks').mockResolvedValue([]);
-      const getDraftsSpy = vi.spyOn(mockParser, 'getDrafts');
-      const getCompletedTasksSpy = vi.spyOn(mockParser, 'getCompletedTasks');
-      const getArchivedTasksSpy = vi.spyOn(mockParser, 'getArchivedTasks');
-      const updateTaskSpy = vi.spyOn(writer, 'updateTask').mockResolvedValue(undefined);
-
-      await writer.archiveTask('TASK-2', mockParser);
-
-      expect(getTasksSpy).toHaveBeenCalledTimes(1);
-      expect(getDraftsSpy).not.toHaveBeenCalled();
-      expect(getCompletedTasksSpy).not.toHaveBeenCalled();
-      expect(getArchivedTasksSpy).not.toHaveBeenCalled();
       expect(updateTaskSpy).not.toHaveBeenCalled();
+      expect(fs.writeFileSync).not.toHaveBeenCalled();
     });
   });
 
   describe('promoteDraft', () => {
     it('should move file from drafts/ to tasks/ with new task ID', async () => {
-      vi.mocked(fs.existsSync).mockReturnValue(true);
+      mockNoTaskFileExists();
       mockReaddirSync([]);
 
       vi.spyOn(mockParser, 'getTask').mockResolvedValue({
@@ -1688,7 +1570,7 @@ status: Draft
     });
 
     it('should update status from Draft to To Do and assign new task ID', async () => {
-      vi.mocked(fs.existsSync).mockReturnValue(true);
+      mockNoTaskFileExists();
       mockReaddirSync([]);
 
       vi.spyOn(mockParser, 'getTask').mockResolvedValue({
@@ -2094,6 +1976,10 @@ status: To Do
   });
 
   describe('restoreArchivedTask', () => {
+    beforeEach(() => {
+      mockDirectoriesOnlyExist();
+    });
+
     it('should move task from archive/tasks/ to tasks/', async () => {
       vi.spyOn(mockParser, 'getTask').mockResolvedValue({
         id: 'TASK-5',
@@ -2680,7 +2566,8 @@ status: To Do
         id: 'TASK-1',
         title: 'Test',
         status: 'Done',
-        filePath: '/fake/backlog/tasks/task-1.md',
+        folder: 'archive',
+        filePath: '/fake/backlog/archive/tasks/task-1.md',
         labels: [],
         assignee: [],
         dependencies: [],
@@ -2692,10 +2579,11 @@ status: To Do
 
       await writer.deleteTask('TASK-1', mockParser);
 
-      expect(invalidateSpy).toHaveBeenCalledWith('/fake/backlog/tasks/task-1.md');
+      expect(invalidateSpy).toHaveBeenCalledWith('/fake/backlog/archive/tasks/task-1.md');
     });
 
-    it('should invalidate cache for both old and new paths after completeTask', async () => {
+    it('should invalidate cache for both old and new paths after archiveTask', async () => {
+      mockDirectoriesOnlyExist();
       vi.spyOn(mockParser, 'getTask').mockResolvedValue({
         id: 'TASK-1',
         title: 'Test',
@@ -2710,13 +2598,14 @@ status: To Do
 
       const invalidateSpy = vi.spyOn(mockParser, 'invalidateTaskCache');
 
-      await writer.completeTask('TASK-1', mockParser);
+      await writer.archiveTask('TASK-1', mockParser);
 
       expect(invalidateSpy).toHaveBeenCalledWith('/fake/backlog/tasks/task-1.md');
-      expect(invalidateSpy).toHaveBeenCalledWith('/fake/backlog/completed/task-1.md');
+      expect(invalidateSpy).toHaveBeenCalledWith('/fake/backlog/archive/tasks/task-1.md');
     });
 
     it('should invalidate cache for both old and new paths after promoteDraft', async () => {
+      mockNoTaskFileExists();
       mockReaddirSync([]);
 
       vi.spyOn(mockParser, 'getTask').mockResolvedValue({
@@ -3187,26 +3076,15 @@ Summary
     });
   });
 
-  describe('completeTask (3.4: sanitize on complete)', () => {
-    it('should call moveTaskToFolder and sanitizeArchivedTaskLinks', async () => {
-      // completeTask now calls sanitizeArchivedTaskLinks just like archiveTask
-      const content = '---\nid: TASK-1\ntitle: Done Task\nstatus: Done\n---\n';
-      vi.mocked(fs.readFileSync).mockReturnValue(content);
-      mockReaddirSync(['task-1 - Done-Task.md']);
-
-      await writer.completeTask('TASK-1', mockParser);
-
-      // moveTaskToFolder should rename the file
-      expect(fs.renameSync).toHaveBeenCalled();
-    });
-  });
-
   describe('demoteTask', () => {
     it('should demote a task to a draft', async () => {
       const taskContent =
         '---\nid: TASK-5\ntitle: Some Task\nstatus: In Progress\n---\n\n## Description\nContent\n';
       vi.mocked(fs.readFileSync).mockReturnValue(taskContent);
       mockReaddirSync(['task-5 - Some-Task.md']);
+      vi.mocked(fs.existsSync).mockImplementation(
+        (p) => !String(p).endsWith('.md') || String(p).includes('task-5')
+      );
 
       const newDraftId = await writer.demoteTask('TASK-5', mockParser);
 

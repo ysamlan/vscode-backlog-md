@@ -5,6 +5,7 @@ import {
   WebviewMessage,
   Task,
   TaskSource,
+  isArchivedTask,
   isReadOnlyTask,
   getReadOnlyTaskContext,
 } from '../core/types';
@@ -125,10 +126,12 @@ export class TaskPreviewViewProvider extends BaseViewProvider {
       planHtml,
       notesHtml,
       finalSummaryHtml,
-      isReadOnly: isReadOnlyTask(taskWithBlocks),
+      isReadOnly: isReadOnlyTask(taskWithBlocks) || isArchivedTask(taskWithBlocks),
       readOnlyReason: isReadOnlyTask(taskWithBlocks)
         ? `Task is from ${getReadOnlyTaskContext(taskWithBlocks)} and is read-only.`
-        : undefined,
+        : isArchivedTask(taskWithBlocks)
+          ? 'Task is archived and is read-only. Restore it to make changes.'
+          : undefined,
       subtaskSummaries,
     });
   }

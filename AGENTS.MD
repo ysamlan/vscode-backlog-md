@@ -339,7 +339,7 @@ backlog/
 │   └── TASK-1 - Task-title.md
 ├── drafts/                       # Draft task files (pre-promotion)
 │   └── DRAFT-1 - Draft-title.md
-├── completed/                    # Tasks moved here when done
+├── completed/                    # Legacy (pre-v1.54): read as archived, never written
 │   └── TASK-5 - Done-task.md
 ├── archive/
 │   ├── tasks/                    # Archived tasks (soft delete)
@@ -408,9 +408,11 @@ date_format: 'yyyy-mm-dd' # string, display format
 
 - **Draft vs Task**: Status "Draft" → draft workflow; any other status → task workflow
 - **Promote**: draft → task (new TASK-N ID, old draft file deleted)
-- **Demote**: task → draft (new DRAFT-N ID, old task file deleted)
-- **Complete**: moves task file to `completed/`
-- **Archive**: moves to `archive/{tasks,drafts,milestones}/` (soft delete, IDs reusable)
+- **Demote**: task → draft (new DRAFT-N ID, old task file deleted). The task ID is vacated, so other records' dependencies/references to it are removed
+- **Archive**: moves to `archive/{tasks,drafts,milestones}/` and is the only way off the board (upstream v1.54 removed "Complete"). The record keeps its ID (never reused), status, and every link other tasks hold to it. Archived tasks are read-only until restored
+- **Delete**: permanent, and only for archived tasks (archive first). Vacates the ID and removes links to it like demote. Refused while other tasks name it as parent
+- **IDs**: task IDs are allocated past every ID in `tasks/`, `archive/tasks/` and `completed/`; doc/decision IDs past `archive/docs/` and `archive/decisions/` too
+- **Dependencies**: a dependency on an archived task counts as satisfied only when it is in the final (last configured) status
 - **Status callbacks**: per-task `onStatusChange` overrides global config
 - **Timestamps**: `created_date` set once; `updated_date` on every modification
 

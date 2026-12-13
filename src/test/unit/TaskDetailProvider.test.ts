@@ -804,6 +804,66 @@ describe('TaskDetailProvider', () => {
       expect(taskDataCall![0].data.missingDependencyIds).toEqual(['TASK-404']);
     });
 
+    it('should treat an archived dependency as blocking unless it is in the final status', async () => {
+      const filePath = '/test/backlog/tasks/task-10.md';
+      const task = {
+        id: 'TASK-10',
+        title: 'Depends on archived work',
+        status: 'To Do',
+        labels: [],
+        assignee: [],
+        dependencies: ['TASK-20', 'TASK-21'],
+        acceptanceCriteria: [],
+        definitionOfDone: [],
+        filePath,
+      };
+      (mockParser.getTask as Mock).mockImplementation(async (taskId: string) =>
+        taskId === 'TASK-10' ? task : undefined
+      );
+      (mockParser.getTasks as Mock).mockResolvedValue([task]);
+      (mockParser.getArchivedTasks as Mock).mockResolvedValue([
+        { ...task, id: 'TASK-20', status: 'Done', dependencies: [], folder: 'archive' },
+        { ...task, id: 'TASK-21', status: 'In Progress', dependencies: [], folder: 'archive' },
+      ]);
+
+      const provider = new TaskDetailProvider(extensionUri, mockParser);
+      await provider.openTask('TASK-10');
+      await new Promise((resolve) => setTimeout(resolve, 150));
+
+      const taskDataCall = (mockWebview.postMessage as Mock).mock.calls.find(
+        (call: unknown[]) => (call[0] as { type: string }).type === 'taskData'
+      );
+      expect(taskDataCall![0].data.isBlocked).toBe(true);
+      expect(taskDataCall![0].data.missingDependencyIds).toBeUndefined();
+    });
+
+    it('should mark archived tasks as archived so the UI can lock editing', async () => {
+      const filePath = '/test/backlog/archive/tasks/task-30.md';
+      const task = {
+        id: 'TASK-30',
+        title: 'Archived',
+        status: 'Done',
+        folder: 'archive',
+        labels: [],
+        assignee: [],
+        dependencies: [],
+        acceptanceCriteria: [],
+        definitionOfDone: [],
+        filePath,
+      };
+      (mockParser.getTask as Mock).mockResolvedValue(task);
+      (mockParser.getArchivedTasks as Mock).mockResolvedValue([task]);
+
+      const provider = new TaskDetailProvider(extensionUri, mockParser);
+      await provider.openTask('TASK-30');
+      await new Promise((resolve) => setTimeout(resolve, 150));
+
+      const taskDataCall = (mockWebview.postMessage as Mock).mock.calls.find(
+        (call: unknown[]) => (call[0] as { type: string }).type === 'taskData'
+      );
+      expect(taskDataCall![0].data.isArchived).toBe(true);
+    });
+
     it('should compute blocksTaskIds from cross-branch context for read-only tasks', async () => {
       const depPath = '/test/.backlog/branches/feature/backlog/tasks/task-10.md';
       const blockerPath = '/test/.backlog/branches/feature/backlog/tasks/task-11.md';

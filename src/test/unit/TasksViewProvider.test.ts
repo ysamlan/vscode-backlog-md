@@ -579,38 +579,6 @@ describe('TasksViewProvider', () => {
       );
     });
 
-    it('blocks completeTask for read-only tasks before confirmation prompt', async () => {
-      (mockParser.getTask as ReturnType<typeof vi.fn>).mockResolvedValue({
-        id: 'TASK-REMOTE',
-        title: 'Remote Task',
-        status: 'Done',
-        source: 'remote',
-        branch: 'origin/main',
-        labels: [],
-        assignee: [],
-        dependencies: [],
-        acceptanceCriteria: [],
-        definitionOfDone: [],
-        filePath: '/fake/.backlog/branches/origin-main/remote-task.md',
-      });
-
-      const provider = new TasksViewProvider(extensionUri, mockParser, mockContext);
-      resolveView(provider);
-
-      const messageHandler = (mockWebview.onDidReceiveMessage as ReturnType<typeof vi.fn>).mock
-        .calls[0][0];
-      await messageHandler({ type: 'completeTask', taskId: 'TASK-REMOTE' });
-
-      expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(
-        expect.stringContaining('read-only')
-      );
-      expect(vscode.window.showWarningMessage).not.toHaveBeenCalledWith(
-        expect.stringContaining('Move task'),
-        expect.anything(),
-        expect.anything()
-      );
-    });
-
     it('does not treat local tasks with branch metadata as read-only', async () => {
       (mockParser.getTask as ReturnType<typeof vi.fn>).mockResolvedValue({
         id: 'TASK-LOCAL',
@@ -1526,19 +1494,25 @@ describe('TasksViewProvider', () => {
       expect(sentTasks[0]).not.toHaveProperty('subtaskProgress');
     });
 
-    it('computes blockingDependencyIds and excludes completed/archived dependencies', async () => {
+    it('computes blockingDependencyIds; archived dependencies satisfy only in the final status', async () => {
       const tasks: Task[] = [
-        { ...baseTask, id: 'T-1', status: 'To Do', dependencies: ['T-2', 'T-3', 'T-4', 'T-99'] },
+        {
+          ...baseTask,
+          id: 'T-1',
+          status: 'To Do',
+          dependencies: ['T-2', 'T-3', 'T-4', 'T-5', 'T-6', 'T-99'],
+        },
         { ...baseTask, id: 'T-2', status: 'In Progress', dependencies: [] },
         { ...baseTask, id: 'T-3', status: 'Done', dependencies: [] },
       ];
 
       (mockParser.getTasks as Mock).mockResolvedValue(tasks);
-      (mockParser.getCompletedTasks as Mock).mockResolvedValue([
-        { ...baseTask, id: 'T-4', status: 'Done', dependencies: [], source: 'completed' },
-      ]);
       (mockParser.getArchivedTasks as Mock).mockResolvedValue([
-        { ...baseTask, id: 'T-5', status: 'Done', dependencies: [], folder: 'archive' },
+        // Legacy completed/ files are returned as archived tasks
+        { ...baseTask, id: 'T-4', status: 'Done', dependencies: [], folder: 'archive' },
+        { ...baseTask, id: 'T-5', status: 'done', dependencies: [], folder: 'archive' },
+        // Archived without being finished (cancelled): still blocks, as upstream
+        { ...baseTask, id: 'T-6', status: 'To Do', dependencies: [], folder: 'archive' },
       ]);
 
       const provider = new TasksViewProvider(extensionUri, mockParser, mockContext);
@@ -1553,8 +1527,33 @@ describe('TasksViewProvider', () => {
           tasks: expect.arrayContaining([
             expect.objectContaining({
               id: 'T-1',
-              blockingDependencyIds: ['T-2', 'T-99'],
+              blockingDependencyIds: ['T-2', 'T-6', 'T-99'],
             }),
+          ]),
+        })
+      );
+    });
+
+    it('resolves dependencies by canonical ID (case and leading zeros)', async () => {
+      (mockParser.getTasks as Mock).mockResolvedValue([
+        { ...baseTask, id: 'T-1', status: 'To Do', dependencies: ['t-7', 'T-08'] },
+      ]);
+      (mockParser.getArchivedTasks as Mock).mockResolvedValue([
+        { ...baseTask, id: 'T-007', status: 'Done', dependencies: [], folder: 'archive' },
+        { ...baseTask, id: 'T-8', status: 'To Do', dependencies: [], folder: 'archive' },
+      ]);
+
+      const provider = new TasksViewProvider(extensionUri, mockParser, mockContext);
+      resolveView(provider);
+      (mockWebview.postMessage as ReturnType<typeof vi.fn>).mockClear();
+
+      await provider.refresh();
+
+      expect(mockWebview.postMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'tasksUpdated',
+          tasks: expect.arrayContaining([
+            expect.objectContaining({ id: 'T-1', blockingDependencyIds: ['T-08'] }),
           ]),
         })
       );
