@@ -65,6 +65,8 @@ export interface Task {
   project?: string;
   /** Per-task status change callback (overrides config `onStatusChange`) */
   onStatusChange?: string;
+  /** Upstream `## Comments` (v1.46+), oldest first; absent when the task has none */
+  comments?: TaskComment[];
   /** Upstream `due_date` (v1.51+): a calendar day, `YYYY-MM-DD` */
   dueDate?: string;
   parentTaskId?: string;
@@ -171,6 +173,17 @@ export type DocumentType = 'readme' | 'guide' | 'specification' | 'other';
  */
 export type DecisionStatus = 'proposed' | 'accepted' | 'rejected' | 'superseded';
 
+/** A comment in a task's `## Comments` section (upstream v1.46+) */
+export interface TaskComment {
+  /** 1-based position in the section */
+  index: number;
+  author?: string;
+  /** As written, normally `YYYY-MM-DDTHH:mm:ssZ`; '' when the comment has none */
+  createdDate: string;
+  /** Markdown */
+  body: string;
+}
+
 /**
  * Represents a Backlog.md document (from backlog/docs/)
  */
@@ -193,6 +206,10 @@ export interface BacklogDecision {
   title: string;
   date?: string;
   status?: DecisionStatus;
+  /** Upstream `updated_date` (v1.56+) */
+  updatedDate?: string;
+  /** Upstream `superseded_by` (v1.56+): the decision that replaces this one */
+  supersededBy?: string;
   context?: string;
   decision?: string;
   consequences?: string;

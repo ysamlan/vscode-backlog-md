@@ -19,6 +19,7 @@ import { GitBranchService } from './GitBranchService';
 import { CrossBranchTaskLoader } from './CrossBranchTaskLoader';
 import { normalizeDueDate } from './utcTimestamp';
 import { FRONTMATTER_SCHEMA } from './frontmatterSchema';
+import { COMMENTS_BEGIN_MARKER, COMMENTS_END_MARKER, parseCommentsSection } from './taskComments';
 
 /**
  * Raw frontmatter structure from YAML parsing
@@ -585,10 +586,28 @@ export class BacklogParser {
     const planLines: string[] = [];
     let inDescriptionBlock = false;
     let inStructuredBlock = false;
+    // Lines of a `## Comments` block; null outside one. Comment bodies are markdown, so a
+    // `## Heading` inside one belongs to the comment, not the task.
+    let commentLines: string[] | null = null;
 
     for (let i = lineIndex; i < lines.length; i++) {
       const line = lines[i];
       const trimmedLine = line.trim();
+
+      if (commentLines) {
+        if (trimmedLine === COMMENTS_END_MARKER) {
+          const comments = parseCommentsSection(commentLines.join('\n'));
+          if (comments.length > 0) task.comments = comments;
+          commentLines = null;
+        } else {
+          commentLines.push(line);
+        }
+        continue;
+      }
+      if (currentSection === 'comments' && trimmedLine === COMMENTS_BEGIN_MARKER) {
+        commentLines = [];
+        continue;
+      }
 
       // Track structured section markers (PLAN, NOTES, FINAL_SUMMARY)
       if (/^<!-- SECTION:(?:PLAN|NOTES|FINAL_SUMMARY):BEGIN -->$/.test(trimmedLine)) {
@@ -623,7 +642,9 @@ export class BacklogParser {
       if (trimmedLine.startsWith('## ') && !inStructuredBlock) {
         const sectionName = trimmedLine.substring(3).toLowerCase();
 
-        if (sectionName.includes('description')) {
+        if (sectionName.trim() === 'comments') {
+          currentSection = 'comments';
+        } else if (sectionName.includes('description')) {
           currentSection = 'description';
         } else if (sectionName.includes('acceptance criteria')) {
           currentSection = 'acceptance';
@@ -1196,6 +1217,8 @@ export class BacklogParser {
           if (fm.title) decision.title = String(fm.title);
           if (fm.date) decision.date = this.normalizeDateValue(fm.date);
           if (fm.status) decision.status = String(fm.status).toLowerCase() as DecisionStatus;
+          if (fm.updated_date) decision.updatedDate = this.normalizeDateValue(fm.updated_date);
+          if (fm.superseded_by) decision.supersededBy = String(fm.superseded_by);
         }
       } catch (error) {
         console.error(
@@ -1205,18 +1228,42 @@ export class BacklogParser {
       }
     }
 
-    // Parse body sections (Context, Decision, Consequences, Alternatives)
-    let currentSection = '';
-    const sections: Record<string, string[]> = {
+    // Parse body sections (Context, Decision, Consequences, Alternatives). Upstream v1.56+
+    // wraps each body in `<!-- SECTION:CONTEXT:BEGIN -->` ... `:END -->`; a marked body is just
+    // the text between its markers, and a `## ` line inside it is part of the text.
+    type DecisionSection = 'context' | 'decision' | 'consequences' | 'alternatives';
+    let currentSection: DecisionSection | '' = '';
+    let markedSection: DecisionSection | null = null;
+    const sections: Record<DecisionSection, string[]> = {
       context: [],
       decision: [],
       consequences: [],
       alternatives: [],
     };
+    const marked = new Set<DecisionSection>();
 
     for (let i = lineIndex; i < lines.length; i++) {
       const line = lines[i];
       const trimmedLine = line.trim();
+
+      if (markedSection) {
+        if (trimmedLine === `<!-- SECTION:${markedSection.toUpperCase()}:END -->`) {
+          markedSection = null;
+        } else {
+          sections[markedSection].push(line);
+        }
+        continue;
+      }
+      const begin = trimmedLine.match(
+        /^<!-- SECTION:(CONTEXT|DECISION|CONSEQUENCES|ALTERNATIVES):BEGIN -->$/
+      );
+      if (begin && currentSection && begin[1].toLowerCase() === currentSection) {
+        // Text between the heading and the marker is not part of a marked body
+        markedSection = currentSection;
+        marked.add(currentSection);
+        sections[currentSection] = [];
+        continue;
+      }
 
       // Extract title from first heading if not in frontmatter
       if (trimmedLine.startsWith('# ') && !decision.title) {
@@ -1240,7 +1287,8 @@ export class BacklogParser {
         continue;
       }
 
-      if (currentSection && sections[currentSection]) {
+      // After a marked body, the rest of its section is outside the body
+      if (currentSection && !marked.has(currentSection)) {
         sections[currentSection].push(line);
       }
     }

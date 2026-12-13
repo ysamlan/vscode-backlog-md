@@ -428,7 +428,8 @@ describe('decision dates', () => {
     await writer.updateDecision('DECISION-1', { status: 'accepted' }, parser);
     const written = fs.readFileSync(filePath, 'utf-8');
     expect(frontmatterLine(written, 'date')).toBe("'2026-02-10T12:00:00Z'");
-    expect(frontmatterKeys(written)).toEqual(['id', 'title', 'date', 'status']);
+    // The status changed, so updated_date is stamped (upstream v1.56+)
+    expect(frontmatterKeys(written)).toEqual(['id', 'title', 'date', 'status', 'updated_date']);
   });
 });
 
