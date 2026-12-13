@@ -4,7 +4,7 @@ title: Share one section scanner between the task parser and writer
 status: Done
 assignee: []
 created_date: '2026-12-13T16:33:00Z'
-updated_date: '2026-12-13T20:13:00Z'
+updated_date: '2026-12-13T20:24:00Z'
 labels: []
 dependencies:
   - TASK-167.5
@@ -73,6 +73,19 @@ Tests: `src/test/unit/sectionScanner.test.ts` has 12 scanner unit tests and 8 pa
 All 8 failed against main's parser and writer. The regression tests from TASK-167.5 are unchanged and pass.
 
 Round trips (AC #4): new no-op tests save every section with the text the parser read, for upstream's full task fixture (upstreamTaskFormat.test), its comments task and its decision (upstreamCommentsDecisions.test). Each file stays byte-for-byte the same. Checks: unit 1153 passed, lint and typecheck clean, CDP 12/12 passed. No webview changes, so Playwright and a visual proof don't apply.
+
+/simplify:
+- `sectionScanner` now exports `sectionText` and `preambleHeading`, and the parser, writer and tests use them in place of 4 copied slicers and 2 copied title lookups.
+- `findSection` applies each key's rule (decision keys: first heading, as upstream's getDecisionSections), so the decision parser no longer goes around it.
+- `findChecklistSectionRange` returns `sectionBodyRange`. The checklist toggle now scans only the body after the frontmatter, as the parser does, with a new test: a `## Acceptance Criteria` line inside a YAML block no longer captures the toggle.
+- Decision markers come from `sectionMarkers`.
+- Removed the unused `marked.endEnd`, the `BLOCK_MARKER_PATTERN` export, the `COMMENTS_*_MARKER` exports and a stray JSDoc line.
+
+Skipped as minor at real sizes (< 1 ms per save):
+- the per-line allocations in `htmlBlockStart` (moved code)
+- repeated scans of one body within updateTask
+
+Filed as follow-ups (outside this task): TASK-175 (milestone description edits delete the rest of the file) and TASK-176 (the toggle regex misses items the parser shows).
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

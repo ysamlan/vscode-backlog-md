@@ -10,14 +10,11 @@ import * as os from 'os';
 import * as path from 'path';
 import { BacklogWriter } from '../../core/BacklogWriter';
 import { BacklogParser } from '../../core/BacklogParser';
-import { findSection, scanSections, sectionBodyRange } from '../../core/sectionScanner';
+import { findSection, scanSections, sectionText } from '../../core/sectionScanner';
 
-/** The text scanSections gives a section, as the parser reads it. */
-function sectionText(body: string, key: Parameters<typeof findSection>[1]): string | undefined {
-  const section = findSection(scanSections(body), key);
-  if (!section) return undefined;
-  const range = sectionBodyRange(body, section);
-  return body.slice(range.start, range.end).trim();
+/** A section's text as the parser shows it: what sectionText finds, trimmed. */
+function shown(body: string, key: Parameters<typeof sectionText>[1]): string | undefined {
+  return sectionText(body, key)?.trim();
 }
 
 describe('scanSections', () => {
@@ -39,7 +36,7 @@ describe('scanSections', () => {
     expect(notes.key).toBe('implementationNotes');
     expect(notes.marked).toBeUndefined();
     // The foreign block is still opaque text of the section
-    expect(sectionText(body, 'implementationNotes')).toContain('Plan text.');
+    expect(shown(body, 'implementationNotes')).toContain('Plan text.');
   });
 
   it('attaches a block only when blank lines alone separate it from the heading', () => {
@@ -51,7 +48,7 @@ describe('scanSections', () => {
   it('accepts trailing whitespace on marker lines, but not indentation', () => {
     const trailing =
       '## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->  \nText.\n<!-- SECTION:DESCRIPTION:END -->\t\n';
-    expect(sectionText(trailing, 'description')).toBe('Text.');
+    expect(shown(trailing, 'description')).toBe('Text.');
     const indented =
       '## Description\n\n <!-- SECTION:DESCRIPTION:BEGIN -->\nText.\n <!-- SECTION:DESCRIPTION:END -->\n';
     expect(scanSections(indented)[0].marked).toBeUndefined();
@@ -68,10 +65,10 @@ describe('scanSections', () => {
   it('depth-counts nested markers of the same family, as upstream findSentinelBlocks', () => {
     const body =
       '## Implementation Notes\n\n<!-- SECTION:NOTES:BEGIN -->\nOuter.\n<!-- SECTION:NOTES:BEGIN -->\nInner.\n<!-- SECTION:NOTES:END -->\nAfter inner.\n<!-- SECTION:NOTES:END -->\n\n## Final Summary\n\nDone.\n';
-    expect(sectionText(body, 'implementationNotes')).toBe(
+    expect(shown(body, 'implementationNotes')).toBe(
       'Outer.\n<!-- SECTION:NOTES:BEGIN -->\nInner.\n<!-- SECTION:NOTES:END -->\nAfter inner.'
     );
-    expect(sectionText(body, 'finalSummary')).toBe('Done.');
+    expect(shown(body, 'finalSummary')).toBe('Done.');
   });
 
   it('reads a ## line inside a list item as list content, not a heading', () => {
@@ -79,7 +76,7 @@ describe('scanSections', () => {
       '## Description\n\n- Write the plan\n  ## Notes\n  inside the item\n\n1. Ordered\n   ## Summary\n\n## Final Summary\n\nDone.\n';
     const sections = scanSections(body);
     expect(sections.map((s) => s.key)).toEqual(['description', 'finalSummary']);
-    expect(sectionText(body, 'description')).toContain('  ## Notes\n  inside the item');
+    expect(shown(body, 'description')).toContain('  ## Notes\n  inside the item');
   });
 
   it('reads a ## line that ends the list (indented less than its content) as a heading', () => {
@@ -114,7 +111,7 @@ describe('scanSections', () => {
   it('prefers the first marked section of a key over an earlier legacy one', () => {
     const body =
       '## Description\n\nLegacy.\n\n## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\nMarked.\n<!-- SECTION:DESCRIPTION:END -->\n';
-    expect(sectionText(body, 'description')).toBe('Marked.');
+    expect(shown(body, 'description')).toBe('Marked.');
   });
 
   it('ignores markers and headings in a code fence', () => {
@@ -203,6 +200,17 @@ describe('the parser and writer read the same sections', () => {
     const written = fs.readFileSync(filePath, 'utf-8');
     expect(written).toContain('- [x] #1 Legacy criterion');
     expect(written).toContain('- [ ] #1 quoted criterion');
+  });
+
+  it('toggles in the body, past a heading-shaped line in the frontmatter', async () => {
+    const filePath = writeFile(
+      'tasks/task-9 - Sections.md',
+      FRONTMATTER.replace('---\n', '---\nnotes: |\n  ## Acceptance Criteria\n') +
+        '\n## Acceptance Criteria\n\n- [ ] #1 Real criterion\n'
+    );
+    await writer.toggleChecklistItem('TASK-9', 'acceptanceCriteria', 1, parser);
+
+    expect(fs.readFileSync(filePath, 'utf-8')).toContain('- [x] #1 Real criterion');
   });
 
   it('neither reads nor replaces a heading that only contains a section name', async () => {

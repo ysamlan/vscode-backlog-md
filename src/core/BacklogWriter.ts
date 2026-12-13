@@ -23,6 +23,7 @@ import {
   scanSections,
   sectionBodyRange,
   sectionMarkers,
+  sectionText,
   type SectionKey,
 } from './sectionScanner';
 
@@ -81,6 +82,11 @@ export class FileConflictError extends Error {
 
 /** Decision section titles, as upstream writes them. */
 const DECISION_SECTION_NAMES = ['Context', 'Decision', 'Consequences', 'Alternatives'] as const;
+
+/** The scanner's key for a decision section title. */
+function decisionKey(title: string): SectionKey {
+  return title.toLowerCase() as SectionKey;
+}
 
 /**
  * Where upstream's updateStructuredSections adds a missing section: the first anchor the body
@@ -1375,10 +1381,7 @@ export class BacklogWriter {
     body: string,
     sectionKey: 'description' | 'implementationPlan' | 'implementationNotes' | 'finalSummary'
   ): string {
-    const section = findSection(scanSections(body), sectionKey);
-    if (!section) return '';
-    const range = sectionBodyRange(body, section);
-    return sectionContent(body.slice(range.start, range.end));
+    return sectionContent(sectionText(body, sectionKey) ?? '');
   }
 
   /**
@@ -1529,8 +1532,14 @@ export class BacklogWriter {
       `${prefix}${check === ' ' ? 'x' : ' '}${suffix}`;
 
     // Scope the replace to the targeted section so that, e.g., toggling Acceptance
-    // Criteria #1 never flips Definition of Done #1 (both lists number from #1).
-    const range = this.findChecklistSectionRange(content, listType);
+    // Criteria #1 never flips Definition of Done #1 (both lists number from #1). The body is
+    // scanned alone, as the parser scans it; it is the end of the file.
+    const bodyStart = content.length - this.extractFrontmatter(content).body.length;
+    const bodyRange = this.findChecklistSectionRange(content.slice(bodyStart), listType);
+    const range = bodyRange && {
+      start: bodyStart + bodyRange.start,
+      end: bodyStart + bodyRange.end,
+    };
     const toggled = range
       ? content.slice(0, range.start) +
         content.slice(range.start, range.end).replace(regex, toggle) +
@@ -1616,9 +1625,7 @@ export class BacklogWriter {
     listType: 'acceptanceCriteria' | 'definitionOfDone'
   ): { start: number; end: number } | null {
     const section = findSection(scanSections(content), listType);
-    if (!section) return null;
-    if (section.marked) return { start: section.marked.beginEnd, end: section.marked.bodyEnd };
-    return { start: section.headingEnd, end: section.end };
+    return section ? sectionBodyRange(content, section) : null;
   }
 
   /**
@@ -2082,7 +2089,6 @@ export class BacklogWriter {
     return { id: decisionId.toUpperCase(), filePath };
   }
 
-  /** A decision section as upstream writes it: heading, then the body between markers. */
   /**
    * The decision's Context, Decision, Consequences and Alternatives sections: where each body
    * starts and ends, and whether it is marked (its BEGIN marker follows the heading and blank
@@ -2092,7 +2098,7 @@ export class BacklogWriter {
     body: string
   ): Array<{ name: string; bodyStart: number; bodyEnd: number; marked: boolean }> {
     return scanSections(body).flatMap((section) => {
-      const name = DECISION_SECTION_NAMES.find((n) => n.toLowerCase() === section.key);
+      const name = DECISION_SECTION_NAMES.find((n) => decisionKey(n) === section.key);
       if (!name) return [];
       const range = sectionBodyRange(body, section);
       return [{ name, bodyStart: range.start, bodyEnd: range.end, marked: !!section.marked }];
@@ -2120,12 +2126,10 @@ export class BacklogWriter {
     const edits: Array<{ start: number; end: number; text: string }> = [];
     let appended = '';
     for (const name of DECISION_SECTION_NAMES) {
-      const key = name.toUpperCase();
       const value = updates[name] === undefined ? undefined : normalizeToLF(updates[name]!);
       BacklogWriter.assertNoDecisionMarkerLines(value, name);
       const range = ranges.find((r) => r.name === name);
-      const begin = `<!-- SECTION:${key}:BEGIN -->`;
-      const end = `<!-- SECTION:${key}:END -->`;
+      const { begin, end } = sectionMarkers(decisionKey(name));
       if (!range) {
         if (value !== undefined) {
           appended += `## ${name}\n\n${begin}\n${terminated(value)}${end}\n\n`;
@@ -2181,9 +2185,8 @@ export class BacklogWriter {
   }
 
   private static decisionSectionBlock(title: string, text: string): string {
-    const key = title.toUpperCase();
-    const body = text ? `${text}\n` : '';
-    return `## ${title}\n\n<!-- SECTION:${key}:BEGIN -->\n${body}<!-- SECTION:${key}:END -->`;
+    const { begin, end } = sectionMarkers(decisionKey(title));
+    return `## ${title}\n\n${begin}\n${text ? `${text}\n` : ''}${end}`;
   }
 
   /**

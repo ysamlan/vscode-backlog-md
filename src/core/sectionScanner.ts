@@ -28,7 +28,7 @@
  * AC, DOD, COMMENTS or COMMENT, as upstream's tokenizeKnownSentinels. Group 1 is the block
  * name, group 2 BEGIN or END. Test it against the line with trailing whitespace trimmed.
  */
-export const BLOCK_MARKER_PATTERN =
+const BLOCK_MARKER_PATTERN =
   /^<!-- (SECTION:[A-Z][A-Z0-9_]*|COMMENTS|COMMENT|AC|DOD):(BEGIN|END) -->$/;
 
 const FENCE_OPENING = /^(`{3,}|~{3,})(.*)$/;
@@ -220,9 +220,9 @@ export interface BodySection {
   /**
    * The section's marked body, when its own BEGIN marker follows the heading and blank lines
    * only, with a matching END: `beginEnd` is just past the BEGIN marker's text, `bodyStart` the
-   * line after it, `bodyEnd` the END line's offset and `endEnd` just past the END marker.
+   * line after it and `bodyEnd` the END line's offset.
    */
-  marked?: { beginEnd: number; bodyStart: number; bodyEnd: number; endEnd: number };
+  marked?: { beginEnd: number; bodyStart: number; bodyEnd: number };
 }
 
 /**
@@ -268,9 +268,8 @@ export function scanSections(body: string): BodySection[] {
       if (owner?.key && SECTION_DEFINITIONS[owner.key].family === marker[1]) {
         owner.marked = {
           beginEnd: offset + text.length,
-          bodyStart: Math.min(offset + line.length + 1, body.length),
+          bodyStart: offset + line.length + 1,
           bodyEnd: endOffset,
-          endEnd: endOffset + lines[endLine].trimEnd().length,
         };
       }
       awaitingMarker = undefined;
@@ -299,15 +298,25 @@ export function scanSections(body: string): BodySection[] {
   return sections;
 }
 
+const DECISION_KEYS: ReadonlySet<SectionKey> = new Set([
+  'context',
+  'decision',
+  'consequences',
+  'alternatives',
+]);
+
 /**
- * The section of a key that reads and edits use: the first with a marked body, else the first
- * heading, as upstream's extractStructuredSection prefers a sentinel block to a legacy heading.
+ * The section of a key that reads and edits use. A task section: the first with a marked body,
+ * else the first heading, as upstream's extractStructuredSection prefers a sentinel block to a
+ * legacy heading. A decision section: the first heading, as upstream's getDecisionSections
+ * (its writer refuses a decision with two).
  */
 export function findSection(
   sections: readonly BodySection[],
   key: SectionKey
 ): BodySection | undefined {
   const named = sections.filter((section) => section.key === key);
+  if (DECISION_KEYS.has(key)) return named[0];
   return named.find((section) => section.marked) ?? named[0];
 }
 
@@ -321,4 +330,34 @@ export function sectionBodyRange(
 ): { start: number; end: number } {
   if (section.marked) return { start: section.marked.bodyStart, end: section.marked.bodyEnd };
   return { start: Math.min(section.headingEnd + 1, body.length), end: section.end };
+}
+
+/**
+ * The text of the section reads and edits use for `key`, as written (untrimmed), or undefined
+ * when the body has none. Pass `sections` when the body is already scanned.
+ */
+export function sectionText(
+  body: string,
+  key: SectionKey,
+  sections: readonly BodySection[] = scanSections(body)
+): string | undefined {
+  const section = findSection(sections, key);
+  if (!section) return undefined;
+  const range = sectionBodyRange(body, section);
+  return body.slice(range.start, range.end);
+}
+
+/**
+ * The first line before any section that is a `# ` heading, trimmed: a task's or decision's
+ * title when its frontmatter has none.
+ */
+export function preambleHeading(
+  body: string,
+  sections: readonly BodySection[]
+): string | undefined {
+  return body
+    .slice(0, sections[0]?.start ?? body.length)
+    .split('\n')
+    .map((line) => line.trim())
+    .find((line) => /^#\s+/.test(line));
 }

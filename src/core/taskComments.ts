@@ -20,8 +20,6 @@ import type { TaskComment } from './types';
  * wrap each comment in `<!-- COMMENT:BEGIN -->` / `<!-- COMMENT:END -->` instead, with the
  * body after the first blank line; both are read.
  */
-export const COMMENTS_BEGIN_MARKER = '<!-- COMMENTS:BEGIN -->';
-export const COMMENTS_END_MARKER = '<!-- COMMENTS:END -->';
 const COMMENT_BEGIN_MARKER = '<!-- COMMENT:BEGIN -->';
 const COMMENT_DELIMITER = '---';
 

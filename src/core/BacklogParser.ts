@@ -26,7 +26,13 @@ import {
 } from './priorityConfig';
 import { FRONTMATTER_SCHEMA } from './frontmatterSchema';
 import { parseCommentsSection } from './taskComments';
-import { findSection, scanSections, sectionBodyRange, type SectionKey } from './sectionScanner';
+import {
+  findSection,
+  preambleHeading,
+  scanSections,
+  sectionText,
+  type SectionKey,
+} from './sectionScanner';
 
 /**
  * Raw frontmatter structure from YAML parsing
@@ -607,12 +613,7 @@ export class BacklogParser {
     // Sections, found by the scan the writer uses too, so an edit replaces what is shown
     const body = lines.slice(lineIndex).join('\n');
     const sections = scanSections(body);
-    const text = (key: SectionKey): string | undefined => {
-      const section = findSection(sections, key);
-      if (!section) return undefined;
-      const range = sectionBodyRange(body, section);
-      return body.slice(range.start, range.end).trim() || undefined;
-    };
+    const text = (key: SectionKey) => sectionText(body, key, sections)?.trim() || undefined;
     const checklist = (key: SectionKey): ChecklistItem[] => {
       const items: ChecklistItem[] = [];
       for (const line of (text(key) ?? '').split('\n')) {
@@ -624,9 +625,7 @@ export class BacklogParser {
 
     // Title from a `# ` heading before the first section, when frontmatter has none
     if (!task.title) {
-      const preamble = body.slice(0, sections[0]?.start ?? body.length).split('\n');
-      const heading = preamble.find((line) => /^#\s+/.test(line.trim()));
-      const titleMatch = heading?.trim().match(/^#\s+(?:TASK-\d+\s*-\s*)?(.+)$/i);
+      const titleMatch = preambleHeading(body, sections)?.match(/^#\s+(?:TASK-\d+\s*-\s*)?(.+)$/i);
       if (titleMatch) task.title = titleMatch[1].trim();
     }
 
@@ -1155,24 +1154,16 @@ export class BacklogParser {
     // Upstream v1.56+ wraps each body in `<!-- SECTION:CONTEXT:BEGIN -->` ... `:END -->`.
     const body = lines.slice(lineIndex).join('\n');
     const sections = scanSections(body);
-    // Trimmed, as upstream's getDecisionSections reads them; the first of a title counts
-    const text = (key: SectionKey): string | undefined => {
-      const section = sections.find((s) => s.key === key);
-      if (!section) return undefined;
-      const range = sectionBodyRange(body, section);
-      return body.slice(range.start, range.end).trim() || undefined;
-    };
+    // Trimmed, as upstream's getDecisionSections reads them
+    const text = (key: SectionKey) => sectionText(body, key, sections)?.trim() || undefined;
     decision.context = text('context');
     decision.decision = text('decision');
     decision.consequences = text('consequences');
     decision.alternatives = text('alternatives');
 
     // Title from a `# ` heading before the first section, when frontmatter has none
-    if (!decision.title) {
-      const preamble = body.slice(0, sections[0]?.start ?? body.length).split('\n');
-      const heading = preamble.find((line) => /^#\s+/.test(line.trim()));
-      if (heading) decision.title = heading.trim().replace(/^#\s+/, '');
-    }
+    const heading = decision.title ? undefined : preambleHeading(body, sections);
+    if (heading) decision.title = heading.replace(/^#\s+/, '');
 
     // Fall back to filename-based title
     if (!decision.title) {
