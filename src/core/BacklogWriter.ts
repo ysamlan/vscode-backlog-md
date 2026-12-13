@@ -128,14 +128,12 @@ function removeLinksTo(frontmatter: FrontmatterData, taskId: string, holderId: s
   return changed;
 }
 
-/** Whether `value` contains itself (a recursive YAML alias), so it cannot be written out in full. */
-function containsCycle(value: unknown, ancestors = new Set<unknown>()): boolean {
-  if (value === null || typeof value !== 'object') return false;
-  if (ancestors.has(value)) return true;
-  ancestors.add(value);
-  const found = Object.values(value).some((child) => containsCycle(child, ancestors));
-  ancestors.delete(value);
-  return found;
+/** A checklist's items, as upstream's model holds them: whether checked, and the text. */
+function checklistItems(text: string): Array<[boolean, string]> {
+  return [...text.matchAll(/^- \[([ xX])\]\s*(?:#\d+\s+)?(.*)$/gm)].map((match) => [
+    match[1] !== ' ',
+    match[2].trim(),
+  ]);
 }
 
 /** A list field's value as the parser reads it: trimmed non-empty strings, a scalar as one item. */
@@ -192,9 +190,7 @@ const YAML_ENGINE = {
     yaml: {
       // Only stringify is used: the writer reads frontmatter with js-yaml directly.
       parse: (source: string) => yaml.load(source) as object,
-      // A value shared through YAML aliases is written out in full rather than as an anchor
-      // the parser's @-quoting could break; only a value that contains itself keeps one.
-      stringify: (data: object) => yaml.dump(data, { noRefs: !containsCycle(data) }),
+      stringify: (data: object) => yaml.dump(data),
     },
   },
 };
@@ -860,61 +856,34 @@ export class BacklogWriter {
       frontmatter.ordinal = updates.ordinal;
     }
 
-    // Handle body updates (description, AC, DoD are stored in body, not frontmatter)
+    // Handle body updates (description, AC, DoD are stored in body, not frontmatter).
+    // Saving a section with what it already holds leaves the body as written, so it is not
+    // counted as an edit: empty text for an empty or absent section (an editor opened and
+    // closed), or a checklist with the same items.
     let updatedBody = body;
-    // A section saved with the text it already has (an editor opened and closed, even on an
-    // empty or absent section) is left as written, so it is not counted as an edit
-    const sectionChanged = (next: string, current: string | undefined) =>
-      next.trim() !== (current ?? '').trim();
     if (
       updates.description !== undefined &&
-      sectionChanged(updates.description, task.description)
+      !(updates.description.trim() === '' && this.sectionIsEmpty(body, 'description'))
     ) {
       updatedBody = this.updateDescriptionInBody(updatedBody, updates.description);
     }
-    if ((updates as Record<string, unknown>).acceptanceCriteria !== undefined) {
-      updatedBody = this.updateChecklistInBody(
-        updatedBody,
-        'acceptanceCriteria',
-        String((updates as Record<string, unknown>).acceptanceCriteria)
-      );
+    for (const listType of ['acceptanceCriteria', 'definitionOfDone'] as const) {
+      const content = (updates as Record<string, unknown>)[listType];
+      if (content === undefined) continue;
+      const range = this.findChecklistSectionRange(updatedBody, listType);
+      const current = range ? updatedBody.slice(range.start, range.end) : '';
+      if (isDeepStrictEqual(checklistItems(String(content)), checklistItems(current))) continue;
+      updatedBody = this.updateChecklistInBody(updatedBody, listType, String(content));
     }
-    if ((updates as Record<string, unknown>).definitionOfDone !== undefined) {
-      updatedBody = this.updateChecklistInBody(
-        updatedBody,
-        'definitionOfDone',
-        String((updates as Record<string, unknown>).definitionOfDone)
-      );
-    }
-    if (
-      updates.implementationPlan !== undefined &&
-      sectionChanged(updates.implementationPlan, task.implementationPlan)
-    ) {
-      updatedBody = this.updateStructuredSectionInBody(
-        updatedBody,
-        'implementationPlan',
-        updates.implementationPlan
-      );
-    }
-    if (
-      updates.implementationNotes !== undefined &&
-      sectionChanged(updates.implementationNotes, task.implementationNotes)
-    ) {
-      updatedBody = this.updateStructuredSectionInBody(
-        updatedBody,
-        'implementationNotes',
-        updates.implementationNotes
-      );
-    }
-    if (
-      updates.finalSummary !== undefined &&
-      sectionChanged(updates.finalSummary, task.finalSummary)
-    ) {
-      updatedBody = this.updateStructuredSectionInBody(
-        updatedBody,
-        'finalSummary',
-        updates.finalSummary
-      );
+    for (const sectionKey of [
+      'implementationPlan',
+      'implementationNotes',
+      'finalSummary',
+    ] as const) {
+      const content = updates[sectionKey];
+      if (content === undefined) continue;
+      if (content.trim() === '' && this.sectionIsEmpty(body, sectionKey)) continue;
+      updatedBody = this.updateStructuredSectionInBody(updatedBody, sectionKey, content);
     }
 
     // As upstream (v1.48+), updated_date marks real edits: a reorder that only moves the
@@ -1337,6 +1306,30 @@ export class BacklogWriter {
       .toLowerCase()
       .slice(0, 50);
     return sanitized || 'milestone';
+  }
+
+  /**
+   * Whether a text section holds nothing: absent, or only whitespace between its markers (or,
+   * without markers, between its heading and the next heading).
+   */
+  private sectionIsEmpty(
+    body: string,
+    sectionKey: 'description' | 'implementationPlan' | 'implementationNotes' | 'finalSummary'
+  ): boolean {
+    const { markerId, headerVariants } =
+      sectionKey === 'description'
+        ? { markerId: 'DESCRIPTION', headerVariants: /^## Description\s*$/m }
+        : BacklogWriter.STRUCTURED_SECTIONS[sectionKey];
+    const begin = `<!-- SECTION:${markerId}:BEGIN -->`;
+    const beginIndex = body.indexOf(begin);
+    const endIndex = body.indexOf(`<!-- SECTION:${markerId}:END -->`);
+    if (beginIndex !== -1 && endIndex > beginIndex) {
+      return body.slice(beginIndex + begin.length, endIndex).trim() === '';
+    }
+    const header = body.match(headerVariants);
+    if (!header || header.index === undefined) return true;
+    const afterHeader = body.slice(header.index + header[0].length);
+    return afterHeader.slice(0, afterHeader.match(/^## /m)?.index).trim() === '';
   }
 
   /**
@@ -1873,7 +1866,9 @@ export class BacklogWriter {
       if (!(key in frontmatter)) continue;
       const value = frontmatter[key];
       if (shouldSkip(key, value)) continue;
-      result[key] = value;
+      // An owned list gets its own copy: one shared through a YAML alias would otherwise be
+      // written as an anchor (`assignee: &ref_0`), which the parser's @-quoting breaks
+      result[key] = Array.isArray(value) ? [...value] : value;
     }
     for (const key of Object.keys(frontmatter)) {
       if (order.includes(key)) continue;

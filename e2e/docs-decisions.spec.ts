@@ -312,9 +312,14 @@ test.describe('Decisions List View', () => {
     });
     await page.waitForTimeout(100);
 
-    await expect(page.locator('[data-testid="decision-item-decision-1"]')).toContainText(
-      '2024-01-10'
+    // Shown as a local date (a day stays that day in every timezone), with the stored value
+    // kept in the title
+    const expected = await page.evaluate(() =>
+      new Date(Date.UTC(2024, 0, 10)).toLocaleDateString(undefined, { timeZone: 'UTC' })
     );
+    const date = page.locator('[data-testid="decision-item-decision-1"] time.date-text');
+    await expect(date).toHaveText(expected);
+    await expect(date).toHaveAttribute('title', '2024-01-10');
   });
 
   test('clicking a decision sends openDecision message', async ({ page }) => {

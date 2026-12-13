@@ -761,3 +761,44 @@ describe('local Codex review follow-ups, round 5', () => {
     expect(written).toContain('- [x] #1 First');
   });
 });
+
+describe('local Codex review follow-ups, round 6', () => {
+  const header =
+    "---\nid: TASK-1\ntitle: Sections\nstatus: To Do\ncreated_date: '2026-01-15T09:00:00Z'\nupdated_date: '2026-01-16T09:00:00Z'\n---\n";
+
+  it('saves a shortened description even when the old one held a ## heading', async () => {
+    const filePath = writeFile(
+      'tasks/task-1 - Sections.md',
+      `${header}\n## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\nIntro\n\n## Details\nOld text\n<!-- SECTION:DESCRIPTION:END -->\n`
+    );
+    await writer.updateTask('TASK-1', { description: 'Intro' }, parser);
+    const written = fs.readFileSync(filePath, 'utf-8');
+    expect(written).not.toContain('Old text');
+    expect(written).toContain(
+      '<!-- SECTION:DESCRIPTION:BEGIN -->\nIntro\n<!-- SECTION:DESCRIPTION:END -->'
+    );
+  });
+
+  it('leaves the file alone when a checklist is saved with the same items', async () => {
+    const content = `${header}\n## Acceptance Criteria\n<!-- AC:BEGIN -->\n\n- [ ] #1 First\n- [x] #2 Second\n<!-- AC:END -->\n`;
+    const filePath = writeFile('tasks/task-1 - Sections.md', content);
+    await writer.updateTask(
+      'TASK-1',
+      { acceptanceCriteria: '- [ ] #1 First\n- [x] #2 Second' } as never,
+      parser
+    );
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(content);
+  });
+
+  it('writes shared metadata with its anchors, and owned lists in full', async () => {
+    const filePath = writeFile(
+      'tasks/task-1 - Shared.md',
+      '---\nid: TASK-1\ntitle: Shared\nstatus: To Do\nbase: &b {x: 1}\ncopy: *b\nextra: &d {assignee: [bob]}\n<<: *d\n---\n'
+    );
+    await writer.updateTask('TASK-1', { status: 'Done' }, parser);
+    const written = fs.readFileSync(filePath, 'utf-8');
+    expect(written).toMatch(/^base: &\w+\n/m);
+    expect(written).toMatch(/^copy: \*\w+$/m);
+    expect(written).toMatch(/^assignee:\n {2}- bob$/m);
+  });
+});
