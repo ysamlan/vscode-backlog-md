@@ -4,7 +4,7 @@ title: Share one section scanner between the task parser and writer
 status: Done
 assignee: []
 created_date: '2026-12-13T16:33:00Z'
-updated_date: '2026-12-13T21:11:00Z'
+updated_date: '2026-12-13T21:15:00Z'
 labels: []
 dependencies:
   - TASK-167.5
@@ -107,6 +107,13 @@ Local Codex pass 8: 4 findings, 3 fixed, 1 declined.
 - Known approximations are documented in the module header: blockquote containers and tabs inside list items are not modeled, and setext headings are never sections, since upstream's task parser reads only `## `.
 - Declined (P2): a PLAN:BEGIN quoted in Description and a PLAN:END quoted in Final Summary mask the AC markers between them. Upstream's resolveChecklistSentinels masks over the whole body the same way, so the CLI reads that checklist as unmarked too. Edits stay safe: an item edit is refused by the marker check and changes nothing.
 - sectionScanner.test has 66 tests; unit 1199 passed; lint and typecheck clean.
+
+Local Codex pass 9: 3 findings fixed.
+- Checklist markers pair strictly, as upstream's resolveChecklistSentinels does. A repeated BEGIN, a stray END or an unclosed BEGIN makes them all ambiguous, so the section reads as unmarked, an item edit is refused, and a toggle stays inside the AC section.
+- A list continuation line is classified relative to its item's column, so an indented `### ` subheading in an item ends the item's paragraph (checked against mdast).
+- `withoutForeignBlocks` joins the kept slices in one pass: 8,000 masked blocks take 7 ms (Codex measured 280 ms before).
+- Fuzz against mdast: 14 differences per 20,000 random bodies, 5 per 50,000 without blockquotes.
+- sectionScanner.test has 68 tests; unit 1201 passed; lint and typecheck clean.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

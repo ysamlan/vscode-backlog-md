@@ -337,6 +337,11 @@ describe('scanSections', () => {
       '## Context\n\n<pre>\n</script>\n\n## Decision\n\nend\n',
       ['Context', 'Decision'],
     ],
+    [
+      'a paragraph after an item holding an indented subheading',
+      '## Context\n\n- item\n    ### Example\nOutside the list.\n\n  ## Decision\n\nKept.\n',
+      ['Context', 'Decision'],
+    ],
   ])('finds the headings mdast finds: %s', (_name, body, titles) => {
     expect(scanSections(body).map((s) => s.title)).toEqual(titles);
   });
@@ -592,6 +597,22 @@ describe('the parser and writer read the same sections', () => {
       )
     ).rejects.toThrow('reserved marker line "<!-- SECTION:DESCRIPTION:END -->"');
     expect(fs.readFileSync(filePath, 'utf-8')).toBe(content);
+  });
+
+  it('treats repeated checklist BEGIN markers as ambiguous, as upstream does', async () => {
+    const content = `${FRONTMATTER}\n## Acceptance Criteria\n\n<!-- AC:BEGIN -->\n<!-- AC:BEGIN -->\n- [ ] #1 One\n<!-- AC:END -->\n\n## Implementation Notes\n\n- [ ] #1 Note\n<!-- AC:END -->\n`;
+    const filePath = writeFile('tasks/task-9 - Sections.md', content);
+    const body = content.slice(FRONTMATTER.length);
+    expect(scanSections(body).map((s) => [s.key, !!s.marked])).toEqual([
+      ['acceptanceCriteria', false],
+      ['implementationNotes', false],
+    ]);
+
+    await expect(
+      writer.updateTask('TASK-9', { acceptanceCriteria: '- [x] #1 One' } as never, parser)
+    ).rejects.toThrow('reserved marker line');
+    await writer.toggleChecklistItem('TASK-9', 'acceptanceCriteria', 1, parser);
+    expect(fs.readFileSync(filePath, 'utf-8')).toContain('- [ ] #1 Note');
   });
 
   it('reads a CRLF legacy section without a leading blank line', async () => {

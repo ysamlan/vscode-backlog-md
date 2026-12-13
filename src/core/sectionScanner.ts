@@ -257,7 +257,9 @@ function createFenceTracker(): FenceTracker {
     paragraph = paragraphText && htmlBlock === undefined && !HTML_BLOCK_OPENING.test(line);
     // Paragraph text only: an item's indented code (`-     code`, or four spaces past its
     // column), heading or HTML is not continued lazily
-    const content = item ? line.slice(item[0].length) : line;
+    const content = item
+      ? line.slice(item[0].length)
+      : line.slice(Math.min(indent, containers[containers.length - 1] ?? 0));
     const indentedCode = item
       ? item[0].length - item[1].length - item[2].length > 4
       : !afterParagraph && indent - (containers[containers.length - 1] ?? 0) >= 4;
@@ -447,9 +449,33 @@ function blockEnds(lines: readonly string[]): {
       return marker?.[1] === family && !hidden ? marker : null;
     });
     for (const [begin] of pairs) if (markers[begin]?.[1] === family) ends.delete(begin);
-    for (const [begin, end] of familyPairs(own)) ends.set(begin, end);
+    for (const [begin, end] of checklistPairs(own)) ends.set(begin, end);
   }
   return { markers, ends };
+}
+
+/**
+ * A checklist family's BEGIN/END pairs as upstream's resolveChecklistSentinels takes them:
+ * strictly alternating. A second BEGIN before the END, an END with no BEGIN, or a BEGIN left
+ * open makes every one of them ambiguous, and none pairs: the section reads as unmarked, and
+ * an edit that would keep its stray markers is refused (replaceSectionText).
+ */
+function checklistPairs(markers: ReadonlyArray<RegExpMatchArray | null>): Map<number, number> {
+  const pairs = new Map<number, number>();
+  let open: number | undefined;
+  for (let i = 0; i < markers.length; i++) {
+    const kind = markers[i]?.[2];
+    if (kind === undefined) continue;
+    if (kind === 'BEGIN') {
+      if (open !== undefined) return new Map();
+      open = i;
+    } else {
+      if (open === undefined) return new Map();
+      pairs.set(open, i);
+      open = undefined;
+    }
+  }
+  return open === undefined ? pairs : new Map();
 }
 
 /** Checklist sections, whose editor shows only the items: see scanBody. */
@@ -632,11 +658,14 @@ export function sectionContent(text: string): string {
 
 /** A section's text without other families' blocks in it (see foreignBlockRanges). */
 export function withoutForeignBlocks(text: string, key: SectionKey): string {
-  let result = text;
-  for (const range of foreignBlockRanges(text, key).reverse()) {
-    result = result.slice(0, range.start) + result.slice(range.end);
+  const kept: string[] = [];
+  let from = 0;
+  for (const range of foreignBlockRanges(text, key)) {
+    kept.push(text.slice(from, range.start));
+    from = range.end;
   }
-  return result;
+  kept.push(text.slice(from));
+  return kept.join('');
 }
 
 /**
