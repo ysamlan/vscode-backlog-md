@@ -600,7 +600,7 @@ export class BacklogParser {
       const trimmedLine = line.trim();
 
       if (commentLines) {
-        if (trimmedLine === COMMENTS_END_MARKER) {
+        if (line.trimEnd() === COMMENTS_END_MARKER) {
           const comments = parseCommentsSection(commentLines.join('\n'));
           if (comments.length > 0) task.comments = comments;
           commentLines = null;
@@ -609,7 +609,7 @@ export class BacklogParser {
         }
         continue;
       }
-      if (currentSection === 'comments' && trimmedLine === COMMENTS_BEGIN_MARKER) {
+      if (currentSection === 'comments' && line.trimEnd() === COMMENTS_BEGIN_MARKER) {
         commentLines = [];
         continue;
       }
@@ -1250,7 +1250,8 @@ export class BacklogParser {
       const line = lines[i];
       const trimmedLine = line.trim();
 
-      const marker = currentSection ? trimmedLine.match(BLOCK_MARKER_PATTERN) : null;
+      // A marker is a whole unindented line, as upstream: an indented one is an example
+      const marker = currentSection ? line.trimEnd().match(BLOCK_MARKER_PATTERN) : null;
       const ownMarker = marker?.[1] === `SECTION:${currentSection.toUpperCase()}`;
       if (inMarkedBody) {
         if (ownMarker && marker?.[2] === 'END') {
