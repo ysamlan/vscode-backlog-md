@@ -152,18 +152,21 @@ function checklistItems(text: string): Array<[number, boolean, string]> {
 }
 
 /**
- * Give every `assignee` list, at any depth, its own copy. A list shared through a YAML alias
- * would be written with an anchor (`assignee: &ref_0`), and both parsers' @-quoting of
- * assignee lines turns that into invalid YAML.
+ * Give every `assignee` and `reporter` list, at any depth, its own copy. A list shared
+ * through a YAML alias would be written with an anchor (`assignee: &ref_0`), and both
+ * parsers' @-quoting of those lines turns that into invalid YAML.
  */
-function unshareAssigneeLists(value: unknown, seen = new Set<unknown>()): void {
+function unshareQuotedLists(value: unknown, seen = new Set<unknown>()): void {
   if (value === null || typeof value !== 'object' || seen.has(value)) return;
   seen.add(value);
   const record = value as Record<string, unknown>;
-  if (!Array.isArray(value) && Array.isArray(record.assignee)) {
-    record.assignee = [...record.assignee];
+  if (!Array.isArray(value)) {
+    for (const key of ['assignee', 'reporter']) {
+      const list = record[key];
+      if (Array.isArray(list)) record[key] = [...list];
+    }
   }
-  Object.values(record).forEach((child) => unshareAssigneeLists(child, seen));
+  Object.values(record).forEach((child) => unshareQuotedLists(child, seen));
 }
 
 /** A list field's value as the parser reads it: trimmed non-empty strings, a scalar as one item. */
@@ -1906,7 +1909,7 @@ export class BacklogWriter {
       if (shouldSkip(key, value)) continue;
       result[key] = value;
     }
-    unshareAssigneeLists(result);
+    unshareQuotedLists(result);
     for (const key of BacklogWriter.FORMAT[kind].timestamps) {
       if (typeof result[key] === 'string') {
         result[key] = normalizeStoredTimestamp(result[key] as string);

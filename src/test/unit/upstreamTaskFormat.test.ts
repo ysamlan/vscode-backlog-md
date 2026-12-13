@@ -949,3 +949,24 @@ describe('local Codex review follow-ups, round 12', () => {
     expect(task?.onStatusChange).toBe('echo "https://example.com"');
   });
 });
+
+describe('local Codex review follow-ups, round 14', () => {
+  it('reads a task whose assignee line holds only a comment ahead of its block list', async () => {
+    writeFile(
+      'tasks/task-1 - Comment.md',
+      "---\nid: TASK-1\ntitle: Comment\nstatus: To Do\nassignee: # owner\n  - '@bob'\nonStatusChange: ./notify.sh\n---\n"
+    );
+    const task = await parser.getTask('TASK-1');
+    expect(task?.assignee).toEqual(['@bob']);
+    expect(task?.onStatusChange).toBe('./notify.sh');
+  });
+
+  it('writes a shared reporter list in full, without an anchor', async () => {
+    const filePath = writeFile(
+      'tasks/task-1 - Reporter.md',
+      '---\nid: TASK-1\ntitle: Reporter\nstatus: To Do\nbase: &details {reporter: [alice, bob]}\nmetadata: {<<: *details}\n---\n'
+    );
+    await writer.updateTask('TASK-1', { status: 'Done' }, parser);
+    expect(fs.readFileSync(filePath, 'utf-8')).not.toMatch(/(?:assignee|reporter): [&*]/);
+  });
+});

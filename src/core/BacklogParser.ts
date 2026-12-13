@@ -92,9 +92,10 @@ function preprocessFrontmatter(raw: string): string {
         return `${prefix}[${normalized.join(', ')}]${comment}`;
       }
 
-      // Bare scalar — quote if not already quoted, not a block indicator, and not a YAML
-      // anchor or alias (`&ref_0`, `*ref_0`), which quoting would turn into a plain string
-      if (value && !/^['"&*-]/.test(value)) {
+      // Bare scalar — quote if not already quoted, not a block indicator, and not YAML syntax
+      // quoting would turn into a plain string: an anchor or alias (`&ref_0`, `*ref_0`), or a
+      // comment ahead of a block list (`assignee: # owner`)
+      if (value && !/^['"&*#-]/.test(value)) {
         return `${prefix}"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
       }
       return line;
