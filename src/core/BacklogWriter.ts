@@ -18,7 +18,13 @@ import { ARCHIVED_TASK_FOLDERS, BacklogParser, CHECKLIST_ITEM_PATTERN } from './
 import { formatUtcTimestamp, normalizeDueDate, normalizeStoredTimestamp } from './utcTimestamp';
 import { FRONTMATTER_SCHEMA, REWRITE_SCHEMA, untagOwnedTimestamps } from './frontmatterSchema';
 import { isDeepStrictEqual } from 'util';
-import { BLOCK_MARKER_PATTERN, createFenceTracker, hasEndMarker } from './taskComments';
+import {
+  findSection,
+  scanSections,
+  sectionBodyRange,
+  sectionMarkers,
+  type SectionKey,
+} from './sectionScanner';
 
 /**
  * Compute an MD5 hash of file content for conflict detection
@@ -73,33 +79,23 @@ export class FileConflictError extends Error {
   }
 }
 
-/**
- * Folders whose task files reserve a task ID: the board plus every archived task folder.
- * Upstream Backlog.md (v1.54+) never reuses the ID of an archived task. Drafts have their
- * own DRAFT-N namespace, so archive/drafts/ is not included.
- */
-/** Body section titles, as headings name them (upstream's title matching). */
+/** Decision section titles, as upstream writes them. */
 const DECISION_SECTION_NAMES = ['Context', 'Decision', 'Consequences', 'Alternatives'] as const;
-
-const SECTION_TITLES = {
-  description: /^description$/i,
-  acceptanceCriteria: /^acceptance criteria$/i,
-  definitionOfDone: /^definition of done$/i,
-  implementationPlan: /^(?:implementation )?plan$/i,
-  implementationNotes: /^(?:implementation )?notes$/i,
-  comments: /^comments$/i,
-  finalSummary: /^(?:final )?summary$/i,
-};
 
 /**
  * Where upstream's updateStructuredSections adds a missing section: the first anchor the body
  * has wins; with none, the section goes at `fallback`.
  */
 interface SectionPlacement {
-  anchors: Array<['after' | 'before', RegExp]>;
+  anchors: Array<['after' | 'before', SectionKey]>;
   fallback: 'start' | 'end';
 }
 
+/**
+ * Folders whose task files reserve a task ID: the board plus every archived task folder.
+ * Upstream Backlog.md (v1.54+) never reuses the ID of an archived task. Drafts have their
+ * own DRAFT-N namespace, so archive/drafts/ is not included.
+ */
 const TASK_ID_FOLDERS = [
   'tasks',
   ...ARCHIVED_TASK_FOLDERS.filter((folder) => folder !== 'archive/drafts'),
@@ -1372,145 +1368,108 @@ export class BacklogWriter {
   }
 
   /**
-   * A text section's sectionContent: everything between its markers, or, without markers,
-   * from its heading to the next heading (the range the update helpers replace); '' when the
-   * section is absent.
+   * A text section's sectionContent: what the parser shows for it (between its markers, or,
+   * without markers, from its heading to the next heading); '' when the section is absent.
    */
   private sectionText(
     body: string,
     sectionKey: 'description' | 'implementationPlan' | 'implementationNotes' | 'finalSummary'
   ): string {
-    const markerId =
-      sectionKey === 'description'
-        ? 'DESCRIPTION'
-        : BacklogWriter.STRUCTURED_SECTIONS[sectionKey].markerId;
-    const begin = `<!-- SECTION:${markerId}:BEGIN -->`;
-    const beginIndex = body.indexOf(begin);
-    const endIndex = body.indexOf(`<!-- SECTION:${markerId}:END -->`);
-    if (beginIndex !== -1 && endIndex > beginIndex) {
-      return sectionContent(body.slice(beginIndex + begin.length, endIndex));
-    }
-    // The same range the update's tier 2 replaces
-    const section = BacklogWriter.findSection(
-      body,
-      sectionKey === 'description'
-        ? SECTION_TITLES.description
-        : BacklogWriter.STRUCTURED_SECTIONS[sectionKey].heading
-    );
-    return section ? sectionContent(body.slice(section.headingEnd, section.end)) : '';
+    const section = findSection(scanSections(body), sectionKey);
+    if (!section) return '';
+    const range = sectionBodyRange(body, section);
+    return sectionContent(body.slice(range.start, range.end));
   }
 
   /**
-   * Update description content in the markdown body
+   * Put new text in the section the parser reads for `key` (the same scan finds it): between
+   * its markers when it has them; in place of a legacy section's text, adding markers (after
+   * `legacyGap`); or, with no such section, a new one made by `create` from the marked text.
    */
-  private updateDescriptionInBody(body: string, newDescription: string): string {
-    const beginMarker = '<!-- SECTION:DESCRIPTION:BEGIN -->';
-    const endMarker = '<!-- SECTION:DESCRIPTION:END -->';
-
-    const beginIndex = body.indexOf(beginMarker);
-    const endIndex = body.indexOf(endMarker);
-
-    if (beginIndex !== -1 && endIndex !== -1 && endIndex > beginIndex) {
-      // Replace content between markers
-      const before = body.substring(0, beginIndex + beginMarker.length);
-      const after = body.substring(endIndex);
-      return `${before}\n${newDescription}\n${after}`;
+  private static replaceSectionText(
+    body: string,
+    key: SectionKey,
+    text: string,
+    legacyGap: string,
+    create: (markedText: string) => string
+  ): string {
+    const section = findSection(scanSections(body), key);
+    const { begin, end } = sectionMarkers(key);
+    if (section?.marked) {
+      const { beginEnd, bodyEnd } = section.marked;
+      return `${body.slice(0, beginEnd)}\n${text}\n${body.slice(bodyEnd)}`;
     }
-
-    // No markers found - look for a real ## Description section (not one in a comment) and
-    // add markers
-    const section = BacklogWriter.findSection(body, SECTION_TITLES.description);
     if (section) {
-      const before = body.substring(0, section.headingEnd);
-      const after = body.substring(section.end);
-      return `${before}\n\n${beginMarker}\n${newDescription}\n${endMarker}\n${after}`;
+      return `${body.slice(0, section.headingEnd)}${legacyGap}${begin}\n${text}\n${end}\n${body.slice(section.end)}`;
     }
-
-    // No description section - add one after frontmatter
-    return `\n## Description\n\n${beginMarker}\n${newDescription}\n${endMarker}\n${body}`;
+    return create(`${begin}\n${text}\n${end}`);
   }
 
-  /**
-   * Update checklist content (AC or DoD) in the markdown body
-   */
+  /** Update description content in the markdown body; a new section goes first. */
+  private updateDescriptionInBody(body: string, newDescription: string): string {
+    return BacklogWriter.replaceSectionText(
+      body,
+      'description',
+      newDescription,
+      '\n\n',
+      (marked) => `\n## Description\n\n${marked}\n${body}`
+    );
+  }
+
+  /** Update checklist content (AC or DoD) in the markdown body; a new section goes last. */
   private updateChecklistInBody(
     body: string,
     listType: 'acceptanceCriteria' | 'definitionOfDone',
     newContent: string
   ): string {
-    const isAC = listType === 'acceptanceCriteria';
-    const beginMarker = isAC ? '<!-- AC:BEGIN -->' : '<!-- DOD:BEGIN -->';
-    const endMarker = isAC ? '<!-- AC:END -->' : '<!-- DOD:END -->';
-    const sectionHeader = isAC ? '## Acceptance Criteria' : '## Definition of Done';
-
-    const beginIndex = body.indexOf(beginMarker);
-    const endIndex = body.indexOf(endMarker);
-
-    if (beginIndex !== -1 && endIndex !== -1 && endIndex > beginIndex) {
-      // Replace content between markers
-      const before = body.substring(0, beginIndex + beginMarker.length);
-      const after = body.substring(endIndex);
-      return `${before}\n${newContent}\n${after}`;
-    }
-
-    // No markers found — look for a real section heading (not one in a comment) and add markers
-    const section = BacklogWriter.findSection(
+    const heading =
+      listType === 'acceptanceCriteria' ? '## Acceptance Criteria' : '## Definition of Done';
+    return BacklogWriter.replaceSectionText(
       body,
-      isAC ? SECTION_TITLES.acceptanceCriteria : SECTION_TITLES.definitionOfDone
+      listType,
+      newContent,
+      '\n',
+      (marked) => `${body}\n${heading}\n${marked}\n`
     );
-    if (section) {
-      const before = body.substring(0, section.headingEnd);
-      const after = body.substring(section.end);
-      return `${before}\n${beginMarker}\n${newContent}\n${endMarker}\n${after}`;
-    }
-
-    // No section header — append new section
-    return `${body}\n${sectionHeader}\n${beginMarker}\n${newContent}\n${endMarker}\n`;
   }
 
   private static readonly STRUCTURED_SECTIONS: Record<
-    string,
-    { title: string; markerId: string; heading: RegExp; placement: SectionPlacement }
+    'implementationPlan' | 'implementationNotes' | 'finalSummary',
+    { title: string; placement: SectionPlacement }
   > = {
     implementationPlan: {
       title: 'Implementation Plan',
-      markerId: 'PLAN',
-      heading: SECTION_TITLES.implementationPlan,
       placement: {
         anchors: [
-          ['after', SECTION_TITLES.definitionOfDone],
-          ['after', SECTION_TITLES.acceptanceCriteria],
-          ['after', SECTION_TITLES.description],
+          ['after', 'definitionOfDone'],
+          ['after', 'acceptanceCriteria'],
+          ['after', 'description'],
         ],
         fallback: 'start',
       },
     },
     implementationNotes: {
       title: 'Implementation Notes',
-      markerId: 'NOTES',
-      heading: SECTION_TITLES.implementationNotes,
       placement: {
         anchors: [
-          ['after', SECTION_TITLES.implementationPlan],
-          ['after', SECTION_TITLES.definitionOfDone],
-          ['after', SECTION_TITLES.acceptanceCriteria],
-          ['before', SECTION_TITLES.comments],
-          ['before', SECTION_TITLES.finalSummary],
+          ['after', 'implementationPlan'],
+          ['after', 'definitionOfDone'],
+          ['after', 'acceptanceCriteria'],
+          ['before', 'comments'],
+          ['before', 'finalSummary'],
         ],
         fallback: 'end',
       },
     },
     finalSummary: {
       title: 'Final Summary',
-      markerId: 'FINAL_SUMMARY',
-      heading: SECTION_TITLES.finalSummary,
       placement: {
         anchors: [
-          ['after', SECTION_TITLES.comments],
-          ['after', SECTION_TITLES.implementationNotes],
-          ['after', SECTION_TITLES.implementationPlan],
-          ['after', SECTION_TITLES.definitionOfDone],
-          ['after', SECTION_TITLES.acceptanceCriteria],
+          ['after', 'comments'],
+          ['after', 'implementationNotes'],
+          ['after', 'implementationPlan'],
+          ['after', 'definitionOfDone'],
+          ['after', 'acceptanceCriteria'],
         ],
         fallback: 'end',
       },
@@ -1518,95 +1477,26 @@ export class BacklogWriter {
   };
 
   /**
-   * Update a structured section (Implementation Plan, Notes, Final Summary) in the markdown body.
-   * Uses the same 3-tier fallback as updateDescriptionInBody:
-   *  1. Markers exist → replace between them
-   *  2. Header exists but no markers → add markers around existing content
-   *  3. Nothing exists → append new section
+   * Update a structured section (Implementation Plan, Notes, Final Summary) in the markdown
+   * body, as updateDescriptionInBody does; a new section goes where upstream puts it.
    */
   private updateStructuredSectionInBody(
     body: string,
-    sectionKey: string,
+    sectionKey: 'implementationPlan' | 'implementationNotes' | 'finalSummary',
     newContent: string
   ): string {
     const config = BacklogWriter.STRUCTURED_SECTIONS[sectionKey];
-    if (!config) return body;
-
-    const beginMarker = `<!-- SECTION:${config.markerId}:BEGIN -->`;
-    const endMarker = `<!-- SECTION:${config.markerId}:END -->`;
-
-    const beginIndex = body.indexOf(beginMarker);
-    const endIndex = body.indexOf(endMarker);
-
-    if (beginIndex !== -1 && endIndex !== -1 && endIndex > beginIndex) {
-      // Tier 1: Replace content between markers
-      const before = body.substring(0, beginIndex + beginMarker.length);
-      const after = body.substring(endIndex);
-      return `${before}\n${newContent}\n${after}`;
-    }
-
-    // Tier 2: Header exists but no markers. Only a real section heading counts, not one
-    // inside a comment, another marked body or a code fence.
-    const section = BacklogWriter.findSection(body, config.heading);
-    if (section) {
-      const before = body.substring(0, section.headingEnd);
-      const after = body.substring(section.end);
-      return `${before}\n\n${beginMarker}\n${newContent}\n${endMarker}\n${after}`;
-    }
-
-    // Tier 3: Nothing exists — add the section where upstream puts it
-    const block = `## ${config.title}\n\n${beginMarker}\n${newContent}\n${endMarker}`;
-    return BacklogWriter.insertSection(body, config.placement, block);
-  }
-
-  /**
-   * The body's `## ` sections, each running to the next heading. A heading inside a marked
-   * block (`<!-- SECTION:...:BEGIN -->`, AC, DOD, COMMENTS) or a code fence is text. A marker
-   * is a whole line, unindented, as upstream's sentinel scan reads it.
-   */
-  private static bodySections(body: string): Array<{ title: string; start: number; end: number }> {
-    const sections: Array<{ title: string; start: number; end: number }> = [];
-    const lines = body.split('\n');
-    const inFence = createFenceTracker();
-    let openBlock: string | null = null;
-    let offset = 0;
-    for (const [index, line] of lines.entries()) {
-      const marker = line.trimEnd().match(BLOCK_MARKER_PATTERN);
-      if (openBlock) {
-        if (marker?.[2] === 'END' && marker[1] === openBlock) openBlock = null;
-      } else if (inFence(line)) {
-        // a heading or marker in a code example is text
-      } else if (marker?.[2] === 'BEGIN' && hasEndMarker(lines, index, marker[1])) {
-        openBlock = marker[1];
-      } else if (/^ {0,3}## /.test(line)) {
-        if (sections.length > 0) sections[sections.length - 1].end = offset;
-        sections.push({ title: line.trim().slice(3).trim(), start: offset, end: body.length });
-      }
-      offset += line.length + 1;
-    }
-    return sections;
-  }
-
-  /**
-   * The first real section whose title matches: where its heading line ends and where the next
-   * section starts.
-   */
-  private static findSection(
-    body: string,
-    title: RegExp
-  ): { start: number; headingEnd: number; end: number } | undefined {
-    const section = BacklogWriter.bodySections(body).find((s) => title.test(s.title));
-    if (!section) return undefined;
-    const newline = body.indexOf('\n', section.start);
-    return { ...section, headingEnd: newline === -1 ? body.length : newline };
+    return BacklogWriter.replaceSectionText(body, sectionKey, newContent, '\n\n', (marked) =>
+      BacklogWriter.insertSection(body, config.placement, `## ${config.title}\n\n${marked}`)
+    );
   }
 
   /** Put a section block at its upstream place, one blank line on each side. */
   private static insertSection(body: string, placement: SectionPlacement, block: string): string {
-    const sections = BacklogWriter.bodySections(body);
+    const sections = scanSections(body);
     let position = placement.fallback === 'start' ? 0 : body.length;
-    for (const [side, title] of placement.anchors) {
-      const anchor = sections.find((section) => title.test(section.title));
+    for (const [side, key] of placement.anchors) {
+      const anchor = findSection(sections, key);
       if (anchor) {
         position = side === 'after' ? anchor.end : anchor.start;
         break;
@@ -1717,33 +1607,18 @@ export class BacklogWriter {
   }
 
   /**
-   * Locate the body range that holds a given checklist's items, so a toggle can be
-   * scoped to that section. Mirrors updateChecklistInBody's boundary logic:
-   *  1. Between the AC/DOD BEGIN/END markers when present
-   *  2. Otherwise from the section header to the next "## " heading (legacy files)
-   *  3. Returns null when neither is found (caller falls back to whole-document)
+   * Locate the body range that holds a given checklist's items, so a toggle can be scoped to
+   * that section: the section updateChecklistInBody replaces, between its markers or from its
+   * heading to the next; null when there is none (the caller falls back to the whole body).
    */
   private findChecklistSectionRange(
     content: string,
     listType: 'acceptanceCriteria' | 'definitionOfDone'
   ): { start: number; end: number } | null {
-    const isAC = listType === 'acceptanceCriteria';
-    const beginMarker = isAC ? '<!-- AC:BEGIN -->' : '<!-- DOD:BEGIN -->';
-    const endMarker = isAC ? '<!-- AC:END -->' : '<!-- DOD:END -->';
-
-    const beginIndex = content.indexOf(beginMarker);
-    const endIndex = content.indexOf(endMarker);
-    if (beginIndex !== -1 && endIndex !== -1 && endIndex > beginIndex) {
-      return { start: beginIndex + beginMarker.length, end: endIndex };
-    }
-
-    const section = BacklogWriter.findSection(
-      content,
-      isAC ? SECTION_TITLES.acceptanceCriteria : SECTION_TITLES.definitionOfDone
-    );
-    if (section) return { start: section.headingEnd, end: section.end };
-
-    return null;
+    const section = findSection(scanSections(content), listType);
+    if (!section) return null;
+    if (section.marked) return { start: section.marked.beginEnd, end: section.marked.bodyEnd };
+    return { start: section.headingEnd, end: section.end };
   }
 
   /**
@@ -2216,40 +2091,12 @@ export class BacklogWriter {
   private static decisionSectionRanges(
     body: string
   ): Array<{ name: string; bodyStart: number; bodyEnd: number; marked: boolean }> {
-    const ranges: Array<{ name: string; bodyStart: number; bodyEnd: number; marked: boolean }> = [];
-    for (const section of BacklogWriter.bodySections(body)) {
-      const name = DECISION_SECTION_NAMES.find(
-        (n) => n.toLowerCase() === section.title.toLowerCase()
-      );
-      if (!name) continue;
-      const newline = body.indexOf('\n', section.start);
-      const bodyStart = newline === -1 ? body.length : newline + 1;
-      const key = name.toUpperCase();
-      const lines = body.slice(bodyStart, section.end).split('\n');
-      let offset = bodyStart;
-      let begin = -1;
-      let marked: { bodyStart: number; bodyEnd: number } | undefined;
-      for (const [index, line] of lines.entries()) {
-        if (begin === -1) {
-          if (line.trimEnd() === `<!-- SECTION:${key}:BEGIN -->`) begin = index;
-          else if (line.trim() !== '') break;
-          if (begin !== -1) {
-            const markedStart = offset + line.length + 1;
-            marked = { bodyStart: markedStart, bodyEnd: -1 };
-          }
-        } else if (line.trimEnd() === `<!-- SECTION:${key}:END -->`) {
-          marked!.bodyEnd = offset;
-          break;
-        }
-        offset += line.length + 1;
-      }
-      if (marked && marked.bodyEnd !== -1) {
-        ranges.push({ name, ...marked, marked: true });
-      } else {
-        ranges.push({ name, bodyStart, bodyEnd: section.end, marked: false });
-      }
-    }
-    return ranges;
+    return scanSections(body).flatMap((section) => {
+      const name = DECISION_SECTION_NAMES.find((n) => n.toLowerCase() === section.key);
+      if (!name) return [];
+      const range = sectionBodyRange(body, section);
+      return [{ name, bodyStart: range.start, bodyEnd: range.end, marked: !!section.marked }];
+    });
   }
 
   /** A port of upstream v1.57.4's updateDecisionSections (src/markdown/structured-sections.ts). */

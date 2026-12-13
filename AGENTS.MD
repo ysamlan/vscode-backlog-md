@@ -351,6 +351,7 @@ Completed with approach Z.
 - Checklists: `<!-- AC:BEGIN -->` / `<!-- AC:END -->` and `<!-- DOD:BEGIN -->` / `<!-- DOD:END -->`
 - Checklist items: `- [x] #N Text` or `- [ ] #N Text` (1-based index)
 - Legacy checklists without markers are also parsed (backward compat)
+- Section boundaries: `BacklogParser` and `BacklogWriter` share one scan, `src/core/sectionScanner.ts`, so an edit always replaces the text the UI showed. It follows upstream's rules (whole-line markers, depth-counted nested markers, a section's own BEGIN only right after its heading, no headings in code fences or list items, whole-title matching) and its header comment lists where it diverges
 - Comments (v1.46+): `<!-- COMMENTS:BEGIN -->` / `<!-- COMMENTS:END -->` under `## Comments`, between Implementation Notes and Final Summary. Each comment is `author:` (optional) and `created:` lines, then its markdown body between two `---` lines. v1.46 files wrap each comment in `<!-- COMMENT:BEGIN -->` / `<!-- COMMENT:END -->` with the body after a blank line; both are read. A `## ` line inside a comment is comment text
 - Section order: a missing section is added where upstream puts it — Plan after DoD (else AC, else Description, else first); Notes after Plan (else DoD, else AC, else before Comments, else before Final Summary, else last); Final Summary after Comments (else Notes, Plan, DoD, AC, else last)
 

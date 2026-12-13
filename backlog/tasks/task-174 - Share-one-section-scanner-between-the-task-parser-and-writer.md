@@ -1,10 +1,10 @@
 ---
 id: TASK-174
 title: Share one section scanner between the task parser and writer
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-13T16:33:00Z'
-updated_date: '2026-12-13T16:52:00Z'
+updated_date: '2026-12-13T20:13:00Z'
 labels: []
 dependencies:
   - TASK-167.5
@@ -31,8 +31,60 @@ Research upstream first (AGENTS.md behavior alignment policy): at the `v1.57.4` 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 One module scans a task or decision body into sections (marked blocks, legacy headings, comments, code fences, raw HTML blocks, list containers) and both the parser and the writer use it
-- [ ] #2 Heading and marker matching follow upstream v1.57.4's rules, including depth-counted nested markers and list-contained headings, with any divergence documented
-- [ ] #3 Every case fixed in TASK-167.5 keeps its regression test, plus tests for the four remaining gaps listed in the description
-- [ ] #4 Round-trip tests: upstream fixtures parse and re-serialize byte-for-byte after a no-op edit; bun run test, lint and typecheck pass
+- [x] #1 One module scans a task or decision body into sections (marked blocks, legacy headings, comments, code fences, raw HTML blocks, list containers) and both the parser and the writer use it
+- [x] #2 Heading and marker matching follow upstream v1.57.4's rules, including depth-counted nested markers and list-contained headings, with any divergence documented
+- [x] #3 Every case fixed in TASK-167.5 keeps its regression test, plus tests for the four remaining gaps listed in the description
+- [x] #4 Round-trip tests: upstream fixtures parse and re-serialize byte-for-byte after a no-op edit; bun run test, lint and typecheck pass
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+New module `src/core/sectionScanner.ts`: `scanSections(body)` makes one pass over the lines and returns each `## ` section, with its key, its range, and its marked body when it has one. `findSection` picks the section that reads and edits use: the first marked one, else the first heading, as upstream's extractStructuredSection does. `sectionBodyRange` gives the text range. The code-fence/HTML/list tracker moved here from taskComments.ts and now reports the open list item's content column.
+
+Users:
+- `BacklogParser.parseTaskContent` and `parseDecisionContent` replace their line state machines with the scan.
+- `BacklogWriter` uses it for sectionText, one shared `replaceSectionText` (behind the description, checklist and structured updates), insertSection anchors, findChecklistSectionRange and decisionSectionRanges. All the `indexOf` marker lookups are gone.
+
+Rules (upstream v1.57.4 `structured-sections.ts`):
+- Markers are whole unindented lines, with trailing whitespace allowed.
+- Same-family BEGIN/END pairs are depth-counted (`findSentinelBlocks`), and a BEGIN with no END is text.
+- A marked body counts only when its BEGIN is in the section's own family and follows the heading and blank lines only.
+- Any other paired block is opaque text, so nothing inside it is structure.
+- Headings are `## ` indented 0-3 spaces, outside fences, raw HTML and list items.
+- Titles must match whole.
+
+Divergences, documented in the module header:
+- A marker inside a code fence is text.
+- The short `## Plan`/`## Notes`/`## Summary` titles are kept, because BacklogWriter.test covers the legacy `## Notes` variant.
+
+Behavior changes now that both sides agree:
+- The parser no longer drops lines starting with `<!--` inside sections. An edit replaced them without the user ever seeing them.
+- Several sections of one key are no longer concatenated: the one the writer edits is shown.
+- Items after a checklist's END marker are not read, as in upstream.
+- The `# Title` fallback reads only the lines before the first section.
+
+Tests: `src/test/unit/sectionScanner.test.ts` has 12 scanner unit tests and 8 parser+writer tests covering:
+- the four gaps
+- a toggle that skips a checklist quoted in a comment
+- a visible HTML comment
+- a byte-for-byte no-op save of a tricky body
+
+All 8 failed against main's parser and writer. The regression tests from TASK-167.5 are unchanged and pass.
+
+Round trips (AC #4): new no-op tests save every section with the text the parser read, for upstream's full task fixture (upstreamTaskFormat.test), its comments task and its decision (upstreamCommentsDecisions.test). Each file stays byte-for-byte the same. Checks: unit 1153 passed, lint and typecheck clean, CDP 12/12 passed. No webview changes, so Playwright and a visual proof don't apply.
+<!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+The task parser, the decision parser and the writer now find sections with one shared scan, `src/core/sectionScanner.ts`, ported from upstream v1.57.4's rules. Before, each had its own scanner, and an edit could replace text the UI never showed.
+
+Fixes the four gaps left from TASK-167.5:
+- markers quoted in a comment
+- heading titles matched by substring
+- `## ` lines inside list items
+- nested same-family markers, now depth-counted
+
+Also fixes: HTML comment lines in a section were hidden yet dropped on save; they are now shown. Repeated sections of one key were concatenated; now the one the writer edits is shown. The two kept divergences are documented in the module header and AGENTS.md: markers inside code fences are text, and the short Plan/Notes/Summary titles still count.
+<!-- SECTION:FINAL_SUMMARY:END -->

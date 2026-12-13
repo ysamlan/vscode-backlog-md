@@ -25,14 +25,8 @@ import {
   type PriorityOption,
 } from './priorityConfig';
 import { FRONTMATTER_SCHEMA } from './frontmatterSchema';
-import {
-  BLOCK_MARKER_PATTERN,
-  COMMENTS_BEGIN_MARKER,
-  COMMENTS_END_MARKER,
-  createFenceTracker,
-  hasEndMarker,
-  parseCommentsSection,
-} from './taskComments';
+import { parseCommentsSection } from './taskComments';
+import { findSection, scanSections, sectionBodyRange, type SectionKey } from './sectionScanner';
 
 /**
  * Raw frontmatter structure from YAML parsing
@@ -610,159 +604,45 @@ export class BacklogParser {
       }
     }
 
-    // Parse rest of content for sections
-    let currentSection = '';
-    const descriptionLines: string[] = [];
-    const notesLines: string[] = [];
-    const summaryLines: string[] = [];
-    const planLines: string[] = [];
-    let inDescriptionBlock = false;
-    let inStructuredBlock = false;
-    // Lines of a `## Comments` block; null outside one. Comment bodies are markdown, so a
-    // `## Heading` inside one belongs to the comment, not the task.
-    let commentLines: string[] | null = null;
-    const inFence = createFenceTracker();
-
-    for (let i = lineIndex; i < lines.length; i++) {
-      const line = lines[i];
-      const trimmedLine = line.trim();
-
-      if (commentLines) {
-        if (line.trimEnd() === COMMENTS_END_MARKER) {
-          const comments = parseCommentsSection(commentLines.join('\n'));
-          if (comments.length > 0) task.comments = comments;
-          commentLines = null;
-          inFence.reset();
-        } else {
-          commentLines.push(line);
-        }
-        continue;
+    // Sections, found by the scan the writer uses too, so an edit replaces what is shown
+    const body = lines.slice(lineIndex).join('\n');
+    const sections = scanSections(body);
+    const text = (key: SectionKey): string | undefined => {
+      const section = findSection(sections, key);
+      if (!section) return undefined;
+      const range = sectionBodyRange(body, section);
+      return body.slice(range.start, range.end).trim() || undefined;
+    };
+    const checklist = (key: SectionKey): ChecklistItem[] => {
+      const items: ChecklistItem[] = [];
+      for (const line of (text(key) ?? '').split('\n')) {
+        const item = this.parseChecklistItem(line.trim(), items.length + 1);
+        if (item) items.push(item);
       }
-      if (
-        currentSection === 'comments' &&
-        line.trimEnd() === COMMENTS_BEGIN_MARKER &&
-        hasEndMarker(lines, i, 'COMMENTS')
-      ) {
-        commentLines = [];
-        continue;
-      }
+      return items;
+    };
 
-      // A checklist block's markers end any fence left open inside it
-      if (/^<!-- (?:AC|DOD):(?:BEGIN|END) -->$/.test(line.trimEnd())) inFence.reset();
-      // Outside a marked section, a line in a code example is text: no marker or heading in
-      // it counts, as in the writer's section scan
-      const fenced = !inStructuredBlock && !inDescriptionBlock && inFence(line);
-
-      // Track structured section markers (PLAN, NOTES, FINAL_SUMMARY)
-      if (!fenced && /^<!-- SECTION:(?:PLAN|NOTES|FINAL_SUMMARY):BEGIN -->$/.test(trimmedLine)) {
-        inStructuredBlock = true;
-        inFence.reset(); // a fence never runs past its marked section
-        continue;
-      }
-      if (!fenced && /^<!-- SECTION:(?:PLAN|NOTES|FINAL_SUMMARY):END -->$/.test(trimmedLine)) {
-        inStructuredBlock = false;
-        inFence.reset(); // a fence never runs past its marked section
-        continue;
-      }
-
-      // Track description section markers
-      if (
-        !fenced &&
-        trimmedLine === '<!-- SECTION:DESCRIPTION:BEGIN -->' &&
-        hasEndMarker(lines, i, 'SECTION:DESCRIPTION')
-      ) {
-        inDescriptionBlock = true;
-        inFence.reset(); // a fence never runs past its marked section
-        continue;
-      }
-      if (!fenced && trimmedLine === '<!-- SECTION:DESCRIPTION:END -->') {
-        inDescriptionBlock = false;
-        inFence.reset(); // a fence never runs past its marked section
-        continue;
-      }
-
-      // Parse title from first heading (fallback if not in frontmatter)
-      if (trimmedLine.startsWith('# ') && !task.title) {
-        const titleMatch = trimmedLine.match(/^#\s+(?:TASK-\d+\s*-\s*)?(.+)$/i);
-        if (titleMatch) {
-          task.title = titleMatch[1].trim();
-        }
-        continue;
-      }
-
-      // Parse sections — skip header detection inside structured block markers and code
-      // fences (the writer's section scan skips them too)
-      // A marked Description owns its text up to its END marker, headings included
-      if (trimmedLine.startsWith('## ') && !inStructuredBlock && !inDescriptionBlock && !fenced) {
-        const sectionName = trimmedLine.substring(3).toLowerCase();
-
-        if (sectionName.trim() === 'comments') {
-          currentSection = 'comments';
-        } else if (sectionName.includes('description')) {
-          currentSection = 'description';
-        } else if (sectionName.includes('acceptance criteria')) {
-          currentSection = 'acceptance';
-        } else if (sectionName.includes('definition of done')) {
-          currentSection = 'dod';
-        } else if (sectionName.includes('implementation notes') || sectionName === 'notes') {
-          currentSection = 'notes';
-        } else if (sectionName.includes('plan')) {
-          // "## Plan" or "## Implementation Plan" but NOT "## Implementation Notes"
-          currentSection = 'plan';
-        } else if (sectionName.includes('final summary') || sectionName.includes('summary')) {
-          currentSection = 'summary';
-        } else {
-          currentSection = '';
-        }
-        continue;
-      }
-
-      // Handle section content
-      if (currentSection === 'description') {
-        if (inDescriptionBlock && (trimmedLine || descriptionLines.length > 0)) {
-          descriptionLines.push(line);
-        } else if (
-          !inDescriptionBlock &&
-          (trimmedLine || descriptionLines.length > 0) &&
-          !trimmedLine.startsWith('<!--')
-        ) {
-          descriptionLines.push(line);
-        }
-      } else if (currentSection === 'acceptance') {
-        const checkItem = this.parseChecklistItem(trimmedLine, task.acceptanceCriteria.length + 1);
-        if (checkItem) {
-          task.acceptanceCriteria.push(checkItem);
-        }
-      } else if (currentSection === 'dod') {
-        const checkItem = this.parseChecklistItem(trimmedLine, task.definitionOfDone.length + 1);
-        if (checkItem) {
-          task.definitionOfDone.push(checkItem);
-        }
-      } else if (
-        currentSection === 'notes' &&
-        (trimmedLine || notesLines.length > 0) &&
-        !trimmedLine.startsWith('<!--')
-      ) {
-        notesLines.push(line);
-      } else if (
-        currentSection === 'summary' &&
-        (trimmedLine || summaryLines.length > 0) &&
-        !trimmedLine.startsWith('<!--')
-      ) {
-        summaryLines.push(line);
-      } else if (
-        currentSection === 'plan' &&
-        (trimmedLine || planLines.length > 0) &&
-        !trimmedLine.startsWith('<!--')
-      ) {
-        planLines.push(line);
-      }
+    // Title from a `# ` heading before the first section, when frontmatter has none
+    if (!task.title) {
+      const preamble = body.slice(0, sections[0]?.start ?? body.length).split('\n');
+      const heading = preamble.find((line) => /^#\s+/.test(line.trim()));
+      const titleMatch = heading?.trim().match(/^#\s+(?:TASK-\d+\s*-\s*)?(.+)$/i);
+      if (titleMatch) task.title = titleMatch[1].trim();
     }
 
-    task.description = descriptionLines.join('\n').trim() || undefined;
-    task.implementationNotes = notesLines.join('\n').trim() || undefined;
-    task.finalSummary = summaryLines.join('\n').trim() || undefined;
-    task.implementationPlan = planLines.join('\n').trim() || undefined;
+    task.description = text('description');
+    task.acceptanceCriteria = checklist('acceptanceCriteria');
+    task.definitionOfDone = checklist('definitionOfDone');
+    task.implementationPlan = text('implementationPlan');
+    task.implementationNotes = text('implementationNotes');
+    task.finalSummary = text('finalSummary');
+    // Comments are read only between their markers, as upstream writes them
+    const commentsSection = findSection(sections, 'comments');
+    if (commentsSection?.marked) {
+      const { bodyStart, bodyEnd } = commentsSection.marked;
+      const comments = parseCommentsSection(body.slice(bodyStart, bodyEnd).replace(/\n$/, ''));
+      if (comments.length > 0) task.comments = comments;
+    }
 
     return task.title ? task : undefined;
   }
@@ -1271,89 +1151,28 @@ export class BacklogParser {
       }
     }
 
-    // Parse body sections (Context, Decision, Consequences, Alternatives). Upstream v1.56+
-    // wraps each body in `<!-- SECTION:CONTEXT:BEGIN -->` ... `:END -->`; a marked body is just
-    // the text between its markers, and a `## ` line inside it is part of the text.
-    type DecisionSection = 'context' | 'decision' | 'consequences' | 'alternatives';
-    let currentSection: DecisionSection | '' = '';
-    let inMarkedBody = false;
-    const inFence = createFenceTracker();
-    const sections: Record<DecisionSection, string[]> = {
-      context: [],
-      decision: [],
-      consequences: [],
-      alternatives: [],
+    // Context, Decision, Consequences and Alternatives, found by the scan the writer uses.
+    // Upstream v1.56+ wraps each body in `<!-- SECTION:CONTEXT:BEGIN -->` ... `:END -->`.
+    const body = lines.slice(lineIndex).join('\n');
+    const sections = scanSections(body);
+    // Trimmed, as upstream's getDecisionSections reads them; the first of a title counts
+    const text = (key: SectionKey): string | undefined => {
+      const section = sections.find((s) => s.key === key);
+      if (!section) return undefined;
+      const range = sectionBodyRange(body, section);
+      return body.slice(range.start, range.end).trim() || undefined;
     };
+    decision.context = text('context');
+    decision.decision = text('decision');
+    decision.consequences = text('consequences');
+    decision.alternatives = text('alternatives');
 
-    for (let i = lineIndex; i < lines.length; i++) {
-      const line = lines[i];
-      const trimmedLine = line.trim();
-
-      // A marker is a whole unindented line, as upstream: an indented one is an example
-      const marker = currentSection ? line.trimEnd().match(BLOCK_MARKER_PATTERN) : null;
-      const ownMarker = marker?.[1] === `SECTION:${currentSection.toUpperCase()}`;
-      if (inMarkedBody) {
-        if (ownMarker && marker?.[2] === 'END') {
-          // The rest of the section, after its marked body, is not part of it
-          inMarkedBody = false;
-          currentSection = '';
-          inFence.reset();
-        } else if (currentSection) {
-          sections[currentSection].push(line);
-        }
-        continue;
-      }
-      // As upstream's findSentinelBlocks: the opening marker follows the heading and blank
-      // lines only, so a marker pair in a code example further down is text
-      if (
-        currentSection &&
-        ownMarker &&
-        marker?.[2] === 'BEGIN' &&
-        sections[currentSection].every((l) => !l.trim()) &&
-        hasEndMarker(lines, i, marker[1])
-      ) {
-        inMarkedBody = true;
-        sections[currentSection] = [];
-        continue;
-      }
-      // A heading in a code example is text, as in the writer's section scan
-      if (inFence(line)) {
-        if (currentSection) sections[currentSection].push(line);
-        continue;
-      }
-
-      // Extract title from first heading if not in frontmatter
-      if (trimmedLine.startsWith('# ') && !decision.title) {
-        decision.title = trimmedLine.replace(/^#\s+/, '');
-        continue;
-      }
-
-      // A heading is indented at most three spaces, as in the writer (four make a code block)
-      if (/^ {0,3}## /.test(line)) {
-        // Exact titles, as upstream and the writer: '## Decision Drivers' is not Decision
-        const title = trimmedLine.substring(3).trim().toLowerCase();
-        currentSection =
-          title === 'context' ||
-          title === 'decision' ||
-          title === 'consequences' ||
-          title === 'alternatives'
-            ? title
-            : '';
-        inFence.reset();
-        continue;
-      }
-
-      if (currentSection) {
-        sections[currentSection].push(line);
-      }
+    // Title from a `# ` heading before the first section, when frontmatter has none
+    if (!decision.title) {
+      const preamble = body.slice(0, sections[0]?.start ?? body.length).split('\n');
+      const heading = preamble.find((line) => /^#\s+/.test(line.trim()));
+      if (heading) decision.title = heading.trim().replace(/^#\s+/, '');
     }
-
-    // Trimmed, as upstream's getDecisionSections reads them
-    const text = (body: string[]) => body.join('\n').trim() || undefined;
-    decision.context = text(sections.context);
-    decision.decision = text(sections.decision);
-    decision.consequences = text(sections.consequences);
-    decision.alternatives = text(sections.alternatives);
 
     // Fall back to filename-based title
     if (!decision.title) {
