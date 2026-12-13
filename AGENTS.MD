@@ -219,6 +219,8 @@ Upstream source: **https://github.com/MrLesk/Backlog.md**.
 
 #### Task YAML Frontmatter (all fields)
 
+As written by upstream Backlog.md v1.57.4 (`src/markdown/serializer.ts`):
+
 ```yaml
 ---
 id: TASK-1 # string, auto-generated, uppercase prefix
@@ -228,8 +230,9 @@ assignee:
   - '@alice' # string[], @-prefixed values are quoted
   - '@bob'
 reporter: '@carol' # string (optional)
-created_date: '2026-01-15 09:00' # quoted, YYYY-MM-DD or YYYY-MM-DD HH:mm
-updated_date: '2026-01-16 14:30' # same format (optional, set on updates)
+created_date: '2026-01-15T09:00:00Z' # quoted explicit UTC, to the second
+updated_date: '2026-01-16T14:30:05Z' # same format (optional; not set on create)
+due_date: '2026-02-01' # calendar day YYYY-MM-DD (optional, v1.51+)
 labels:
   - feature # string[], block-style sequence
   - ui
@@ -241,25 +244,34 @@ references:
   - https://example.com # string[] (optional, omitted when empty)
 documentation:
   - docs/spec.md # string[] (optional, omitted when empty)
+modified_files:
+  - src/core/types.ts # string[] (optional, v1.45+), project-relative paths
 parent_task_id: TASK-5 # string (optional, for subtasks)
 subtasks:
   - TASK-5.1 # string[] (optional, dot notation)
   - TASK-5.2
-priority: high # "high" | "medium" | "low" (optional)
+priority: high # lowercase (optional)
+type: feature # string (optional, v1.48+), from config types
+project: web # string (optional, v1.51+), from config projects
 ordinal: 1500 # number (optional, for ordering)
 onStatusChange: './scripts/notify.sh' # string (optional, per-task callback)
 ---
 ```
 
-**Serialization field order**: id, title, status, assignee, reporter, created_date, updated_date, labels, milestone, dependencies, references, documentation, parent_task_id, subtasks, priority, ordinal, onStatusChange. This matches upstream Backlog.md's `matter.stringify` output byte-for-byte.
+**Serialization field order**: id, title, status, assignee, reporter, created_date, updated_date, due_date, labels, milestone, dependencies, references, documentation, modified_files, parent_task_id, subtasks, priority, type, project, ordinal, onStatusChange. Fields upstream does not own keep their place after these. Documents use `id, title, type, created_date, updated_date, tags`; decisions use `id, title, date, status, updated_date, superseded_by`.
 
-**Empty-value handling**: `assignee` and `dependencies` are always emitted — as `[]` when empty — because upstream keeps them as required structural fields. All other optional fields (`reporter`, `updated_date`, `milestone`, `references`, `documentation`, `parent_task_id`, `subtasks`, `priority`, `ordinal`, `onStatusChange`) are omitted entirely when empty/undefined.
+**YAML engine**: upstream patches gray-matter to dump with js-yaml 4 (`patches/gray-matter@4.0.3.patch`), which quotes fewer strings than gray-matter's bundled js-yaml 3 (a URL stays unquoted). `BacklogWriter` passes js-yaml 4 to `matter.stringify` so files round-trip byte-for-byte.
+
+**Empty-value handling**: `assignee` and `dependencies` are always emitted — as `[]` when empty — because upstream keeps them as required structural fields. All other optional fields are omitted entirely when empty/undefined.
 
 **Formatting rules:**
 
 - Arrays: block-style sequence (one item per line, `  - value`). Emitted as `[]` only for `assignee`/`dependencies` when empty.
-- Dates: single-quoted strings, either `'YYYY-MM-DD'` or `'YYYY-MM-DD HH:mm'` (space separator, not T). `created_date`/`updated_date` use minute precision.
-- Legacy date formats auto-converted on write: `DD-MM-YY`, `DD/MM/YY`, `DD.MM.YY`.
+- Timestamps (`created_date`, `updated_date`, a decision's `date`): single-quoted explicit UTC to the second, `'YYYY-MM-DDTHH:mm:ssZ'` (v1.55+). Older values without a timezone (`'2026-01-15 09:00'`) mean UTC on every host, and every save rewrites them in the new form. Calendar dates (`'2026-01-15'`) stay dates.
+- New tasks, drafts, subtasks and documents get `created_date` only; `updated_date` is added by the first real edit.
+- `updated_date` changes only when the record changes: a reorder that only moves `ordinal`, or an edit that changes nothing, keeps it (v1.48+).
+- `due_date` is a day with no time or timezone; upstream refuses invalid values. The extension's writer refuses them too, and its parser ignores an invalid stored value rather than hiding the task.
+- Legacy date formats `DD-MM-YY`, `DD/MM/YY`, `DD.MM.YY` are read for display and left as written.
 - Assignees with `@` prefix: auto-quoted (`'@alice'`).
 - Priority: always lowercase.
 - Subtask IDs: dot notation `TASK-5.1`, `TASK-5.2`.
@@ -362,6 +374,8 @@ project_name: 'My Project' # string, required
 statuses: ['To Do', 'In Progress', 'Done'] # string[], valid task statuses
 default_status: 'To Do' # string, default for new tasks (first status if omitted)
 labels: ['bug', 'feature'] # string[], predefined labels
+types: ['bug', 'feature', 'enhancement', 'task', 'chore', 'docs', 'spike'] # string[], task types (v1.48+; these are the defaults)
+projects: ['web', 'cli'] # string[], projects a task can belong to (v1.51+)
 milestones: ['v1.0', 'v2.0'] # string[], predefined milestones
 definition_of_done: ['Tests pass', 'Code reviewed'] # string[], default DoD for new tasks
 task_prefix: 'task' # string, ID prefix (default "task" → TASK-1)
@@ -398,7 +412,7 @@ date_format: 'yyyy-mm-dd' # string, display format
 
 #### Other Entity Frontmatter
 
-**Documents** (`docs/`): `id`, `title`, `type` (`readme`|`guide`|`specification`|`other`), `created_date`, `updated_date`, `tags` (string[])
+**Documents** (`docs/`): `id`, `title`, `type` (`readme`|`guide`|`specification`|`other`), `created_date`, `updated_date`, `tags` (string[]). Timestamps use the task format above.
 
 **Decisions** (`decisions/`): `id`, `title`, `date`, `status` (`proposed`|`accepted`|`rejected`|`superseded`). Body sections: `## Context`, `## Decision`, `## Consequences`, `## Alternatives`
 

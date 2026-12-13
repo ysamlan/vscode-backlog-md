@@ -1,0 +1,429 @@
+/**
+ * TASK-167.2: the task frontmatter format of upstream Backlog.md v1.57.4.
+ *
+ * The fixtures below are real upstream output: they were produced by running
+ * `serializeTask` / `serializeDocument` from the v1.57.4 tag. Tests run against a real
+ * temporary backlog folder (no fs mocks) so the parser and writer are exercised together.
+ */
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { BacklogWriter } from '../../core/BacklogWriter';
+import { BacklogParser } from '../../core/BacklogParser';
+import {
+  compareUpdatedDesc,
+  formatUtcTimestamp,
+  normalizeDueDate,
+  normalizeStoredTimestamp,
+  parseStoredUtcDate,
+  storedDateTime,
+} from '../../core/utcTimestamp';
+import { formatStoredUtcDateForDisplay } from '../../webview/lib/date-display';
+
+/** serializeTask output from upstream v1.57.4 for a task with every frontmatter field. */
+const UPSTREAM_FULL_TASK = `---
+id: TASK-42
+title: Full upstream task
+status: In Progress
+assignee:
+  - '@alice'
+  - bob
+reporter: '@carol'
+created_date: '2026-11-20T23:18:43Z'
+updated_date: '2026-11-21T08:05:09Z'
+due_date: '2026-12-31'
+labels:
+  - ui
+  - format
+milestone: v2.0
+dependencies:
+  - TASK-7
+references:
+  - https://example.com/spec
+documentation:
+  - docs/format.md
+modified_files:
+  - src/core/BacklogWriter.ts
+  - src/core/types.ts
+parent_task_id: TASK-40
+subtasks:
+  - TASK-42.1
+priority: high
+type: feature
+project: extension
+ordinal: 2000
+onStatusChange: ./scripts/notify.sh
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Every field upstream writes.
+<!-- SECTION:DESCRIPTION:END -->
+`;
+
+/** serializeDocument output from upstream v1.57.4. */
+const UPSTREAM_DOCUMENT = `---
+id: doc-3
+title: Spec
+type: specification
+created_date: '2026-11-20T23:18:43Z'
+updated_date: '2026-11-21T08:05:09Z'
+tags:
+  - a
+---
+Body
+`;
+
+/** A task the extension wrote before this change: old field order, legacy timestamps. */
+const LEGACY_TASK = `---
+id: TASK-9
+title: Legacy task
+type: bug
+status: To Do
+assignee: []
+created_date: '2026-01-15 09:00'
+updated_date: '2026-01-16 10:30'
+labels: []
+dependencies: []
+priority: low
+ordinal: 1000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Old format.
+<!-- SECTION:DESCRIPTION:END -->
+`;
+
+const ISO_UTC = /^'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z'$/;
+
+let root: string;
+let backlog: string;
+let parser: BacklogParser;
+let writer: BacklogWriter;
+
+function writeFile(relativePath: string, content: string): string {
+  const filePath = path.join(backlog, relativePath);
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, content, 'utf-8');
+  return filePath;
+}
+
+function frontmatterLine(content: string, key: string): string | undefined {
+  return content.match(new RegExp(`^${key}: (.*)$`, 'm'))?.[1];
+}
+
+function frontmatterKeys(content: string): string[] {
+  const header = content.match(/^---\n([\s\S]*?)\n---/)![1];
+  return header
+    .split('\n')
+    .filter((line) => /^[a-zA-Z_]+:/.test(line))
+    .map((line) => line.slice(0, line.indexOf(':')));
+}
+
+beforeEach(() => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), 'backlog-format-'));
+  backlog = path.join(root, 'backlog');
+  fs.mkdirSync(path.join(backlog, 'tasks'), { recursive: true });
+  fs.writeFileSync(
+    path.join(backlog, 'config.yml'),
+    'project_name: "Test"\nstatuses: ["To Do", "In Progress", "Done"]\n',
+    'utf-8'
+  );
+  parser = new BacklogParser(backlog);
+  writer = new BacklogWriter();
+});
+
+afterEach(() => {
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+describe('UTC timestamps (upstream utc-timestamp.ts)', () => {
+  it('formats the current time as explicit UTC to the second', () => {
+    expect(formatUtcTimestamp(new Date(Date.UTC(2026, 10, 20, 23, 18, 43, 512)))).toBe(
+      '2026-11-20T23:18:43Z'
+    );
+  });
+
+  it('reads legacy timezone-less values as UTC, and explicit offsets as written', () => {
+    expect(parseStoredUtcDate('2026-01-15 09:00')?.toISOString()).toBe('2026-01-15T09:00:00.000Z');
+    expect(parseStoredUtcDate('2026-01-15T09:00')?.toISOString()).toBe('2026-01-15T09:00:00.000Z');
+    expect(parseStoredUtcDate('2026-11-20T23:18:43Z')?.toISOString()).toBe(
+      '2026-11-20T23:18:43.000Z'
+    );
+    expect(parseStoredUtcDate('2026-11-20T23:18:43+02:00')?.toISOString()).toBe(
+      '2026-11-20T21:18:43.000Z'
+    );
+    expect(parseStoredUtcDate('2026-01-15')?.toISOString()).toBe('2026-01-15T00:00:00.000Z');
+    expect(parseStoredUtcDate('2026-02-30')).toBeNull();
+    expect(parseStoredUtcDate('2026-01-15 25:00')).toBeNull();
+    expect(parseStoredUtcDate('soon')).toBeNull();
+  });
+
+  it('normalizes stored times on write, keeping calendar dates and unreadable values', () => {
+    expect(normalizeStoredTimestamp('2026-01-15 09:00')).toBe('2026-01-15T09:00:00Z');
+    expect(normalizeStoredTimestamp('2026-11-20T23:18:43Z')).toBe('2026-11-20T23:18:43Z');
+    expect(normalizeStoredTimestamp('2026-01-15')).toBe('2026-01-15');
+    expect(normalizeStoredTimestamp('whenever: later')).toBe('whenever: later');
+  });
+
+  it('accepts due dates as a day, keeping the day of a value that carries a time', () => {
+    expect(normalizeDueDate('2026-12-31')).toBe('2026-12-31');
+    expect(normalizeDueDate('2026-12-31T23:00:00Z')).toBe('2026-12-31');
+    expect(normalizeDueDate('')).toBeUndefined();
+    expect(() => normalizeDueDate('2026-02-30')).toThrow(/YYYY-MM-DD/);
+    expect(() => normalizeDueDate('next week')).toThrow(/YYYY-MM-DD/);
+  });
+
+  it('sorts mixed legacy and UTC timestamps by instant, newest first', () => {
+    const tasks = [
+      { id: 'TASK-1', updatedAt: '2026-01-15 09:00' },
+      { id: 'TASK-2', updatedAt: '2026-01-15T08:59:59Z' },
+      { id: 'TASK-3', updatedAt: '2026-01-15T09:00:01Z' },
+      { id: 'TASK-4', updatedAt: undefined },
+      { id: 'TASK-5', updatedAt: '2026-01-15T10:30:00+02:00' }, // 08:30 UTC
+    ];
+    expect([...tasks].sort(compareUpdatedDesc).map((t) => t.id)).toEqual([
+      'TASK-3',
+      'TASK-1',
+      'TASK-2',
+      'TASK-5',
+      'TASK-4',
+    ]);
+    expect(storedDateTime('nonsense')).toBe(0);
+  });
+});
+
+describe('date display', () => {
+  it('shows a UTC timestamp as a localized date and time, not the raw string', () => {
+    const shown = formatStoredUtcDateForDisplay('2026-11-20T23:18:43Z');
+    expect(shown).not.toBe('2026-11-20T23:18:43Z');
+    expect(shown).toBe(
+      new Date(Date.UTC(2026, 10, 20, 23, 18, 43)).toLocaleString(undefined, {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      })
+    );
+  });
+
+  it('shows a calendar date as that day in every timezone', () => {
+    expect(formatStoredUtcDateForDisplay('2026-01-01')).toBe(
+      new Date(Date.UTC(2026, 0, 1)).toLocaleDateString(undefined, { timeZone: 'UTC' })
+    );
+  });
+});
+
+describe('task frontmatter fields', () => {
+  it('reads due_date, modified_files, type, project and UTC timestamps', async () => {
+    writeFile('tasks/task-42 - Full-upstream-task.md', UPSTREAM_FULL_TASK);
+    const task = await parser.getTask('TASK-42');
+    expect(task).toMatchObject({
+      dueDate: '2026-12-31',
+      modifiedFiles: ['src/core/BacklogWriter.ts', 'src/core/types.ts'],
+      type: 'feature',
+      project: 'extension',
+      createdAt: '2026-11-20T23:18:43Z',
+      updatedAt: '2026-11-21T08:05:09Z',
+    });
+  });
+
+  it('reads unquoted timestamps without losing their time', async () => {
+    writeFile(
+      'tasks/task-1 - Unquoted.md',
+      '---\nid: TASK-1\ntitle: Unquoted\nstatus: To Do\ncreated_date: 2026-11-20T23:18:43Z\n---\n'
+    );
+    const task = await parser.getTask('TASK-1');
+    expect(task?.createdAt).toBe('2026-11-20T23:18:43Z');
+  });
+
+  it('ignores an invalid due_date instead of hiding the task', async () => {
+    writeFile(
+      'tasks/task-1 - Bad-due.md',
+      "---\nid: TASK-1\ntitle: Bad due\nstatus: To Do\ndue_date: 'someday'\n---\n"
+    );
+    const task = await parser.getTask('TASK-1');
+    expect(task?.title).toBe('Bad due');
+    expect(task?.dueDate).toBeUndefined();
+  });
+});
+
+describe('writing upstream-format tasks', () => {
+  it('leaves an upstream-written file byte-for-byte unchanged when an edit changes nothing', async () => {
+    const filePath = writeFile('tasks/task-42 - Full-upstream-task.md', UPSTREAM_FULL_TASK);
+    await writer.updateTask('TASK-42', { title: 'Full upstream task' }, parser);
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(UPSTREAM_FULL_TASK);
+  });
+
+  it('keeps upstream field order when a field changes', async () => {
+    const filePath = writeFile('tasks/task-42 - Full-upstream-task.md', UPSTREAM_FULL_TASK);
+    await writer.updateTask('TASK-42', { title: 'Renamed' }, parser);
+    const written = fs.readFileSync(filePath, 'utf-8');
+    expect(frontmatterKeys(written)).toEqual(frontmatterKeys(UPSTREAM_FULL_TASK));
+    expect(frontmatterLine(written, 'updated_date')).toMatch(ISO_UTC);
+    expect(frontmatterLine(written, 'updated_date')).not.toBe("'2026-11-21T08:05:09Z'");
+    const expected = UPSTREAM_FULL_TASK.replace(
+      'title: Full upstream task',
+      'title: Renamed'
+    ).replace("'2026-11-21T08:05:09Z'", frontmatterLine(written, 'updated_date')!);
+    expect(written).toBe(expected);
+  });
+
+  it('writes due_date, modified_files and project, and removes them when cleared', async () => {
+    const filePath = writeFile('tasks/task-9 - Legacy-task.md', LEGACY_TASK);
+    await writer.updateTask(
+      'TASK-9',
+      { dueDate: '2026-12-31', modifiedFiles: ['a.ts'], project: 'web' },
+      parser
+    );
+    let written = fs.readFileSync(filePath, 'utf-8');
+    expect(frontmatterLine(written, 'due_date')).toBe("'2026-12-31'");
+    expect(frontmatterLine(written, 'project')).toBe('web');
+    expect(written).toContain('modified_files:\n  - a.ts\n');
+    expect(frontmatterKeys(written)).toEqual([
+      'id',
+      'title',
+      'status',
+      'assignee',
+      'created_date',
+      'updated_date',
+      'due_date',
+      'labels',
+      'dependencies',
+      'modified_files',
+      'priority',
+      'type',
+      'project',
+      'ordinal',
+    ]);
+
+    await writer.updateTask('TASK-9', { dueDate: '', modifiedFiles: [], project: '' }, parser);
+    written = fs.readFileSync(filePath, 'utf-8');
+    expect(frontmatterKeys(written)).not.toContain('due_date');
+    expect(frontmatterKeys(written)).not.toContain('modified_files');
+    expect(frontmatterKeys(written)).not.toContain('project');
+  });
+
+  it('refuses an invalid due date without writing', async () => {
+    const filePath = writeFile('tasks/task-9 - Legacy-task.md', LEGACY_TASK);
+    await expect(writer.updateTask('TASK-9', { dueDate: '2026-02-30' }, parser)).rejects.toThrow(
+      /YYYY-MM-DD/
+    );
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(LEGACY_TASK);
+  });
+});
+
+describe('legacy timestamps', () => {
+  it('rewrites legacy created_date and updated_date as UTC on the next edit, in upstream order', async () => {
+    const filePath = writeFile('tasks/task-9 - Legacy-task.md', LEGACY_TASK);
+    await writer.updateTask('TASK-9', { title: 'Edited' }, parser);
+    const written = fs.readFileSync(filePath, 'utf-8');
+    expect(frontmatterLine(written, 'created_date')).toBe("'2026-01-15T09:00:00Z'");
+    expect(frontmatterLine(written, 'updated_date')).toMatch(ISO_UTC);
+    expect(frontmatterKeys(written)).toEqual([
+      'id',
+      'title',
+      'status',
+      'assignee',
+      'created_date',
+      'updated_date',
+      'labels',
+      'dependencies',
+      'priority',
+      'type',
+      'ordinal',
+    ]);
+  });
+
+  it('keeps a date-only created_date as a date', async () => {
+    const filePath = writeFile(
+      'tasks/task-9 - Legacy-task.md',
+      LEGACY_TASK.replace("'2026-01-15 09:00'", "'2026-01-15'")
+    );
+    await writer.updateTask('TASK-9', { title: 'Edited' }, parser);
+    expect(frontmatterLine(fs.readFileSync(filePath, 'utf-8'), 'created_date')).toBe(
+      "'2026-01-15'"
+    );
+  });
+});
+
+describe('ordinal-only reorders (upstream a0193e50)', () => {
+  it('does not change updated_date when only the ordinal changes', async () => {
+    const filePath = writeFile('tasks/task-42 - Full-upstream-task.md', UPSTREAM_FULL_TASK);
+    await writer.updateTask('TASK-42', { ordinal: 3000 }, parser);
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(
+      UPSTREAM_FULL_TASK.replace('ordinal: 2000', 'ordinal: 3000')
+    );
+  });
+
+  it('keeps a missing updated_date missing', async () => {
+    const filePath = writeFile(
+      'tasks/task-9 - Legacy-task.md',
+      LEGACY_TASK.replace("updated_date: '2026-01-16 10:30'\n", '')
+    );
+    await writer.updateTask('TASK-9', { ordinal: 500 }, parser);
+    const written = fs.readFileSync(filePath, 'utf-8');
+    expect(frontmatterKeys(written)).not.toContain('updated_date');
+    expect(frontmatterLine(written, 'ordinal')).toBe('500');
+  });
+
+  it('keeps the legacy updated_date instant, written as UTC', async () => {
+    const filePath = writeFile('tasks/task-9 - Legacy-task.md', LEGACY_TASK);
+    await writer.updateTask('TASK-9', { ordinal: 500 }, parser);
+    expect(frontmatterLine(fs.readFileSync(filePath, 'utf-8'), 'updated_date')).toBe(
+      "'2026-01-16T10:30:00Z'"
+    );
+  });
+
+  it('still bumps updated_date when the ordinal changes with another field', async () => {
+    const filePath = writeFile('tasks/task-42 - Full-upstream-task.md', UPSTREAM_FULL_TASK);
+    await writer.updateTask('TASK-42', { ordinal: 3000, status: 'Done' }, parser);
+    expect(frontmatterLine(fs.readFileSync(filePath, 'utf-8'), 'updated_date')).not.toBe(
+      "'2026-11-21T08:05:09Z'"
+    );
+  });
+});
+
+describe('creating records', () => {
+  it('gives new tasks, drafts and subtasks a UTC created_date and no updated_date, as upstream', async () => {
+    const created = [
+      await writer.createTask(backlog, { title: 'New task' }, parser),
+      await writer.createDraft(backlog, parser),
+      await writer.createSubtask('TASK-1', backlog, parser),
+    ];
+    for (const { filePath } of created) {
+      const content = fs.readFileSync(filePath, 'utf-8');
+      expect(frontmatterLine(content, 'created_date')).toMatch(ISO_UTC);
+      expect(frontmatterKeys(content)).not.toContain('updated_date');
+    }
+  });
+
+  it('gives new documents a UTC created_date only, and keeps upstream document order on update', async () => {
+    const { filePath } = await writer.createDocument(backlog, 'Spec', { type: 'specification' });
+    const content = fs.readFileSync(filePath, 'utf-8');
+    expect(frontmatterLine(content, 'created_date')).toMatch(ISO_UTC);
+    expect(frontmatterKeys(content)).not.toContain('updated_date');
+
+    const docPath = writeFile('docs/doc-3 - Spec.md', UPSTREAM_DOCUMENT);
+    await writer.updateDocument('DOC-3', { tags: ['a'] }, parser);
+    const updated = fs.readFileSync(docPath, 'utf-8');
+    expect(frontmatterKeys(updated)).toEqual(frontmatterKeys(UPSTREAM_DOCUMENT));
+    expect(frontmatterLine(updated, 'created_date')).toBe("'2026-11-20T23:18:43Z'");
+    expect(frontmatterLine(updated, 'updated_date')).toMatch(ISO_UTC);
+  });
+});
+
+describe('decision dates', () => {
+  it('rewrites a legacy decision date as UTC on save, quoted like upstream', async () => {
+    const filePath = writeFile(
+      'decisions/decision-1 - Use-TypeScript.md',
+      "---\nid: decision-1\ntitle: Use TypeScript\ndate: '2026-02-10 12:00'\nstatus: proposed\n---\n## Context\n\nTypes.\n"
+    );
+    await writer.updateDecision('DECISION-1', { status: 'accepted' }, parser);
+    const written = fs.readFileSync(filePath, 'utf-8');
+    expect(frontmatterLine(written, 'date')).toBe("'2026-02-10T12:00:00Z'");
+    expect(frontmatterKeys(written)).toEqual(['id', 'title', 'date', 'status']);
+  });
+});

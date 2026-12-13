@@ -17,6 +17,7 @@ import {
 } from './types';
 import { GitBranchService } from './GitBranchService';
 import { CrossBranchTaskLoader } from './CrossBranchTaskLoader';
+import { formatUtcTimestamp, normalizeDueDate } from './utcTimestamp';
 
 /**
  * Raw frontmatter structure from YAML parsing
@@ -33,7 +34,10 @@ interface RawFrontmatter {
   dependencies?: string[] | string;
   references?: string[] | string;
   documentation?: string[] | string;
+  modified_files?: string[] | string;
   type?: string;
+  project?: string;
+  due_date?: unknown;
   parent?: string;
   parent_task_id?: string;
   subtasks?: string[] | string;
@@ -721,8 +725,23 @@ export class BacklogParser {
     if (fm.documentation) {
       task.documentation = this.normalizeStringArray(fm.documentation);
     }
+    if (fm.modified_files) {
+      task.modifiedFiles = this.normalizeStringArray(fm.modified_files);
+    }
     if (fm.type) {
       task.type = String(fm.type);
+    }
+    if (fm.project) {
+      task.project = String(fm.project);
+    }
+    if (fm.due_date) {
+      // Upstream refuses to load a task with an invalid due date; a viewer should still show
+      // the task, so an unreadable value is ignored here (and left in the file untouched).
+      try {
+        task.dueDate = normalizeDueDate(fm.due_date);
+      } catch {
+        task.dueDate = undefined;
+      }
     }
     if (fm.reporter) {
       task.reporter = String(fm.reporter);
@@ -909,7 +928,7 @@ export class BacklogParser {
       if (hours === 0 && minutes === 0 && seconds === 0) {
         return value.toISOString().slice(0, 10);
       }
-      return value.toISOString().slice(0, 16).replace('T', ' ');
+      return formatUtcTimestamp(value);
     }
     const str = String(value)
       .trim()

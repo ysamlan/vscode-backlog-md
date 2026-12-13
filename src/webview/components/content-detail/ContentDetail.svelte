@@ -2,6 +2,7 @@
   import type { BacklogDocument, BacklogDecision } from '../../lib/types';
   import { vscode, onMessage } from '../../stores/vscode.svelte';
   import { renderMermaidAction } from '../../lib/mermaidAction';
+  import { formatStoredUtcDateForDisplay } from '../../lib/date-display';
 
   type ViewMode = 'document' | 'decision' | 'loading';
 
@@ -103,10 +104,18 @@
       {#if document.createdAt || document.updatedAt}
         <div class="detail-dates">
           {#if document.createdAt}
-            <span class="date-label">Created: {document.createdAt}</span>
+            <span class="date-label"
+              >Created: <time datetime={document.createdAt} title={document.createdAt}
+                >{formatStoredUtcDateForDisplay(document.createdAt)}</time
+              ></span
+            >
           {/if}
           {#if document.updatedAt}
-            <span class="date-label">Updated: {document.updatedAt}</span>
+            <span class="date-label"
+              >Updated: <time datetime={document.updatedAt} title={document.updatedAt}
+                >{formatStoredUtcDateForDisplay(document.updatedAt)}</time
+              ></span
+            >
           {/if}
         </div>
       {/if}
@@ -138,7 +147,11 @@
           <span class="status-badge {getStatusBadgeClass(decision.status)}">{decision.status}</span>
         {/if}
         {#if decision.date}
-          <span class="date-label">{decision.date}</span>
+          <span class="date-label"
+            ><time datetime={decision.date} title={decision.date}
+              >{formatStoredUtcDateForDisplay(decision.date)}</time
+            ></span
+          >
         {/if}
       </div>
     </div>

@@ -4,9 +4,12 @@ title: Choose which upstream Backlog.md UI features to adopt
 status: To Do
 assignee: []
 created_date: '2026-12-13T00:49:00Z'
+updated_date: '2026-12-13T03:33:00Z'
 labels: []
 dependencies:
   - TASK-167.2
+  - TASK-167.4
+  - TASK-167.5
 references:
   - https://github.com/MrLesk/Backlog.md/releases/tag/v1.57.4
 parent_task_id: TASK-167
