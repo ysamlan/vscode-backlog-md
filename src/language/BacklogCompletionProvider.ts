@@ -50,9 +50,14 @@ export class BacklogCompletionProvider implements vscode.CompletionItemProvider 
       }
       case 'priority': {
         const valueRange = scalarValueRange(document, position);
-        for (const { value } of await this.parser.getPriorityOptions()) {
+        // Inside a quoted value that goes on to the next line, no insertion is safe
+        if (valueRange === 'multiline') break;
+        const options = await this.parser.getPriorityOptions();
+        for (const [index, { value }] of options.entries()) {
           const item = new vscode.CompletionItem(value, vscode.CompletionItemKind.EnumMember);
           item.detail = 'Task priority';
+          // Highest first, as configured, not alphabetical
+          item.sortText = String(index).padStart(4, '0');
           // A configured priority such as '#1' or 'urgent: now' needs quotes to stay a YAML
           // string; it replaces the whole value, quotes included, so none are doubled
           const yamlValue = yaml.dump(value, { lineWidth: -1 }).trimEnd();
@@ -151,7 +156,7 @@ export class BacklogCompletionProvider implements vscode.CompletionItemProvider 
 function scalarValueRange(
   document: vscode.TextDocument,
   position: vscode.Position
-): { range: vscode.Range; quote: string; beforeComment: boolean } | undefined {
+): { range: vscode.Range; quote: string; beforeComment: boolean } | 'multiline' | undefined {
   const text = document.lineAt(position.line).text;
   const colon = text.indexOf(':');
   if (colon === -1) return undefined;
@@ -173,9 +178,8 @@ function scalarValueRange(
         }
       }
     }
-    // No closing quote on this line: the value goes on below, so only VS Code's default
-    // word replacement is safe
-    if (end === -1) return undefined;
+    // No closing quote on this line: the value goes on below
+    if (end === -1) return position.character > start ? 'multiline' : undefined;
   } else if (text[start] === '#') {
     end = start; // no value yet, only a comment
   } else {

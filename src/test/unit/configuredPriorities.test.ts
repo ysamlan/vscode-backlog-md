@@ -116,10 +116,11 @@ describe('statuses config does not list', () => {
     expect(inStatusColumn('Released', ' Released ', ['Open', ' Released '])).toBe(true);
   });
 
-  it('trims configured statuses and ignores blank or non-text entries', () => {
-    expect(effectiveStatuses(['Open', ' Released ', '', 3])).toEqual(['Open', 'Released']);
+  it('trims configured statuses and ignores blank or non-scalar entries', () => {
+    expect(effectiveStatuses(['Open', ' Released ', '', null, {}])).toEqual(['Open', 'Released']);
     expect(effectiveStatuses(['  '])).toEqual(['To Do', 'In Progress', 'Done']);
     expect(effectiveStatuses(['Open', ' Open ', 'Released'])).toEqual(['Open', 'Released']);
+    expect(effectiveStatuses(['Open', 100])).toEqual(['Open', '100']);
     // The final status stays last, and letter case does not make a second status
     expect(effectiveStatuses(['Open', 'Released', 'Review', ' released '])).toEqual([
       'Open',

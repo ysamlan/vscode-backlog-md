@@ -17,7 +17,10 @@ export function effectiveStatuses(
   statuses: readonly unknown[] | undefined | null
 ): readonly string[] {
   const configured = Array.isArray(statuses)
-    ? statuses.map((s) => (typeof s === 'string' ? s.trim() : '')).filter(Boolean)
+    ? statuses
+        // A number such as 100 is a status too: upstream reads list entries as strings
+        .map((s) => (typeof s === 'string' || typeof s === 'number' ? String(s).trim() : ''))
+        .filter(Boolean)
     : [];
   if (configured.length === 0) return DEFAULT_STATUSES;
   // A status listed twice (in any letter case) keeps its last place, so the final status stays

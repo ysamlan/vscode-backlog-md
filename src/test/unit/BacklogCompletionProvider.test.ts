@@ -82,6 +82,8 @@ describe('BacklogCompletionProvider', () => {
       expect(result).toBeDefined();
       expect(result!.items.map((i) => i.label)).toEqual(['high', 'medium', 'low']);
       expect(result!.items[0].insertText).toBeUndefined();
+      // VS Code sorts by sortText: highest first, as configured
+      expect(result!.items.map((i) => i.sortText)).toEqual(['0000', '0001', '0002']);
     });
 
     it('quotes a configured priority that YAML would not read as a plain string', async () => {
@@ -146,7 +148,7 @@ describe('BacklogCompletionProvider', () => {
         mockToken,
         mockContext
       );
-      expect(multiline!.items[0].range).toBeUndefined();
+      expect(multiline?.items ?? []).toHaveLength(0);
     });
 
     it('keeps a comment that directly follows an empty value', async () => {
