@@ -191,6 +191,30 @@ describe('task comments', () => {
     expect(task?.comments?.[0].body).toBe('Kept.');
   });
 
+  it('follows a code fence that opens in a list item', async () => {
+    const legacy = '\n## Description\n\nSteps:\n\n- ```js\n  run();\n  ```\n\n' + COMMENTS;
+    const filePath = writeFile('tasks/task-9 - With-comments.md', `${FRONTMATTER}${legacy}`);
+    const before = await parser.getTask('TASK-9');
+    expect(before?.description).not.toContain('COMMENTS');
+    expect(before?.comments).toHaveLength(1);
+
+    await writer.updateTask('TASK-9', { description: 'New.' }, parser);
+    expect(fs.readFileSync(filePath, 'utf-8')).toContain(COMMENTS);
+    expect((await parser.getTask('TASK-9'))?.comments).toHaveLength(1);
+  });
+
+  it('keeps an unfinished fence in a marked section from hiding the sections after it', async () => {
+    const marked =
+      '\n## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\nExample:\n\n```\nnever closed\n<!-- SECTION:DESCRIPTION:END -->\n\n' +
+      COMMENTS +
+      '\n' +
+      FINAL_SUMMARY;
+    writeFile('tasks/task-9 - With-comments.md', `${FRONTMATTER}${marked}`);
+    const task = await parser.getTask('TASK-9');
+    expect(task?.comments).toHaveLength(1);
+    expect(task?.finalSummary).toBe('Summary.');
+  });
+
   it('adds a final summary after the comments, as upstream does', async () => {
     const filePath = writeFile('tasks/task-9 - With-comments.md', UPSTREAM_TASK_COMMENTS_ONLY);
     await writer.updateTask('TASK-9', { finalSummary: 'Late summary.' }, parser);
@@ -226,14 +250,25 @@ describe('decision section markers', () => {
     });
   });
 
-  it('ignores text outside a marked body, as upstream does', async () => {
+  it('ignores text after a marked body, as upstream does', async () => {
     writeFile(
       'decisions/decision-1 - Stray.md',
-      "---\nid: decision-1\ntitle: Stray\ndate: '2026-11-20T10:00:00Z'\nstatus: accepted\n---\n## Context\n\nLead-in.\n<!-- SECTION:CONTEXT:BEGIN -->\nInside.\n<!-- SECTION:CONTEXT:END -->\nTrailing.\n\n## Decision\n\nUnmarked decision.\n"
+      "---\nid: decision-1\ntitle: Stray\ndate: '2026-11-20T10:00:00Z'\nstatus: accepted\n---\n## Context\n\n<!-- SECTION:CONTEXT:BEGIN -->\nInside.\n<!-- SECTION:CONTEXT:END -->\nTrailing.\n\n## Decision\n\nUnmarked decision.\n"
     );
     const [decision] = await parser.getDecisions();
     expect(decision.context).toBe('Inside.');
     expect(decision.decision).toBe('Unmarked decision.');
+  });
+
+  it('reads a section whose marker does not follow its heading as unmarked, as upstream', async () => {
+    writeFile(
+      'decisions/decision-1 - Lead.md',
+      "---\nid: decision-1\ntitle: Lead\ndate: '2026-11-20T10:00:00Z'\nstatus: accepted\n---\n## Context\n\nLead-in.\n\n```markdown\n<!-- SECTION:CONTEXT:BEGIN -->\nExample.\n<!-- SECTION:CONTEXT:END -->\n```\n\nMore.\n\n## Decision\n\nKept.\n"
+    );
+    const [decision] = await parser.getDecisions();
+    expect(decision.context).toContain('Lead-in.');
+    expect(decision.context).toContain('More.');
+    expect(decision.decision).toBe('Kept.');
   });
 
   it('replaces only the edited body between its markers and stamps updated_date', async () => {
@@ -249,16 +284,33 @@ describe('decision section markers', () => {
     expect(written).toContain('\nsuperseded_by: decision-4\n');
   });
 
-  it('wraps an unmarked section in markers when it is edited', async () => {
+  it('wraps every unmarked section in markers when the decision is edited, as upstream', async () => {
     const filePath = writeFile(
       'decisions/decision-1 - Legacy.md',
       "---\nid: decision-1\ntitle: Legacy\ndate: '2026-11-20T10:00:00Z'\nstatus: accepted\n---\n## Context\n\nOld context.\n\n## Decision\n\nKept.\n"
     );
     await writer.updateDecision('DECISION-1', { context: 'New context.' }, parser);
 
-    const written = body(fs.readFileSync(filePath, 'utf-8'));
-    expect(written).toContain(
-      '## Context\n\n<!-- SECTION:CONTEXT:BEGIN -->\nNew context.\n<!-- SECTION:CONTEXT:END -->\n\n## Decision\n\nKept.\n'
+    // upstream updateDecisionSections output: the edited body replaced, the other section's
+    // text kept byte-for-byte between new markers
+    expect(body(fs.readFileSync(filePath, 'utf-8'))).toBe(
+      '## Context\n<!-- SECTION:CONTEXT:BEGIN -->\nNew context.\n<!-- SECTION:CONTEXT:END -->\n## Decision\n<!-- SECTION:DECISION:BEGIN -->\n\nKept.\n<!-- SECTION:DECISION:END -->\n'
+    );
+    const [decision] = await parser.getDecisions();
+    expect(decision.context).toBe('New context.');
+    expect(decision.decision).toBe('Kept.');
+  });
+
+  it('migrates legacy sections on a status-only edit, and leaves a no-op edit alone', async () => {
+    const content =
+      "---\nid: decision-1\ntitle: Legacy\ndate: '2026-11-20T10:00:00Z'\nstatus: proposed\n---\n## Context\n\nCtx.\n";
+    const filePath = writeFile('decisions/decision-1 - Legacy.md', content);
+    await writer.updateDecision('DECISION-1', {}, parser);
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(content);
+
+    await writer.updateDecision('DECISION-1', { status: 'accepted' }, parser);
+    expect(body(fs.readFileSync(filePath, 'utf-8'))).toBe(
+      '## Context\n<!-- SECTION:CONTEXT:BEGIN -->\n\nCtx.\n<!-- SECTION:CONTEXT:END -->\n'
     );
   });
 
@@ -291,15 +343,17 @@ describe('decision section markers', () => {
     expect(written).not.toContain('more context.');
   });
 
-  it('treats a begin marker with no end as text, not as hiding later sections', async () => {
-    const filePath = writeFile(
-      'decisions/decision-1 - Broken.md',
-      "---\nid: decision-1\ntitle: Broken\ndate: '2026-11-20T10:00:00Z'\nstatus: accepted\n---\n## Context\n\n<!-- SECTION:CONTEXT:BEGIN -->\nCtx.\n\n## Decision\n\nKeep this decision.\n"
-    );
+  it('treats a begin marker with no end as text, and refuses to wrap it, as upstream', async () => {
+    const content =
+      "---\nid: decision-1\ntitle: Broken\ndate: '2026-11-20T10:00:00Z'\nstatus: accepted\n---\n## Context\n\n<!-- SECTION:CONTEXT:BEGIN -->\nCtx.\n\n## Decision\n\nKeep this decision.\n";
+    const filePath = writeFile('decisions/decision-1 - Broken.md', content);
     expect((await parser.getDecisions())[0].decision).toBe('Keep this decision.');
 
-    await writer.updateDecision('DECISION-1', { context: 'New context.' }, parser);
-    expect(body(fs.readFileSync(filePath, 'utf-8'))).toContain('## Decision\n\nKeep this decision.');
+    // Wrapping the stray marker line would give it a structural meaning
+    await expect(
+      writer.updateDecision('DECISION-1', { context: 'New context.' }, parser)
+    ).rejects.toThrow(/reserved marker line/);
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(content);
   });
 
   it('keeps the leading indentation of decision text', async () => {
@@ -315,9 +369,9 @@ describe('decision section markers', () => {
     const content =
       "---\nid: decision-1\ntitle: Twice\ndate: '2026-11-20T10:00:00Z'\nstatus: accepted\n---\n## Context\n\nOne.\n\n## Context\n\nTwo.\n";
     const filePath = writeFile('decisions/decision-1 - Twice.md', content);
-    await expect(
-      writer.updateDecision('DECISION-1', { context: 'New.' }, parser)
-    ).rejects.toThrow(/more than one "## Context"/);
+    await expect(writer.updateDecision('DECISION-1', { context: 'New.' }, parser)).rejects.toThrow(
+      /more than one "## Context"/
+    );
     expect(fs.readFileSync(filePath, 'utf-8')).toBe(content);
   });
 

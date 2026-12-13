@@ -607,6 +607,7 @@ export class BacklogParser {
           const comments = parseCommentsSection(commentLines.join('\n'));
           if (comments.length > 0) task.comments = comments;
           commentLines = null;
+          inFence.reset();
         } else {
           commentLines.push(line);
         }
@@ -624,20 +625,24 @@ export class BacklogParser {
       // Track structured section markers (PLAN, NOTES, FINAL_SUMMARY)
       if (/^<!-- SECTION:(?:PLAN|NOTES|FINAL_SUMMARY):BEGIN -->$/.test(trimmedLine)) {
         inStructuredBlock = true;
+        inFence.reset(); // a fence never runs past its marked section
         continue;
       }
       if (/^<!-- SECTION:(?:PLAN|NOTES|FINAL_SUMMARY):END -->$/.test(trimmedLine)) {
         inStructuredBlock = false;
+        inFence.reset(); // a fence never runs past its marked section
         continue;
       }
 
       // Track description section markers
       if (trimmedLine === '<!-- SECTION:DESCRIPTION:BEGIN -->') {
         inDescriptionBlock = true;
+        inFence.reset(); // a fence never runs past its marked section
         continue;
       }
       if (trimmedLine === '<!-- SECTION:DESCRIPTION:END -->') {
         inDescriptionBlock = false;
+        inFence.reset(); // a fence never runs past its marked section
         continue;
       }
 
@@ -1248,6 +1253,7 @@ export class BacklogParser {
     type DecisionSection = 'context' | 'decision' | 'consequences' | 'alternatives';
     let currentSection: DecisionSection | '' = '';
     let inMarkedBody = false;
+    const inFence = createFenceTracker();
     const sections: Record<DecisionSection, string[]> = {
       context: [],
       decision: [],
@@ -1267,20 +1273,28 @@ export class BacklogParser {
           // The rest of the section, after its marked body, is not part of it
           inMarkedBody = false;
           currentSection = '';
+          inFence.reset();
         } else if (currentSection) {
           sections[currentSection].push(line);
         }
         continue;
       }
+      // As upstream's findSentinelBlocks: the opening marker follows the heading and blank
+      // lines only, so a marker pair in a code example further down is text
       if (
         currentSection &&
         ownMarker &&
         marker?.[2] === 'BEGIN' &&
+        sections[currentSection].every((l) => !l.trim()) &&
         hasEndMarker(lines, i, marker[1])
       ) {
-        // Text between the heading and the marker is not part of a marked body
         inMarkedBody = true;
         sections[currentSection] = [];
+        continue;
+      }
+      // A heading in a code example is text, as in the writer's section scan
+      if (inFence(line)) {
+        if (currentSection) sections[currentSection].push(line);
         continue;
       }
 
@@ -1303,6 +1317,7 @@ export class BacklogParser {
         } else {
           currentSection = '';
         }
+        inFence.reset();
         continue;
       }
 
@@ -1311,10 +1326,12 @@ export class BacklogParser {
       }
     }
 
-    decision.context = sections.context.join('\n').trim() || undefined;
-    decision.decision = sections.decision.join('\n').trim() || undefined;
-    decision.consequences = sections.consequences.join('\n').trim() || undefined;
-    decision.alternatives = sections.alternatives.join('\n').trim() || undefined;
+    // Trimmed, as upstream's getDecisionSections reads them
+    const text = (body: string[]) => body.join('\n').trim() || undefined;
+    decision.context = text(sections.context);
+    decision.decision = text(sections.decision);
+    decision.consequences = text(sections.consequences);
+    decision.alternatives = text(sections.alternatives);
 
     // Fall back to filename-based title
     if (!decision.title) {

@@ -429,7 +429,7 @@ date_format: 'yyyy-mm-dd' # string, display format
 
 **Documents** (`docs/`): `id`, `title`, `type` (`readme`|`guide`|`specification`|`other`), `created_date`, `updated_date`, `tags` (string[]). Timestamps use the task format above.
 
-**Decisions** (`decisions/`): `id`, `title`, `date`, `status` (`proposed`|`accepted`|`rejected`|`superseded`), `updated_date` (v1.56+, stamped when an edit changes the decision; not set on create), `superseded_by` (v1.56+, the replacing decision's ID). Body sections: `## Context`, `## Decision`, `## Consequences`, `## Alternatives`, each body between `<!-- SECTION:{CONTEXT|DECISION|CONSEQUENCES|ALTERNATIVES}:BEGIN -->` / `:END -->` markers (v1.56+). A marked body is only the text between its markers (a `## ` line inside it is text); an unmarked section is wrapped in markers when it is next written
+**Decisions** (`decisions/`): `id`, `title`, `date`, `status` (`proposed`|`accepted`|`rejected`|`superseded`), `updated_date` (v1.56+, stamped when an edit changes the decision; not set on create), `superseded_by` (v1.56+, the replacing decision's ID). Body sections: `## Context`, `## Decision`, `## Consequences`, `## Alternatives`, each body between `<!-- SECTION:{CONTEXT|DECISION|CONSEQUENCES|ALTERNATIVES}:BEGIN -->` / `:END -->` markers (v1.56+). A body is marked when its BEGIN marker follows the heading and blank lines only; a marked body is only the text between its markers (a `## ` line inside it is text). Any write that changes a decision wraps every unmarked section in markers, its text byte-for-byte; a write is refused when a section appears twice or an unmarked body holds a marker line (indent it to keep it as text)
 
 **Milestones** (`milestones/`): `id`, `title`. Body: `## Description`
 

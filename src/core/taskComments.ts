@@ -27,32 +27,71 @@ import type { TaskComment } from './types';
  */
 export const BLOCK_MARKER_PATTERN = /^<!-- ((?:SECTION:[A-Z_]+)|COMMENTS|AC|DOD):(BEGIN|END) -->$/;
 
+const FENCE_OPENING = /^(`{3,}|~{3,})(.*)$/;
+const LIST_ITEM_MARKER = /^( *)([-+*]|\d{1,9}[.)])(?:[\t ]+|$)/;
+
+function leadingSpaces(line: string): number {
+  let count = 0;
+  while (line.charAt(count) === ' ') count += 1;
+  return count;
+}
+
+/** A fence opener, or undefined: ``` or ~~~, and a backtick opener's info has no backtick. */
+function fenceOpener(text: string): { character: string; minLength: number } | undefined {
+  const opening = FENCE_OPENING.exec(text);
+  const run = opening?.[1] ?? '';
+  if (!run || (run[0] === '`' && (opening?.[2] ?? '').includes('`'))) return undefined;
+  return { character: run[0], minLength: run.length };
+}
+
+export interface FenceTracker {
+  /** True for a fence line or a line inside a fence. */
+  (line: string): boolean;
+  /** Forget any open fence and list, as at a section boundary. */
+  reset(): void;
+}
+
 /**
- * Follows fenced code blocks line by line. Returns true for a fence line or a line inside a
- * fence. A fence closes only on the character that opened it, at least as many times, as
- * CommonMark has it.
+ * Follows fenced code blocks line by line, as upstream v1.57.4's structured-sections does
+ * (CommonMark): an opener is indented at most three spaces past the content column of any
+ * enclosing list item, and may start a list item itself (`- ```js`); a fence closes only on
+ * the character that opened it, at least as many times, with nothing after it.
  */
-export function createFenceTracker(): (line: string) => boolean {
-  let open: { char: string; length: number } | null = null;
-  return (line: string) => {
-    const fence = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
-    if (!open) {
-      if (fence && !(fence[1][0] === '`' && fence[2].includes('`'))) {
-        open = { char: fence[1][0], length: fence[1].length };
-        return true;
+export function createFenceTracker(): FenceTracker {
+  let fence: { character: string; minLength: number } | undefined;
+  const containers: number[] = [];
+  const withinContainer = (indent: number) =>
+    indent <= 3 || containers.some((base) => indent - base >= 0 && indent - base <= 3);
+
+  const track = ((line: string) => {
+    if (fence) {
+      const indent = leadingSpaces(line);
+      if (withinContainer(indent)) {
+        const rest = line.slice(indent);
+        let run = 0;
+        while (rest.charAt(run) === fence.character) run += 1;
+        if (run >= fence.minLength && /^[\t ]*$/.test(rest.slice(run))) fence = undefined;
       }
-      return false;
+      return true;
     }
-    if (
-      fence &&
-      fence[1][0] === open.char &&
-      fence[1].length >= open.length &&
-      !fence[2].trim()
-    ) {
-      open = null;
+    if (line.trim() === '') return false;
+    const indent = leadingSpaces(line);
+    while ((containers[containers.length - 1] ?? 0) > indent) containers.pop();
+    const item = LIST_ITEM_MARKER.exec(line);
+    if (item) {
+      const column = item[0].length;
+      containers.push(column);
+      fence = fenceOpener(line.slice(column));
+    } else if (withinContainer(indent)) {
+      fence = fenceOpener(line.slice(indent));
     }
-    return true;
+    return fence !== undefined;
+  }) as FenceTracker;
+  track.reset = () => {
+    fence = undefined;
+    containers.length = 0;
   };
+  return track;
 }
 
 /**
