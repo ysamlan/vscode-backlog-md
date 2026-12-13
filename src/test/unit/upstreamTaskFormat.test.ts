@@ -561,13 +561,23 @@ describe('local Codex review follow-ups, round 3', () => {
   }
 
   it('keeps the YAML valid when updated_date is written with a quoted key', async () => {
-    const { written, task } = await toggleAndParse(
-      '---\nid: TASK-1\ntitle: Quoted\nstatus: To Do\n"updated_date": \'2026-01-15\'\n---\n'
-    );
-    expect(written.match(/updated_date/g)).toHaveLength(1);
+    const header =
+      '---\nid: TASK-1\ntitle: Quoted\nstatus: To Do\n"updated_date": \'2026-01-15\'\n---\n';
+    const { written, task } = await toggleAndParse(header);
+    // Not a line the toggle can edit in place, so the header is left exactly as written
+    expect(written.startsWith(header)).toBe(true);
     expect(task?.title).toBe('Quoted');
-    expect(task?.updatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
     expect(task?.acceptanceCriteria[0].checked).toBe(true);
+  });
+
+  it('leaves a labeled ---yaml header alone when toggling, instead of adding a second one', async () => {
+    // The parser reads this as body text, taking the title from the heading
+    const header =
+      '---yaml\nid: TASK-1\ntitle: Labeled\nstatus: To Do\ncustom: 1 # keep\n---\n\n# Labeled\n';
+    const { written } = await toggleAndParse(header);
+    expect(written).toBe(
+      `${header}\n## Acceptance Criteria\n<!-- AC:BEGIN -->\n- [x] #1 First\n<!-- AC:END -->\n`
+    );
   });
 
   it('keeps the YAML valid when updated_date is an anchor another field refers to', async () => {
@@ -692,15 +702,17 @@ describe('local Codex review follow-ups, round 4', () => {
     );
   });
 
-  it('rewrites a legacy created_date written with a quoted key when toggling a checklist item', async () => {
+  it('leaves a legacy created_date under a quoted key as written when toggling, with unrelated YAML', async () => {
+    const header =
+      '---\nid: TASK-1\ntitle: Quoted\nstatus: To Do\n"created_date": \'2026-01-15 09:00\'\nreviewed_at: 2026-01-03 # custom\n---\n';
     const filePath = writeFile(
       'tasks/task-1 - Quoted.md',
-      '---\nid: TASK-1\ntitle: Quoted\nstatus: To Do\n"created_date": \'2026-01-15 09:00\'\n---\n\n## Acceptance Criteria\n<!-- AC:BEGIN -->\n- [ ] #1 First\n<!-- AC:END -->\n'
+      `${header}\n## Acceptance Criteria\n<!-- AC:BEGIN -->\n- [ ] #1 First\n<!-- AC:END -->\n`
     );
     await writer.toggleChecklistItem('TASK-1', 'acceptanceCriteria', 1, parser);
     const written = fs.readFileSync(filePath, 'utf-8');
-    expect(frontmatterLine(written, 'created_date')).toBe("'2026-01-15T09:00:00Z'");
-    expect(frontmatterLine(written, 'updated_date')).toMatch(ISO_UTC);
+    // The created_date line can't be edited in place, so the header is not touched at all
+    expect(written.startsWith(header)).toBe(true);
     expect(written).toContain('- [x] #1 First');
   });
 });

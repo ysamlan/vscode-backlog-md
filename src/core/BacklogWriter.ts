@@ -1515,19 +1515,11 @@ export class BacklogWriter {
       : content.replace(regex, toggle);
     if (toggled === content) return;
 
-    // Only the checkbox and the timestamps change, so the rest of the file stays as written.
-    // When the header can't be stamped in place, rewrite it like any other edit.
-    let updated = this.stampUpdatedDate(toggled);
-    if (updated === null) {
-      const { frontmatter, body } = this.extractFrontmatterForRewrite(
-        toggled,
-        'task',
-        task.id,
-        task.filePath
-      );
-      frontmatter.updated_date = nowTimestamp();
-      updated = this.reconstructFile(frontmatter, body);
-    }
+    // Only the checkbox and the timestamp lines change, so the rest of the file stays as
+    // written. A header whose dates can't be edited in place (a quoted key, an anchor, a
+    // labeled `---yaml` delimiter...) is left exactly as it is: the checkbox still flips,
+    // but updated_date is not stamped, rather than rewriting YAML the toggle doesn't own.
+    const updated = this.stampUpdatedDate(toggled) ?? toggled;
     fs.writeFileSync(task.filePath, restoreLineEndings(updated, hasCRLF), 'utf-8');
     parser.invalidateTaskCache(task.filePath);
   }
