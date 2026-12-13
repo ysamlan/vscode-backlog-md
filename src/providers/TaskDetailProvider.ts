@@ -14,6 +14,7 @@ import {
 import { StatusCallbackRunner } from '../core/StatusCallbackRunner';
 import { openWorkspaceFile, isValidLinkString } from '../core/openWorkspaceFile';
 import { createMarkdownRenderer, getWebviewResourceRoots } from './webviewMarkdown';
+import type { PriorityOption } from '../core/priorityConfig';
 
 /**
  * Task detail data structure sent to the webview
@@ -21,7 +22,8 @@ import { createMarkdownRenderer, getWebviewResourceRoots } from './webviewMarkdo
 interface TaskDetailData {
   task: Task;
   statuses: string[];
-  priorities: string[];
+  /** Configured priorities, highest first */
+  priorities: PriorityOption[];
   uniqueLabels: string[];
   uniqueAssignees: string[];
   milestones: Array<{ id: string; label: string }>;
@@ -415,7 +417,7 @@ export class TaskDetailProvider {
       const data: TaskDetailData = {
         task: contextTask,
         statuses,
-        priorities: ['high', 'medium', 'low'],
+        priorities: await this.parser.getPriorityOptions(),
         uniqueLabels,
         uniqueAssignees,
         milestones: milestoneOptions,
@@ -592,6 +594,17 @@ export class TaskDetailProvider {
             const updates: Record<string, unknown> = {};
             if (message.field === 'milestone') {
               updates[message.field] = await this.parser.resolveMilestone(message.value as string);
+            } else if (message.field === 'priority') {
+              const priority = await this.parser.resolvePriorityUpdate(message.value);
+              if (priority === undefined) {
+                // Not a configured priority (config.yml may have changed): show the stored
+                // value and the current choices again rather than an unsaved selection
+                if (TaskDetailProvider.currentPanel) {
+                  await this.sendTaskData(TaskDetailProvider.currentPanel.webview, task);
+                }
+                return;
+              }
+              updates.priority = priority;
             } else {
               updates[message.field] = message.value;
             }

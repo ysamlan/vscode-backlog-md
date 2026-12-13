@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { isReadOnlyTask, type Task, type TaskIdDisplayMode } from '../../lib/types';
+  import { isReadOnlyTask, type PriorityOption, type Task, type TaskIdDisplayMode } from '../../lib/types';
   import TaskCard from '../shared/TaskCard.svelte';
   import { sortCardsByOrdinal, type CardData } from '../../../core/ordinalUtils';
   import { sortCompletedTasks } from '../../../core/utcTimestamp';
@@ -9,6 +9,10 @@
   interface Props {
     status: string;
     label: string;
+    /** Whether this is the final ("done") status column: the last configured status */
+    isFinal: boolean;
+    /** Configured priorities, highest first, for the ordinal tiebreaker */
+    priorities: readonly PriorityOption[];
     tasks: TaskWithBlocks[];
     taskIdDisplay: TaskIdDisplayMode;
     activeEditedTaskId?: string | null;
@@ -25,6 +29,8 @@
   let {
     status,
     label,
+    isFinal,
+    priorities,
     tasks,
     taskIdDisplay,
     activeEditedTaskId = null,
@@ -40,12 +46,9 @@
 
   let dropIndicatorIndex = $state<number | null>(null);
 
-  // Detect "done"/"complete" columns for special sorting
-  let isDoneColumn = $derived(/done|complete/i.test(status));
-
-  // Sort tasks by ordinal; in done/complete columns, tasks without one go newest first
+  // Sort tasks by ordinal; the final column sorts like upstream's completed column, newest first
   let sortedTasks = $derived.by(() => {
-    if (isDoneColumn) {
+    if (isFinal) {
       return sortCompletedTasks(tasks);
     }
     const cardData: CardData[] = tasks.map((t) => ({
@@ -53,7 +56,7 @@
       ordinal: t.ordinal,
       priority: t.priority,
     }));
-    const sortedData = sortCardsByOrdinal(cardData);
+    const sortedData = sortCardsByOrdinal(cardData, priorities);
     return sortedData.map((cd) => tasks.find((t) => t.id === cd.taskId)!);
   });
 

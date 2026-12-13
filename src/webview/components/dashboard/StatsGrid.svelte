@@ -9,11 +9,8 @@
 
   let { stats }: Props = $props();
 
-  // Use the last status as the "done" status for completion percentage
-  let statusNames = $derived(Object.keys(stats.byStatus));
-  let doneStatusName = $derived(statusNames.length > 0 ? statusNames[statusNames.length - 1] : 'Done');
   const completionPct = $derived(
-    stats.totalTasks > 0 ? Math.round(((stats.byStatus[doneStatusName] || 0) / stats.totalTasks) * 100) : 0
+    stats.totalTasks > 0 ? Math.round((stats.doneCount / stats.totalTasks) * 100) : 0
   );
 
   function handleStatusClick(status: string) {

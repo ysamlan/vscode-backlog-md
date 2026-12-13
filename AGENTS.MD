@@ -250,7 +250,7 @@ parent_task_id: TASK-5 # string (optional, for subtasks)
 subtasks:
   - TASK-5.1 # string[] (optional, dot notation)
   - TASK-5.2
-priority: high # lowercase (optional)
+priority: high # one of config priorities, lowercased (optional)
 type: feature # string (optional, v1.48+), from config types
 project: web # string (optional, v1.51+), from config projects
 ordinal: 1500 # number (optional, for ordering)
@@ -273,7 +273,7 @@ onStatusChange: './scripts/notify.sh' # string (optional, per-task callback)
 - `due_date` is a day with no time or timezone; upstream refuses invalid values. The extension's writer refuses them too, and its parser ignores an invalid stored value rather than hiding the task.
 - Legacy date formats `DD-MM-YY`, `DD/MM/YY`, `DD.MM.YY` are read for display and left as written.
 - Assignees with `@` prefix: auto-quoted (`'@alice'`).
-- Priority: always lowercase.
+- Priority: stored lowercased with whitespace collapsed (`Very High` → `very high`), whatever config `priorities` lists.
 - Subtask IDs: dot notation `TASK-5.1`, `TASK-5.2`.
 
 #### Body Sections
@@ -371,9 +371,10 @@ Parsed as line-by-line `key: value` (not strict YAML). Comments with `#`.
 
 ```yaml
 project_name: 'My Project' # string, required
-statuses: ['To Do', 'In Progress', 'Done'] # string[], valid task statuses
+statuses: ['To Do', 'In Progress', 'Done'] # string[], valid task statuses; the last is the final ("done") status. A task status not listed is kept as written and gets its own Kanban column after these
 default_status: 'To Do' # string, default for new tasks (first status if omitted)
 labels: ['bug', 'feature'] # string[], predefined labels
+priorities: ['Critical', 'High', 'Medium', 'Low'] # string[], highest first, any words (v1.48+; default High, Medium, Low)
 types: ['bug', 'feature', 'enhancement', 'task', 'chore', 'docs', 'spike'] # string[], task types (v1.48+; these are the defaults)
 projects: ['web', 'cli'] # string[], projects a task can belong to (v1.51+)
 milestones: ['v1.0', 'v2.0'] # string[], predefined milestones
@@ -426,6 +427,9 @@ date_format: 'yyyy-mm-dd' # string, display format
 - **Archive**: moves to `archive/{tasks,drafts,milestones}/` and is the only way off the board (upstream v1.54 removed "Complete"). The record keeps its ID (never reused), status, and every link other tasks hold to it. Archived tasks are read-only until restored
 - **Delete**: permanent, and only for archived tasks (archive first). Vacates the ID and removes links to it like demote. Refused while other tasks name it as parent
 - **IDs**: task IDs are allocated past every ID in `tasks/`, `archive/tasks/` and `completed/`; doc/decision IDs past `archive/docs/` and `archive/decisions/` too
+- **Statuses**: a task's status is kept as written, never mapped onto another (`Completed`, `Not Done` stay as they are); a configured status in other letter case groups under the configured spelling
+- **Final status** (v1.56+): the last configured status (`Done` by default), compared trimmed and case-insensitively. It alone counts as done: milestone progress, the newest-first Kanban column, dependency satisfaction. A status named "Done" that is not last is not done
+- **Priorities** (v1.48+): config `priorities` lists them highest first (`High, Medium, Low` when unset). Menus offer the configured list; sorting ranks by position, and a priority not configured sorts with no priority. The extension's parser keeps any stored priority (lowercased), as upstream's does
 - **Dependencies**: a dependency on an archived task counts as satisfied only when it is in the final (last configured) status
 - **Status callbacks**: per-task `onStatusChange` overrides global config
 - **Timestamps**: `created_date` set once; `updated_date` on every modification

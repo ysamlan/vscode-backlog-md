@@ -49,7 +49,11 @@ const sampleTask: Task = {
 const sampleTaskData = {
   task: sampleTask,
   statuses: ['To Do', 'In Progress', 'Done'],
-  priorities: ['high', 'medium', 'low'],
+  priorities: [
+    { label: 'High', value: 'high' },
+    { label: 'Medium', value: 'medium' },
+    { label: 'Low', value: 'low' },
+  ],
   uniqueLabels: ['bug', 'feature', 'urgent'],
   uniqueAssignees: ['@alice', '@bob'],
   milestones: [
@@ -245,6 +249,28 @@ test.describe('Task Detail', () => {
   });
 
   test.describe('Priority Dropdown', () => {
+    test('offers the configured priorities and keeps an unconfigured current one', async ({
+      page,
+    }) => {
+      await postMessageToWebview(page, {
+        type: 'taskData',
+        data: {
+          ...sampleTaskData,
+          task: { ...sampleTask, priority: 'urgent' },
+          priorities: [
+            { label: 'P0', value: 'p0' },
+            { label: 'P1', value: 'p1' },
+          ],
+        },
+      });
+      await page.waitForTimeout(50);
+
+      const select = page.locator('[data-testid="priority-select"]');
+      await expect(select.locator('option')).toHaveText(['No Priority', 'P0', 'P1', 'Urgent']);
+      await expect(select).toHaveValue('urgent');
+      await expect(page.locator('[data-testid="priority-icon-urgent"]')).toBeVisible();
+    });
+
     test('displays the current priority', async ({ page }) => {
       await expect(page.locator('[data-testid="priority-select"]')).toHaveValue('medium');
     });
@@ -303,7 +329,7 @@ test.describe('Task Detail', () => {
       });
     });
 
-    test('sends undefined when priority is cleared', async ({ page }) => {
+    test('sends an empty value when priority is cleared', async ({ page }) => {
       await clearPostedMessages(page);
 
       await page.locator('[data-testid="priority-select"]').selectOption('');
@@ -312,7 +338,7 @@ test.describe('Task Detail', () => {
       expect(message).toEqual({
         type: 'updateField',
         field: 'priority',
-        value: undefined,
+        value: '',
       });
     });
   });

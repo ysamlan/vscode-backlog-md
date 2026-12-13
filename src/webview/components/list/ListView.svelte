@@ -1,11 +1,15 @@
 <script lang="ts">
   import {
     isReadOnlyTask,
+    isTerminalStatus,
+    inStatusColumn,
     getReadOnlyTaskContext,
     type Task,
     type Milestone,
+    type PriorityOption,
     type TaskIdDisplayMode,
   } from '../../lib/types';
+  import { priorityRanker } from '../../../core/priorityConfig';
   import { statusToClass, customStatusStyle } from '../../lib/statusColors';
   import { formatTaskIdForDisplay } from '../../lib/taskIdDisplay';
   import { compareByOrdinal, calculateOrdinalsForDrop, type CardData } from '../../../core/ordinalUtils';
@@ -16,6 +20,8 @@
   interface Props {
     tasks: TaskWithBlocks[];
     statuses: string[];
+    /** Configured priorities, highest first */
+    priorities: PriorityOption[];
     milestones: Milestone[];
     taskIdDisplay: TaskIdDisplayMode;
     activeEditedTaskId?: string | null;
@@ -40,6 +46,7 @@
   let {
     tasks,
     statuses = [],
+    priorities,
     milestones,
     taskIdDisplay,
     activeEditedTaskId = null,
@@ -61,9 +68,20 @@
     onReadOnlyDragAttempt,
   }: Props = $props();
 
-  let statusOrder = $derived(
-    Object.fromEntries(statuses.map((status, index) => [status.toLowerCase(), index])) as Record<string, number>
-  );
+  // Configured statuses in config order (any letter case), then each status config does not
+  // list by its exact spelling, as the Kanban columns group them, so a status group is contiguous
+  let rankStatus = $derived.by(() => {
+    const configured = new Map(statuses.map((status, index) => [status.toLowerCase(), index]));
+    const extras = new Map<string, number>();
+    for (const task of tasks) {
+      const status = task.status.trim();
+      if (!configured.has(status.toLowerCase()) && !extras.has(status)) {
+        extras.set(status, statuses.length + extras.size);
+      }
+    }
+    return (status: string) =>
+      configured.get(status.trim().toLowerCase()) ?? extras.get(status.trim()) ?? statuses.length;
+  });
 
   let currentSort = $state<{ field: string; direction: 'asc' | 'desc' }>({
     field: 'status',
@@ -102,12 +120,9 @@
     if (!isDraftsView && !isArchivedView) {
       const filterStatus = getFilterStatus(currentFilter);
       if (filterStatus) {
-        filtered = filtered.filter((t) => t.status.toLowerCase() === filterStatus.toLowerCase());
+        filtered = filtered.filter((t) => inStatusColumn(t.status, filterStatus, statuses));
       } else if (currentFilter === 'not-done') {
-        const lastStatus = statuses[statuses.length - 1];
-        if (lastStatus) {
-          filtered = filtered.filter((t) => t.status.toLowerCase() !== lastStatus.toLowerCase());
-        }
+        filtered = filtered.filter((t) => !isTerminalStatus(t.status, statuses));
       }
     }
 
@@ -137,6 +152,8 @@
   });
 
   // Sort tasks
+  let rankPriority = $derived(priorityRanker(priorities));
+
   let sortedTasks = $derived.by(() => {
     const dir = currentSort.direction === 'asc' ? 1 : -1;
     return [...filteredTasks].sort((a, b) => {
@@ -144,14 +161,14 @@
       let bVal: string | number = (b as Record<string, unknown>)[currentSort.field] as string ?? '';
 
       if (currentSort.field === 'priority') {
-        const order: Record<string, number> = { high: 0, medium: 1, low: 2, '': 3 };
-        aVal = order[aVal as string] ?? 3;
-        bVal = order[bVal as string] ?? 3;
+        // Highest configured priority first; unconfigured and no priority last
+        aVal = -rankPriority(aVal);
+        bVal = -rankPriority(bVal);
       }
 
       if (currentSort.field === 'status') {
-        aVal = statusOrder[(aVal as string).toLowerCase()] ?? statuses.length;
-        bVal = statusOrder[(bVal as string).toLowerCase()] ?? statuses.length;
+        aVal = rankStatus(aVal as string);
+        bVal = rankStatus(bVal as string);
       }
 
       let cmp: number;
@@ -168,7 +185,7 @@
       if (currentSort.field === 'status') {
         const cardA: CardData = { taskId: a.id, ordinal: a.ordinal, priority: a.priority };
         const cardB: CardData = { taskId: b.id, ordinal: b.ordinal, priority: b.priority };
-        return compareByOrdinal(cardA, cardB);
+        return compareByOrdinal(cardA, cardB, rankPriority);
       }
 
       // Tiebreaker: title (case-insensitive), then ID
@@ -311,7 +328,7 @@
     if (
       !draggedTask ||
       !targetTask ||
-      draggedTask.status.toLowerCase() !== targetTask.status.toLowerCase() ||
+      !inStatusColumn(draggedTask.status, targetTask.status, statuses) ||
       isReadOnlyTask(draggedTask) ||
       isReadOnlyTask(targetTask)
     ) {
@@ -352,7 +369,7 @@
     if (
       !draggedTask ||
       !targetTask ||
-      draggedTask.status.toLowerCase() !== targetTask.status.toLowerCase() ||
+      !inStatusColumn(draggedTask.status, targetTask.status, statuses) ||
       isReadOnlyTask(draggedTask) ||
       isReadOnlyTask(targetTask)
     ) {
@@ -361,7 +378,7 @@
     }
 
     // Get tasks in the same status group (in current sorted order)
-    const statusGroup = sortedTasks.filter((t) => t.status.toLowerCase() === draggedTask.status.toLowerCase());
+    const statusGroup = sortedTasks.filter((t) => inStatusColumn(t.status, draggedTask.status, statuses));
 
     // Build card data for the status group
     const existingCards: CardData[] = statusGroup.map((t) => ({
@@ -470,9 +487,9 @@
         data-testid="priority-filter"
       >
         <option value="">All Priorities</option>
-        <option value="high">High</option>
-        <option value="medium">Medium</option>
-        <option value="low">Low</option>
+        {#each priorities as option (option.value)}
+          <option value={option.value}>{option.label}</option>
+        {/each}
       </select>
     </div>
   {/if}

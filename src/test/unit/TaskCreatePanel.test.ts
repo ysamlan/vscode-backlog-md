@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach, Mock } from 'vitest';
+import { getPriorityOptions } from '../../core/priorityConfig';
 import * as vscode from 'vscode';
 import { TaskCreatePanel } from '../../providers/TaskCreatePanel';
 import { BacklogParser } from '../../core/BacklogParser';
@@ -55,6 +56,7 @@ describe('TaskCreatePanel', () => {
         title: 'Untitled',
       }),
       getStatuses: vi.fn().mockResolvedValue(['To Do', 'In Progress', 'Done']),
+      getPriorityOptions: vi.fn().mockResolvedValue(getPriorityOptions()),
       getUniqueLabels: vi.fn().mockResolvedValue([]),
       getUniqueAssignees: vi.fn().mockResolvedValue([]),
       getMilestones: vi.fn().mockResolvedValue([]),

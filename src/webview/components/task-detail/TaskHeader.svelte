@@ -1,5 +1,6 @@
 <script lang="ts">
-  import type { TaskStatus, TaskPriority } from '../../lib/types';
+  import { statusMenuOptions, type TaskStatus, type TaskPriority, type PriorityOption } from '../../lib/types';
+  import { priorityClassName, priorityMenuOptions } from '../../../core/priorityConfig';
   import { statusToClass, customStatusStyle } from '../../lib/statusColors';
   import PriorityIcon from '../shared/PriorityIcon.svelte';
 
@@ -9,11 +10,13 @@
     status: TaskStatus;
     priority: TaskPriority | undefined;
     statuses: string[];
+    priorities: PriorityOption[];
     isBlocked: boolean;
     isReadOnly?: boolean;
     onUpdateTitle: (title: string) => void;
     onUpdateStatus: (status: string) => void;
-    onUpdatePriority: (priority: string | undefined) => void;
+    /** '' clears the priority */
+    onUpdatePriority: (priority: string) => void;
   }
 
   let {
@@ -22,6 +25,7 @@
     status,
     priority,
     statuses,
+    priorities,
     isBlocked,
     isReadOnly = false,
     onUpdateTitle,
@@ -48,8 +52,9 @@
 
   const statusClass = $derived(statusToClass(status));
   const statusInlineStyle = $derived(customStatusStyle(status));
-  const priorityClass = $derived(priority ? `priority-${priority}` : '');
-  const priorities = ['high', 'medium', 'low'];
+  const priorityClass = $derived(priority ? `priority-${priorityClassName(priority)}` : '');
+  const priorityOptions = $derived(priorityMenuOptions(priorities, priority));
+  const statusOptions = $derived(statusMenuOptions(statuses, status));
 
   function autoResize() {
     if (!titleEl) return;
@@ -81,8 +86,7 @@
   }
 
   function handlePriorityChange(e: Event) {
-    const value = (e.target as HTMLSelectElement).value || undefined;
-    onUpdatePriority(value);
+    onUpdatePriority((e.target as HTMLSelectElement).value);
   }
 </script>
 
@@ -108,7 +112,7 @@
       disabled={isReadOnly}
       onchange={handleStatusChange}
     >
-      {#each statuses as s (s)}
+      {#each statusOptions as s (s)}
         <option value={s}>{s}</option>
       {/each}
     </select>
@@ -124,8 +128,8 @@
         onchange={handlePriorityChange}
       >
         <option value="">No Priority</option>
-        {#each priorities as p (p)}
-          <option value={p}>{p.charAt(0).toUpperCase() + p.slice(1)}</option>
+        {#each priorityOptions as option (option.value)}
+          <option value={option.value}>{option.label}</option>
         {/each}
       </select>
     </span>

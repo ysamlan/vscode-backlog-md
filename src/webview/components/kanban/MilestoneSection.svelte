@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Task, Milestone, TaskIdDisplayMode } from '../../lib/types';
+  import { inStatusColumn, isTerminalStatus, type PriorityOption, type Task, type Milestone, type TaskIdDisplayMode } from '../../lib/types';
   import KanbanColumn from './KanbanColumn.svelte';
 
   type TaskWithBlocks = Task & { blocksTaskIds?: string[] };
@@ -14,6 +14,10 @@
     milestoneLabel: string;
     tasks: TaskWithBlocks[];
     columns: StatusColumn[];
+    /** Configured statuses, in order: the last is the final ("done") status */
+    statuses: string[];
+    /** Configured priorities, highest first */
+    priorities: readonly PriorityOption[];
     collapsed: boolean;
     taskIdDisplay: TaskIdDisplayMode;
     activeEditedTaskId?: string | null;
@@ -29,6 +33,8 @@
     milestoneLabel,
     tasks,
     columns,
+    statuses,
+    priorities,
     collapsed,
     taskIdDisplay,
     activeEditedTaskId = null,
@@ -45,7 +51,7 @@
   let displayName = $derived(milestoneLabel);
 
   // Progress calculation
-  let doneTasks = $derived(tasks.filter((t) => t.status.toLowerCase() === 'done').length);
+  let doneTasks = $derived(tasks.filter((t) => isTerminalStatus(t.status, statuses)).length);
   let totalTasks = $derived(tasks.length);
   let progressPct = $derived(totalTasks > 0 ? Math.round((doneTasks / totalTasks) * 100) : 0);
 
@@ -92,10 +98,12 @@
   <div class="milestone-content">
     <div class="kanban-board nested">
       {#each columns as col (col.status)}
-        {@const columnTasks = tasks.filter((t) => t.status.toLowerCase() === col.status.toLowerCase())}
+        {@const columnTasks = tasks.filter((t) => inStatusColumn(t.status, col.status, statuses))}
         <KanbanColumn
           status={col.status}
           label={col.label}
+          isFinal={isTerminalStatus(col.status, statuses)}
+          {priorities}
           tasks={columnTasks}
           collapsed={false}
           {taskIdDisplay}

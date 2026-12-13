@@ -1,18 +1,10 @@
-import { canonicalTaskId, isArchivedTask, taskIdPrefix, type Task } from './types';
-
-/** Upstream's DEFAULT_STATUSES, used when config.yml configures none. */
-const DEFAULT_STATUSES = ['To Do', 'In Progress', 'Done'] as const;
-
-/**
- * The final ("done") status is the last configured status, or upstream's default `Done`
- * when none are configured. Compared trimmed and case-insensitively, as upstream.
- */
-export function isTerminalStatus(status: string | undefined, statuses: readonly string[]): boolean {
-  const effective = statuses.length > 0 ? statuses : DEFAULT_STATUSES;
-  const terminal = effective[effective.length - 1].trim();
-  if (!terminal) return false;
-  return (status ?? '').trim().toLowerCase() === terminal.toLowerCase();
-}
+import {
+  canonicalTaskId,
+  isArchivedTask,
+  isTerminalStatus,
+  taskIdPrefix,
+  type Task,
+} from './types';
 
 /** Finds the record a dependency names, given the ID of the task that holds the dependency. */
 export type DependencyLookup = (

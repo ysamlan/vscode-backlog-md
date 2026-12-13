@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Task, Milestone, TaskIdDisplayMode } from '../../lib/types';
+  import { inStatusColumn, isTerminalStatus, type Task, type Milestone, type PriorityOption, type TaskIdDisplayMode } from '../../lib/types';
   import KanbanColumn from './KanbanColumn.svelte';
   import MilestoneSection from './MilestoneSection.svelte';
   import { calculateOrdinalsForDrop, type CardData } from '../../../core/ordinalUtils';
@@ -14,6 +14,8 @@
   interface Props {
     tasks: TaskWithBlocks[];
     columns: StatusColumn[];
+    /** Configured priorities, highest first */
+    priorities: readonly PriorityOption[];
     milestoneGrouping: boolean;
     configMilestones: Milestone[];
     collapsedColumns: Set<string>;
@@ -38,6 +40,7 @@
   let {
     tasks,
     columns,
+    priorities,
     milestoneGrouping,
     configMilestones,
     collapsedColumns,
@@ -56,6 +59,21 @@
 
   // Filter out subtasks (they are represented by progress on parent cards)
   let topLevelTasks = $derived(tasks.filter((t) => !t.parentTaskId));
+
+  // Configured statuses, in order: the last is the final ("done") status
+  let statuses = $derived(columns.map((c) => c.status));
+
+  // A column per configured status (any letter case), then one per other status a task holds,
+  // spelled exactly, so no task is hidden (upstream's buildKanbanStatusGroups)
+  let boardColumns = $derived.by(() => {
+    const configured = new Set(statuses.map((s) => s.trim().toLowerCase()));
+    const extra = new Set<string>();
+    for (const task of topLevelTasks) {
+      const status = task.status.trim();
+      if (status && !configured.has(status.toLowerCase())) extra.add(status);
+    }
+    return [...columns, ...[...extra].map((status) => ({ status, label: status }))];
+  });
 
   // Group tasks by milestone
   let milestoneGroups = $derived.by(() => {
@@ -158,7 +176,9 @@
           milestoneId={group.id}
           milestoneLabel={group.label}
           tasks={group.tasks}
-          {columns}
+          columns={boardColumns}
+          {statuses}
+          {priorities}
           collapsed={collapsedMilestones.has(group.id ?? '__uncategorized__')}
           {taskIdDisplay}
           {activeEditedTaskId}
@@ -182,11 +202,13 @@
   </div>
 {:else}
   <div class="kanban-board">
-    {#each columns as col (col.status)}
-      {@const columnTasks = topLevelTasks.filter((t) => t.status.toLowerCase() === col.status.toLowerCase())}
+    {#each boardColumns as col (col.status)}
+      {@const columnTasks = topLevelTasks.filter((t) => inStatusColumn(t.status, col.status, statuses))}
       <KanbanColumn
         status={col.status}
         label={col.label}
+        isFinal={isTerminalStatus(col.status, statuses)}
+        {priorities}
         tasks={columnTasks}
         collapsed={collapsedColumns.has(col.status)}
         {taskIdDisplay}

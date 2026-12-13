@@ -12,12 +12,8 @@ import * as yaml from 'js-yaml';
 import { BacklogWriter } from '../../core/BacklogWriter';
 import { BacklogParser } from '../../core/BacklogParser';
 import { initializeBacklog } from '../../core/initBacklog';
-import {
-  createDependencyLookup,
-  isTerminalStatus,
-  resolveDependencyBlockers,
-} from '../../core/dependencyReadiness';
-import { canonicalTaskId, taskIdsEqual, type Task } from '../../core/types';
+import { createDependencyLookup, resolveDependencyBlockers } from '../../core/dependencyReadiness';
+import { canonicalTaskId, isTerminalStatus, taskIdsEqual, type Task } from '../../core/types';
 
 let root: string;
 let backlog: string;

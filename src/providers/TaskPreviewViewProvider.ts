@@ -101,6 +101,7 @@ export class TaskPreviewViewProvider extends BaseViewProvider {
       this.selectedTaskRef
     );
     const statuses = await this.parser.getStatuses();
+    const priorities = await this.parser.getPriorityOptions();
     const parseMarkdown = createMarkdownRenderer(
       this._view.webview,
       taskWithBlocks.filePath,
@@ -122,6 +123,7 @@ export class TaskPreviewViewProvider extends BaseViewProvider {
       type: 'taskPreviewData',
       task: taskWithBlocks,
       statuses,
+      priorities,
       descriptionHtml,
       planHtml,
       notesHtml,
@@ -178,15 +180,15 @@ export class TaskPreviewViewProvider extends BaseViewProvider {
         if (typeof message.updates.status === 'string') {
           updates.status = message.updates.status;
         }
-        if (
-          message.updates.priority === 'high' ||
-          message.updates.priority === 'medium' ||
-          message.updates.priority === 'low' ||
-          message.updates.priority === undefined
-        ) {
-          updates.priority = message.updates.priority;
+        if ('priority' in message.updates) {
+          const priority = await this.parser.resolvePriorityUpdate(message.updates.priority);
+          if (priority !== undefined) updates.priority = priority;
         }
-        if (Object.keys(updates).length === 0) return;
+        if (Object.keys(updates).length === 0) {
+          // A priority config no longer lists: show the stored value and current choices again
+          await this.refresh();
+          return;
+        }
 
         const writer = new BacklogWriter();
         await writer.updateTask(message.taskId, updates, this.parser);

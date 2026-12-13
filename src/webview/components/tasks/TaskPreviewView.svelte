@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { onMessage, vscode } from '../../stores/vscode.svelte';
-  import type { Task, TaskPriority } from '../../lib/types';
+  import type { PriorityOption, Task } from '../../lib/types';
   import CompactTaskDetails from './CompactTaskDetails.svelte';
 
   type TaskWithBlocks = Task & { blocksTaskIds?: string[] };
@@ -16,6 +16,7 @@
 
   let task = $state<TaskWithBlocks | null>(null);
   let statuses = $state<string[]>([]);
+  let priorities = $state<PriorityOption[]>([]);
   let descriptionHtml = $state('');
   let planHtml = $state('');
   let notesHtml = $state('');
@@ -27,6 +28,7 @@
       case 'taskPreviewData':
         task = message.task as TaskWithBlocks;
         statuses = (message.statuses as string[]) || [];
+        priorities = (message.priorities as PriorityOption[]) || [];
         descriptionHtml = (message.descriptionHtml as string) || '';
         planHtml = (message.planHtml as string) || '';
         notesHtml = (message.notesHtml as string) || '';
@@ -36,6 +38,7 @@
       case 'taskPreviewCleared':
         task = null;
         statuses = [];
+        priorities = [];
         descriptionHtml = '';
         planHtml = '';
         notesHtml = '';
@@ -63,7 +66,7 @@
     });
   }
 
-  function handleUpdatePriority(selectedTask: TaskWithBlocks, priority: TaskPriority | undefined) {
+  function handleUpdatePriority(selectedTask: TaskWithBlocks, priority: string) {
     vscode.postMessage({
       type: 'updateTask',
       taskId: selectedTask.id,
@@ -115,6 +118,7 @@
 <CompactTaskDetails
   {task}
   {statuses}
+  {priorities}
   {descriptionHtml}
   {planHtml}
   {notesHtml}

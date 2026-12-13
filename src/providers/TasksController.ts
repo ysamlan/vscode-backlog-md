@@ -1,13 +1,10 @@
 import * as vscode from 'vscode';
-import {
-  createDependencyLookup,
-  isTerminalStatus,
-  resolveDependencyBlockers,
-} from '../core/dependencyReadiness';
+import { createDependencyLookup, resolveDependencyBlockers } from '../core/dependencyReadiness';
 import {
   WebviewMessage,
   ExtensionMessage,
   DataSourceMode,
+  isTerminalStatus,
   Task,
   TaskSource,
   TaskIdDisplayMode,
@@ -17,6 +14,7 @@ import {
 } from '../core/types';
 import { BacklogParser, computeSubtasks } from '../core/BacklogParser';
 import { BacklogWriter } from '../core/BacklogWriter';
+import { getPriorityOptions, type PriorityOption } from '../core/priorityConfig';
 import { TaskDetailProvider } from './TaskDetailProvider';
 import { StatusCallbackRunner } from '../core/StatusCallbackRunner';
 import { detectIntegration } from '../core/AgentIntegrationDetector';
@@ -178,11 +176,12 @@ export class TasksController {
     }
 
     try {
-      // Determine which tasks to load based on mode
+      // Determine which tasks to load based on mode (the dashboard sends config itself)
       if (this.viewMode === 'dashboard') {
         await this.refreshDashboard();
         return;
       }
+      await this.postConfig();
 
       if (this.viewMode === 'docs') {
         await this.refreshDocuments();
@@ -194,15 +193,10 @@ export class TasksController {
         return;
       }
 
-      // Read config for project name and cross-branch mode
-      const config = await this.parser.getConfig();
-      this.host.postMessage({
-        type: 'configUpdated',
-        config: { projectName: config.project_name },
-      });
       this.host.postMessage({ type: 'settingsUpdated', settings: this.getTasksViewSettings() });
 
       // Activate cross-branch mode from config
+      const config = await this.parser.getConfig();
       if (config.check_active_branches) {
         this.dataSourceMode = 'cross-branch';
       }
@@ -455,13 +449,9 @@ export class TasksController {
         if (typeof message.updates.status === 'string') {
           updates.status = message.updates.status;
         }
-        if (
-          message.updates.priority === 'high' ||
-          message.updates.priority === 'medium' ||
-          message.updates.priority === 'low' ||
-          message.updates.priority === undefined
-        ) {
-          updates.priority = message.updates.priority;
+        if ('priority' in message.updates) {
+          const priority = await this.parser.resolvePriorityUpdate(message.updates.priority);
+          if (priority !== undefined) updates.priority = priority;
         }
 
         if (Object.keys(updates).length === 0) break;
@@ -883,6 +873,19 @@ export class TasksController {
     }
   }
 
+  /** Every tab needs the project name and the configured priorities. */
+  private async postConfig(): Promise<void> {
+    if (!this.parser) return;
+    const config = await this.parser.getConfig();
+    this.host.postMessage({
+      type: 'configUpdated',
+      config: {
+        projectName: config.project_name,
+        priorities: getPriorityOptions(config.priorities),
+      },
+    });
+  }
+
   /**
    * Refresh dashboard statistics and send to webview
    */
@@ -890,12 +893,15 @@ export class TasksController {
     if (!this.host.isReady() || !this.parser) return;
 
     try {
-      const [tasks, completedTasks, statuses] = await Promise.all([
+      // The dashboard lists the current priorities, even when switched to from another tab
+      await this.postConfig();
+      const [tasks, completedTasks, statuses, priorities] = await Promise.all([
         this.parser.getTasks(),
         this.parser.getCompletedTasks(),
         this.parser.getStatuses(),
+        this.parser.getPriorityOptions(),
       ]);
-      const stats = this.computeStatistics(tasks, completedTasks.length, statuses);
+      const stats = this.computeStatistics(tasks, completedTasks.length, statuses, priorities);
       this.host.postMessage({ type: 'statsUpdated', stats });
     } catch (error) {
       console.error('[Backlog.md] Error refreshing dashboard stats:', error);
@@ -906,42 +912,50 @@ export class TasksController {
   /**
    * Compute statistics from tasks.
    * The statuses array comes from the backlog config. The last status in the list
-   * is treated as the "done" status for milestone completion tracking.
+   * is the final ("done") status for doneCount and milestone completion, as upstream.
+   * byPriority lists the configured priorities highest first, then any other priority a task
+   * holds; tasks with no priority are counted in noPriority, apart from a priority named "none".
    */
   private computeStatistics(
     tasks: Task[],
-    completedCount: number = 0,
-    statuses: string[] = ['To Do', 'In Progress', 'Done']
+    completedCount: number,
+    statuses: string[],
+    priorities: PriorityOption[]
   ): {
     totalTasks: number;
     completedCount: number;
+    doneCount: number;
     byStatus: Record<string, number>;
     byPriority: Record<string, number>;
+    noPriority: number;
     milestones: Array<{ name: string; total: number; done: number }>;
   } {
     // Build byStatus dynamically: start with all config statuses (preserving order)
-    const byStatus: Record<string, number> = {};
+    // Keyed by values from task files: no prototype, so `constructor` or `__proto__` count too
+    const byStatus: Record<string, number> = Object.create(null);
     for (const status of statuses) {
       byStatus[status] = 0;
     }
 
-    const byPriority: Record<string, number> = {
-      high: 0,
-      medium: 0,
-      low: 0,
-      none: 0,
-    };
-
-    // The last configured status is treated as the "done" status
-    const doneStatus = statuses.length > 0 ? statuses[statuses.length - 1] : 'Done';
+    const byPriority: Record<string, number> = Object.create(null);
+    for (const priority of priorities) {
+      byPriority[priority.value] = 0;
+    }
+    let noPriority = 0;
 
     const milestoneMap = new Map<string, { total: number; done: number }>();
+    let doneCount = 0;
 
     for (const task of tasks) {
       byStatus[task.status] = (byStatus[task.status] || 0) + 1;
+      const done = isTerminalStatus(task.status, statuses);
+      if (done) doneCount++;
 
-      const priority = task.priority || 'none';
-      byPriority[priority] = (byPriority[priority] || 0) + 1;
+      if (task.priority) {
+        byPriority[task.priority] = (byPriority[task.priority] || 0) + 1;
+      } else {
+        noPriority++;
+      }
 
       if (task.milestone) {
         if (!milestoneMap.has(task.milestone)) {
@@ -949,9 +963,7 @@ export class TasksController {
         }
         const m = milestoneMap.get(task.milestone)!;
         m.total++;
-        if (task.status === doneStatus) {
-          m.done++;
-        }
+        if (done) m.done++;
       }
     }
 
@@ -966,8 +978,10 @@ export class TasksController {
     return {
       totalTasks: tasks.length,
       completedCount,
+      doneCount,
       byStatus,
       byPriority,
+      noPriority,
       milestones,
     };
   }

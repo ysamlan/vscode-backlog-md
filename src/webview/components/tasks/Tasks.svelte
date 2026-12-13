@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { getReadOnlyTaskContext, type Task, type Milestone, type TaskStatus, type DashboardStats, type TabMode, type BacklogDocument, type BacklogDecision, type TaskIdDisplayMode } from '../../lib/types';
+  import { getReadOnlyTaskContext, type Task, type Milestone, type TaskStatus, type DashboardStats, type TabMode, type BacklogDocument, type BacklogDecision, type TaskIdDisplayMode, type PriorityOption } from '../../lib/types';
+  import { DEFAULT_PRIORITY_OPTIONS } from '../../../core/priorityConfig';
   import { vscode, onMessage } from '../../stores/vscode.svelte';
   import KanbanBoard from '../kanban/KanbanBoard.svelte';
   import ListView from '../list/ListView.svelte';
@@ -38,6 +39,7 @@
 
   // Config state
   let projectName = $state<string | undefined>(undefined);
+  let priorities = $state<PriorityOption[]>([...DEFAULT_PRIORITY_OPTIONS]);
 
   // Documents & Decisions state
   let documents = $state<BacklogDocument[]>([]);
@@ -182,6 +184,13 @@
 
       case 'configUpdated':
         projectName = message.config?.projectName;
+        if (message.config?.priorities) {
+          priorities = message.config.priorities;
+          // A filter on a priority config no longer lists would hide tasks with no way to clear it
+          if (currentPriority && !priorities.some((p) => p.value === currentPriority)) {
+            currentPriority = '';
+          }
+        }
         break;
 
       case 'integrationBannerState':
@@ -507,6 +516,7 @@
       <KanbanBoard
         {tasks}
         {columns}
+        {priorities}
         {milestoneGrouping}
         {configMilestones}
         {collapsedColumns}
@@ -529,6 +539,7 @@
     <ListView
       {tasks}
       {statuses}
+      {priorities}
       milestones={configMilestones}
       {taskIdDisplay}
       {activeEditedTaskId}
@@ -554,6 +565,7 @@
     <ListView
       {tasks}
       {statuses}
+      {priorities}
       milestones={configMilestones}
       {taskIdDisplay}
       {activeEditedTaskId}
@@ -574,7 +586,7 @@
   </div>
 {:else if activeTab === 'dashboard'}
   <div id="dashboard-view" class="view-content">
-    <Dashboard stats={dashboardStats} {noBacklog} {projectName} />
+    <Dashboard stats={dashboardStats} {noBacklog} {projectName} {priorities} />
   </div>
 {:else if activeTab === 'docs'}
   <div id="docs-view" class="view-content">

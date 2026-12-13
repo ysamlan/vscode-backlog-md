@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { DashboardStats } from '../../lib/types';
+  import type { DashboardStats, PriorityOption } from '../../lib/types';
   import StatsGrid from './StatsGrid.svelte';
   import StatusBreakdown from './StatusBreakdown.svelte';
   import PriorityBreakdown from './PriorityBreakdown.svelte';
@@ -10,10 +10,13 @@
     stats = null,
     noBacklog = false,
     projectName = undefined,
+    priorities,
   }: {
     stats: DashboardStats | null;
     noBacklog?: boolean;
     projectName?: string;
+    /** Configured priorities, highest first */
+    priorities: PriorityOption[];
   } = $props();
 
   const viewState = $derived(
@@ -40,7 +43,7 @@
   {:else if viewState === 'stats' && stats}
     <StatsGrid {stats} />
     <StatusBreakdown {stats} />
-    <PriorityBreakdown {stats} />
+    <PriorityBreakdown {stats} {priorities} />
     <MilestoneList milestones={stats.milestones} />
   {/if}
 </div>

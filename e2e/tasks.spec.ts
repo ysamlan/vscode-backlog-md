@@ -899,6 +899,170 @@ test.describe('Tasks View', () => {
       );
       expect(await doneColumnIds(page)).toEqual(['TASK-2', 'TASK-1']);
     });
+
+    test('the final configured column sorts newest first, whatever it is called', async ({
+      page,
+    }) => {
+      // 'Done' is not final here, so it orders like any other column (priority, then ID)
+      await postMessageToWebview(page, {
+        type: 'statusesUpdated',
+        statuses: ['To Do', 'Done', 'Shipped'],
+      });
+      await showDoneTasks(page, [
+        doneTask('TASK-1', { updatedAt: '2026-01-01T00:00:00Z' }),
+        doneTask('TASK-2', { updatedAt: '2026-03-01T00:00:00Z' }),
+        doneTask('TASK-3', { status: 'Shipped', updatedAt: '2026-01-01T00:00:00Z' }),
+        doneTask('TASK-4', { status: 'Shipped', updatedAt: '2026-03-01T00:00:00Z' }),
+      ]);
+
+      expect(await doneColumnIds(page)).toEqual(['TASK-1', 'TASK-2']);
+      const shippedIds = await page
+        .locator('[data-testid="column-Shipped"] .task-card')
+        .evaluateAll((cards) => cards.map((card) => (card as HTMLElement).dataset.taskId));
+      expect(shippedIds).toEqual(['TASK-4', 'TASK-3']);
+    });
+  });
+
+  test.describe('Configured Priorities', () => {
+    const task = (id: string, priority?: string): Task => ({
+      id,
+      title: `Task ${id}`,
+      status: 'To Do',
+      priority,
+      labels: [],
+      assignee: [],
+      dependencies: [],
+      acceptanceCriteria: [],
+      definitionOfDone: [],
+      filePath: `/test/tasks/${id.toLowerCase()}.md`,
+    });
+    const priorities = [
+      { label: 'Critical', value: 'critical' },
+      { label: 'High', value: 'high' },
+      { label: 'Low', value: 'low' },
+    ];
+
+    test.beforeEach(async ({ page }) => {
+      await installVsCodeMock(page);
+      await page.goto('/tasks.html');
+      await page.waitForTimeout(100);
+      await postMessageToWebview(page, {
+        type: 'statusesUpdated',
+        statuses: ['To Do', 'In Progress', 'Done'],
+      });
+      await postMessageToWebview(page, { type: 'milestonesUpdated', milestones: [] });
+      await postMessageToWebview(page, { type: 'configUpdated', config: { priorities } });
+      await postMessageToWebview(page, {
+        type: 'tasksUpdated',
+        tasks: [task('TASK-1', 'low'), task('TASK-2', 'critical'), task('TASK-3', 'high')],
+      });
+    });
+
+    test('kanban breaks ordinal ties by configured priority', async ({ page }) => {
+      await postMessageToWebview(page, { type: 'viewModeChanged', viewMode: 'kanban' });
+      await page.waitForTimeout(100);
+      const ids = await page
+        .locator('[data-testid="column-To Do"] .task-card')
+        .evaluateAll((cards) => cards.map((card) => (card as HTMLElement).dataset.taskId));
+      expect(ids).toEqual(['TASK-2', 'TASK-3', 'TASK-1']);
+      await expect(page.locator('[data-testid="priority-icon-critical"]')).toHaveAttribute(
+        'title',
+        'Critical'
+      );
+    });
+
+    test('list filter offers the configured priorities and sends the chosen value', async ({
+      page,
+    }) => {
+      await postMessageToWebview(page, { type: 'viewModeChanged', viewMode: 'list' });
+      await page.waitForTimeout(100);
+      const filter = page.locator('[data-testid="priority-filter"]');
+      await expect(filter.locator('option')).toHaveText([
+        'All Priorities',
+        'Critical',
+        'High',
+        'Low',
+      ]);
+
+      await filter.selectOption('critical');
+      await page.waitForTimeout(100);
+      await expect(page.locator('tr[data-testid^="task-row-"]')).toHaveCount(1);
+      await expect(page.locator('[data-testid="task-row-TASK-2"]')).toBeVisible();
+    });
+
+    test('clears a priority filter that the new config no longer lists', async ({ page }) => {
+      await postMessageToWebview(page, { type: 'viewModeChanged', viewMode: 'list' });
+      await page.waitForTimeout(100);
+      await page.locator('[data-testid="priority-filter"]').selectOption('critical');
+      await expect(page.locator('tr[data-testid^="task-row-"]')).toHaveCount(1);
+
+      await postMessageToWebview(page, {
+        type: 'configUpdated',
+        config: {
+          priorities: [
+            { label: 'High', value: 'high' },
+            { label: 'Low', value: 'low' },
+          ],
+        },
+      });
+      await page.waitForTimeout(100);
+      await expect(page.locator('[data-testid="priority-filter"]')).toHaveValue('');
+      await expect(page.locator('tr[data-testid^="task-row-"]')).toHaveCount(3);
+    });
+
+    test('kanban shows a column for a status config does not list, after the configured ones', async ({
+      page,
+    }) => {
+      await postMessageToWebview(page, {
+        type: 'tasksUpdated',
+        tasks: [
+          task('TASK-1', 'low'),
+          { ...task('TASK-4', 'high'), status: 'Completed' },
+          { ...task('TASK-5'), status: 'Done' },
+          { ...task('TASK-6'), status: 'Completed', ordinal: 1000 },
+          { ...task('TASK-7'), status: 'completed' },
+        ],
+      });
+      await postMessageToWebview(page, { type: 'viewModeChanged', viewMode: 'kanban' });
+      await page.waitForTimeout(100);
+      const columns = await page
+        .locator('.kanban-board [data-testid^="column-"]')
+        .evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')));
+      // Upstream groups a status config does not list by its exact spelling
+      expect(columns).toEqual([
+        'column-To Do',
+        'column-In Progress',
+        'column-Done',
+        'column-Completed',
+        'column-completed',
+      ]);
+      const ids = await page
+        .locator('[data-testid="column-Completed"] .task-card')
+        .evaluateAll((cards) => cards.map((card) => (card as HTMLElement).dataset.taskId));
+      // Not the final status: sorted by ordinal like any other column
+      expect(ids).toEqual(['TASK-6', 'TASK-4']);
+    });
+
+    test('list keeps each status config does not list together, as the kanban groups them', async ({
+      page,
+    }) => {
+      await postMessageToWebview(page, {
+        type: 'tasksUpdated',
+        tasks: [
+          { ...task('TASK-1'), status: 'Completed', ordinal: 1000 },
+          { ...task('TASK-2'), status: 'completed', ordinal: 750 },
+          { ...task('TASK-3'), status: 'Completed', ordinal: 2000 },
+          { ...task('TASK-4'), status: 'In Progress', ordinal: 500 },
+        ],
+      });
+      await postMessageToWebview(page, { type: 'viewModeChanged', viewMode: 'list' });
+      await page.waitForTimeout(100);
+      const ids = await page
+        .locator('tr[data-testid^="task-row-"]')
+        .evaluateAll((rows) => rows.map((row) => row.getAttribute('data-testid')!.slice(9)));
+      // Configured statuses first, then Completed (first seen) and completed, each contiguous
+      expect(ids).toEqual(['TASK-4', 'TASK-1', 'TASK-3', 'TASK-2']);
+    });
   });
 
   test.describe('Draft Count Badge', () => {

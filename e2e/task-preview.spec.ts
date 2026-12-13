@@ -39,6 +39,11 @@ const samplePreviewData = {
   notesHtml: '',
   finalSummaryHtml: '',
   statuses: ['To Do', 'In Progress', 'Done'],
+  priorities: [
+    { label: 'High', value: 'high' },
+    { label: 'Medium', value: 'medium' },
+    { label: 'Low', value: 'low' },
+  ],
   isReadOnly: false,
   subtaskSummaries: [
     {
@@ -68,6 +73,11 @@ const readOnlyPreviewData = {
     acceptanceCriteria: [{ id: 1, text: 'Read-only criterion', checked: false }],
   },
   statuses: ['To Do', 'In Progress', 'Done'],
+  priorities: [
+    { label: 'High', value: 'high' },
+    { label: 'Medium', value: 'medium' },
+    { label: 'Low', value: 'low' },
+  ],
   isReadOnly: true,
   readOnlyReason: 'Task is from feature/other-work and is read-only.',
   subtaskSummaries: [],
@@ -93,6 +103,11 @@ const checklistPreviewData = {
   notesHtml: '',
   finalSummaryHtml: '',
   statuses: ['To Do', 'In Progress', 'Done'],
+  priorities: [
+    { label: 'High', value: 'high' },
+    { label: 'Medium', value: 'medium' },
+    { label: 'Low', value: 'low' },
+  ],
   isReadOnly: false,
   subtaskSummaries: [],
 };
@@ -126,6 +141,41 @@ test.describe('Task Preview Panel', () => {
       await expect(priorityChip).toBeVisible();
       await expect(priorityChip).toHaveText('P1');
       await expect(priorityChip).toHaveAttribute('title', 'High');
+    });
+
+    test('status menu shows a status config does not list, and clearing priority is labelled', async ({
+      page,
+    }) => {
+      await postMessageToWebview(page, {
+        ...samplePreviewData,
+        task: { ...samplePreviewData.task, status: 'Completed' },
+      });
+      const statusSelect = page.locator('[data-testid="compact-status-select"]');
+      await expect(statusSelect).toHaveValue('Completed');
+      await expect(statusSelect.locator('option')).toHaveText([
+        ...samplePreviewData.statuses,
+        'Completed',
+      ]);
+      await expect(
+        page.locator('[data-testid="compact-priority-select"] option').first()
+      ).toHaveText('No priority');
+    });
+
+    test('shows a custom priority by its label, not a position that could name another', async ({
+      page,
+    }) => {
+      await postMessageToWebview(page, {
+        ...samplePreviewData,
+        task: { ...samplePreviewData.task, priority: 'p0' },
+        priorities: [
+          { label: 'P0', value: 'p0' },
+          { label: 'P1', value: 'p1' },
+          { label: 'P2', value: 'p2' },
+        ],
+      });
+      const priorityChip = page.locator('.compact-priority-chip');
+      await expect(priorityChip).toHaveText('P0');
+      await expect(priorityChip).toHaveAttribute('title', 'P0');
     });
 
     test('displays labels', async ({ page }) => {
@@ -281,7 +331,7 @@ test.describe('Task Preview Panel', () => {
       });
     });
 
-    test('priority cleared sends updateTask with undefined priority', async ({ page }) => {
+    test('priority cleared sends updateTask with an empty priority', async ({ page }) => {
       await clearPostedMessages(page);
 
       await page.locator('[data-testid="compact-priority-select"]').selectOption('');
@@ -290,7 +340,7 @@ test.describe('Task Preview Panel', () => {
       expect(message).toEqual({
         type: 'updateTask',
         taskId: 'TASK-10',
-        updates: { priority: undefined },
+        updates: { priority: '' },
       });
     });
 

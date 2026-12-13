@@ -1,13 +1,93 @@
+import type { PriorityOption } from './priorityConfig';
+
 /**
  * Task status values matching Backlog.md format.
  * Supports arbitrary custom statuses from config.yml in addition to the built-in ones.
  */
 export type TaskStatus = string;
 
+/** Upstream's DEFAULT_STATUSES, used when config.yml configures none. */
+export const DEFAULT_STATUSES: readonly string[] = ['To Do', 'In Progress', 'Done'];
+
 /**
- * Task priority levels
+ * A config.yml list entry as text, as upstream reads every entry: 100, true or an unquoted date
+ * (which js-yaml reads as a Date) is text too. Anything else (null, a map) is ''.
  */
-export type TaskPriority = 'high' | 'medium' | 'low';
+export function configText(entry: unknown): string {
+  if (typeof entry === 'string') return entry;
+  if (typeof entry === 'number' || typeof entry === 'boolean') return String(entry);
+  if (entry instanceof Date && !isNaN(entry.getTime())) return entry.toISOString().slice(0, 10);
+  return '';
+}
+
+/**
+ * The configured statuses, trimmed, or upstream's defaults when config.yml configures none
+ * (upstream's buildKanbanStatusGroups trims them too).
+ */
+export function effectiveStatuses(
+  statuses: readonly unknown[] | undefined | null
+): readonly string[] {
+  const configured = Array.isArray(statuses)
+    ? statuses.map((s) => configText(s).trim()).filter(Boolean)
+    : [];
+  if (configured.length === 0) return DEFAULT_STATUSES;
+  // A status listed twice (in any letter case) keeps its last place, so the final status stays
+  // the last one configured
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (let i = configured.length - 1; i >= 0; i--) {
+    const key = configured[i].toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      unique.unshift(configured[i]);
+    }
+  }
+  return unique;
+}
+
+/**
+ * Whether a task belongs in a board column: a configured status matches in any letter case,
+ * any other status only as spelled (upstream's buildKanbanStatusGroups).
+ */
+export function inStatusColumn(
+  taskStatus: string,
+  column: string,
+  statuses: readonly string[]
+): boolean {
+  const status = taskStatus.trim();
+  if (status === column.trim()) return true;
+  const lower = column.trim().toLowerCase();
+  return status.toLowerCase() === lower && statuses.some((s) => s.trim().toLowerCase() === lower);
+}
+
+/**
+ * Choices for a status menu: the configured statuses, plus a task's current status when config
+ * does not list it, so the menu shows what the file holds.
+ */
+export function statusMenuOptions(statuses: readonly string[], current?: string): string[] {
+  const status = current?.trim();
+  if (!status || statuses.some((s) => s.trim().toLowerCase() === status.toLowerCase())) {
+    return [...statuses];
+  }
+  return [...statuses, status];
+}
+
+/**
+ * The final ("done") status is the last configured status, or upstream's default `Done`
+ * when none are configured. Compared trimmed and case-insensitively, as upstream.
+ */
+export function isTerminalStatus(status: string | undefined, statuses: readonly string[]): boolean {
+  const effective = effectiveStatuses(statuses);
+  const terminal = effective[effective.length - 1].trim();
+  if (!terminal) return false;
+  return (status ?? '').trim().toLowerCase() === terminal.toLowerCase();
+}
+
+/**
+ * A task priority: one of config.yml `priorities`, lowercased (high/medium/low when none are
+ * configured). See priorityConfig.ts.
+ */
+export type TaskPriority = string;
 
 /**
  * User preference for how task IDs are displayed in Tasks webview
@@ -353,12 +433,17 @@ export type ExtensionMessage =
       stats: {
         totalTasks: number;
         completedCount: number;
+        doneCount: number;
         byStatus: Record<string, number>;
         byPriority: Record<string, number>;
+        noPriority: number;
         milestones: Array<{ name: string; total: number; done: number }>;
       };
     }
-  | { type: 'configUpdated'; config: { projectName?: string } }
+  | {
+      type: 'configUpdated';
+      config: { projectName?: string; priorities?: PriorityOption[] };
+    }
   | { type: 'documentsUpdated'; documents: BacklogDocument[] }
   | { type: 'decisionsUpdated'; decisions: BacklogDecision[] }
   | { type: 'taskPreviewCleared' }
@@ -366,6 +451,7 @@ export type ExtensionMessage =
       type: 'taskPreviewData';
       task: Task;
       statuses: string[];
+      priorities: PriorityOption[];
       descriptionHtml: string;
       planHtml: string;
       notesHtml: string;

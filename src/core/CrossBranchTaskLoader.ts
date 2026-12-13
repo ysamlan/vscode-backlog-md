@@ -1,7 +1,13 @@
 import * as path from 'path';
 import { GitBranchService, BranchInfo } from './GitBranchService';
 import { BacklogParser } from './BacklogParser';
-import { Task, BacklogConfig, TaskResolutionStrategy, TaskSource } from './types';
+import {
+  Task,
+  BacklogConfig,
+  TaskResolutionStrategy,
+  TaskSource,
+  effectiveStatuses,
+} from './types';
 
 /**
  * Default number of days to look back for active branches
@@ -26,12 +32,6 @@ const HYDRATE_BATCH_SIZE = 8;
 /**
  * Status progression order (higher = more progressed)
  */
-const STATUS_ORDER: Record<string, number> = {
-  Draft: 0,
-  'To Do': 1,
-  'In Progress': 2,
-  Done: 3,
-};
 
 /**
  * Lightweight index entry for a task file on a branch (no content read required)
@@ -443,11 +443,13 @@ export class CrossBranchTaskLoader {
       });
     }
 
-    // strategy === 'most_progressed'
-    return tasks.reduce((mostProgressed, task) => {
-      const currentProgress = STATUS_ORDER[task.status] ?? 0;
-      const bestProgress = STATUS_ORDER[mostProgressed.status] ?? 0;
-      return currentProgress > bestProgress ? task : mostProgressed;
-    });
+    // strategy === 'most_progressed': further along the configured statuses wins, so the final
+    // status beats the rest; a status not configured ranks first (upstream's selectTaskRecord)
+    const statuses = effectiveStatuses(this.config.statuses).map((s) => s.trim().toLowerCase());
+    const progress = (task: Task) =>
+      Math.max(0, statuses.indexOf(task.status.trim().toLowerCase()));
+    return tasks.reduce((mostProgressed, task) =>
+      progress(task) > progress(mostProgressed) ? task : mostProgressed
+    );
   }
 }
