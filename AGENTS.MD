@@ -99,6 +99,8 @@ bun add --dev <package>     # dev dependency
 - `bun run lint` - ESLint check
 - `bun run format` - Format with Prettier
 - `bun run typecheck` - TypeScript type checking
+- `bun run update:actions` - Update SHA-pinned GitHub Actions (actions-up, 7-day minimum age)
+- `bun run update:skills` - Update vendored agent skills tracked in `skills-lock.json` (canonical copies in `.agents/skills/`, symlinked into `.claude/skills/`)
 
 ### Testing Strategy
 
@@ -142,7 +144,7 @@ CDP tests (`bun run test:cdp`) are for verifying **cross-view coordination** —
 - Active task highlighting across kanban and detail panels
 - Regression tests for focus retention, debounce saves, and task-switch state resets
 
-The test library lives in `src/test/cdp/lib/` and uses Chrome DevTools Protocol over WebSocket to drive VS Code and interact with webview iframe content. Tests run sequentially (one VS Code instance) with `vitest.cdp.config.ts`.
+The test library lives in `src/test/cdp/lib/` and uses Chrome DevTools Protocol over WebSocket to drive VS Code and interact with webview iframe content. Tests run sequentially (one VS Code instance) with `vitest.cdp.config.mts`.
 
 > **CDP/Electron gotchas:** See `docs/cdp-testing-notes.md` for hard-won insights — VS Code strips `--remote-debugging-pipe` (use `--remote-debugging-port` + raw WebSocket), the webview iframe target-discovery dance, dispatching events in the inner frame's JS context so Svelte handlers fire, and VS Code 1.109+ theme detection/switching quirks.
 
@@ -211,7 +213,7 @@ All providers use `BacklogParser` as their data source (already mtime-cached). R
 
 Upstream source: **https://github.com/MrLesk/Backlog.md**.
 
-> **Research workflow**: A local checkout lives at `/workspace/tmp/mrlesk-Backlog.md-src/`. Always use this for researching upstream functionality instead of fetching from GitHub. **Before accessing, check if the directory exists** — it may already be present locally but will be missing in cloud/CI environments with a clean checkout. If the directory is missing, clone it: `mkdir -p /workspace/tmp && git clone https://github.com/MrLesk/Backlog.md.git /workspace/tmp/mrlesk-Backlog.md-src`. Do not re-clone if already present.
+> **Research workflow**: A local checkout lives at `/workspace/tmp/mrlesk-Backlog.md-src/`. Always use this for researching upstream functionality instead of fetching from GitHub. **Before accessing, check if the directory exists** — it may already be present locally but will be missing in cloud/CI environments with a clean checkout. If the directory is missing, clone it: `mkdir -p /workspace/tmp && git clone https://github.com/MrLesk/Backlog.md.git /workspace/tmp/mrlesk-Backlog.md-src`. Do not re-clone if already present. On machines without `/workspace` (e.g. macOS), use the gitignored `tmp/mrlesk-Backlog.md-src/` inside this repo instead. Release tags are not on upstream `main`, so compare against a tag (e.g. `git show v1.57.4:<path>`) rather than `main` when checking released behavior.
 
 > **Behavior alignment policy**: When there is a functionality/behavior question ("how should this work?"), first research how upstream Backlog.md implements it in TUI/web UI and come prepared with that context before proposing changes or asking the user to choose. You may still ask the user for preference or approval, but default behavior should match upstream unless there is a clear, documented reason to diverge.
 
@@ -266,6 +268,7 @@ onStatusChange: './scripts/notify.sh' # string (optional, per-task callback)
 
 Task body uses markdown headers with HTML comment markers for machine-readable boundaries:
 
+<!-- prettier-ignore-start -->
 ```markdown
 ## Description
 
@@ -315,6 +318,7 @@ Completed with approach Z.
 
 <!-- SECTION:FINAL_SUMMARY:END -->
 ```
+<!-- prettier-ignore-end -->
 
 **Marker formats:**
 

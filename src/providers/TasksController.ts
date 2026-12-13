@@ -19,13 +19,7 @@ import { detectIntegration } from '../core/AgentIntegrationDetector';
 import { BacklogCli } from '../core/BacklogCli';
 
 export type TasksViewMode =
-  | 'kanban'
-  | 'list'
-  | 'drafts'
-  | 'archived'
-  | 'dashboard'
-  | 'docs'
-  | 'decisions';
+  'kanban' | 'list' | 'drafts' | 'archived' | 'dashboard' | 'docs' | 'decisions';
 
 export interface TaskSelectionRef {
   taskId: string;

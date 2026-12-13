@@ -5,7 +5,7 @@ import { BacklogParser } from '../../core/BacklogParser';
 import { BacklogWriter } from '../../core/BacklogWriter';
 import { TaskDetailProvider } from '../../providers/TaskDetailProvider';
 
-// vscode mock is provided via vitest.config.ts alias
+// vscode mock is provided via vitest.config.mts alias
 
 describe('TaskCreatePanel', () => {
   let extensionUri: vscode.Uri;

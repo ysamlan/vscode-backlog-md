@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import { TaskDetailProvider } from '../../providers/TaskDetailProvider';
 import { BacklogParser } from '../../core/BacklogParser';
 
-// vscode mock is provided via vitest.config.ts alias
+// vscode mock is provided via vitest.config.mts alias
 
 // Mock fs module
 vi.mock('fs', () => ({

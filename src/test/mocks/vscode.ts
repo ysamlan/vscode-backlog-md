@@ -5,7 +5,7 @@
  * the extension. By centralizing mocks here, test files can be cleaner and
  * the mock implementations can be maintained in one place.
  *
- * The mock is automatically applied via the vitest.config.ts alias:
+ * The mock is automatically applied via the vitest.config.mts alias:
  *   alias: { vscode: path.resolve(__dirname, 'src/test/mocks/vscode.ts') }
  *
  * This means test files don't need to call vi.mock('vscode') - imports of

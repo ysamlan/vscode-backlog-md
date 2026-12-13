@@ -251,7 +251,7 @@ If you need to see the actual code:
 - Test fixture: `cypress/webview-fixtures/kanban.html` (~408 lines)
 - Test fixture: `cypress/webview-fixtures/task-detail.html` (~558 lines)
 - VS Code mock: `cypress/support/vscode-mock.ts` (~145 lines)
-- Build: `package.json`, `vite.config.ts`
+- Build: `package.json`, `vite.config.mts`
 
 ---
 

@@ -12,22 +12,22 @@ import { resolve } from 'path';
  */
 export default defineConfig({
   root: 'e2e/webview-fixtures',
-  publicDir: resolve(__dirname, 'e2e/fixtures'),
+  publicDir: resolve(import.meta.dirname, 'e2e/fixtures'),
   server: {
     port: 5173,
     strictPort: true,
     // Allow serving files from dist/webview for compiled Svelte components
     fs: {
-      allow: ['.', resolve(__dirname, 'dist')],
+      allow: ['.', resolve(import.meta.dirname, 'dist')],
     },
   },
   resolve: {
     alias: {
       // Allow /dist/* imports to resolve to the workspace dist folder
-      '/dist': resolve(__dirname, 'dist'),
+      '/dist': resolve(import.meta.dirname, 'dist'),
     },
   },
   build: {
-    outDir: resolve(__dirname, 'dist/webview-test'),
+    outDir: resolve(import.meta.dirname, 'dist/webview-test'),
   },
 });
