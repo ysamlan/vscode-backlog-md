@@ -159,7 +159,8 @@ export type TaskResolutionStrategy = 'most_recent' | 'most_progressed';
 export interface BacklogConfig {
   project_name?: string;
   default_status?: string;
-  default_assignee?: string;
+  /** A single assignee, or (upstream v1.50+) a list of them */
+  default_assignee?: string | string[];
   default_reporter?: string;
   default_editor?: string;
   statuses?: string[];
@@ -233,7 +234,6 @@ export type WebviewMessage =
   | { type: 'toggleMilestoneCollapse'; milestone: string }
   | { type: 'filterByStatus'; status: string }
   | { type: 'filterByLabel'; label: string }
-  | { type: 'completeTask'; taskId: string }
   | { type: 'promoteDraft'; taskId: string }
   | { type: 'demoteTask'; taskId: string }
   | { type: 'discardDraft'; taskId: string }

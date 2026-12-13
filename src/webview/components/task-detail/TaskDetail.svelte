@@ -32,6 +32,8 @@
   let isArchived = $state(false);
   let isReadOnly = $state(false);
   let readOnlyReason = $state('');
+  // Archived tasks are read-only (upstream Backlog.md v1.54+): restore one to edit it.
+  const isLocked = $derived(isReadOnly || isArchived);
   let parentTask: { id: string; title: string } | undefined = $state(undefined);
   let subtaskSummaries: Array<{ id: string; title: string; status: string }> | undefined = $state(undefined);
 
@@ -214,7 +216,7 @@
     priority={task.priority}
     {statuses}
     {isBlocked}
-    {isReadOnly}
+    isReadOnly={isLocked}
     onUpdateTitle={handleUpdateTitle}
     onUpdateStatus={handleUpdateStatus}
     onUpdatePriority={handleUpdatePriority}
@@ -228,7 +230,7 @@
   {:else if isArchived}
     <div class="draft-banner archived-banner">
       <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg>
-      <span>Archived — this task has been archived</span>
+      <span>Archived — read-only. Restore it to make changes.</span>
       <div class="draft-banner-actions">
         <button class="draft-promote-btn" data-testid="restore-archived-btn" onclick={handleRestore}>Restore</button>
       </div>
@@ -267,7 +269,7 @@
       onRemoveBlockedByLink={handleRemoveBlockedByLink}
       onRemoveBlocksLink={handleRemoveBlocksLink}
       onFilterByLabel={handleFilterByLabel}
-      {isReadOnly}
+      isReadOnly={isLocked}
     />
   {/key}
 
@@ -277,7 +279,7 @@
       {statuses}
       onOpenTask={handleOpenTask}
       onCreateSubtask={handleCreateSubtask}
-      {isReadOnly}
+      isReadOnly={isLocked}
     />
   {/if}
 
@@ -289,7 +291,7 @@
     contentHtml={descriptionHtml}
     emptyLabel="No description"
     onUpdate={handleUpdateDescription}
-    {isReadOnly}
+    isReadOnly={isLocked}
   />
 
   <Checklist
@@ -299,7 +301,7 @@
     taskId={task.id}
     onToggle={handleToggleChecklist}
     onUpdateText={handleUpdateAcceptanceCriteria}
-    {isReadOnly}
+    isReadOnly={isLocked}
   />
 
   <Checklist
@@ -309,7 +311,7 @@
     taskId={task.id}
     onToggle={handleToggleChecklist}
     onUpdateText={handleUpdateDefinitionOfDone}
-    {isReadOnly}
+    isReadOnly={isLocked}
   />
 
   <MarkdownSection
@@ -320,7 +322,7 @@
     contentHtml={planHtml}
     emptyLabel="No plan"
     onUpdate={handleUpdatePlan}
-    {isReadOnly}
+    isReadOnly={isLocked}
   />
 
   <MarkdownSection
@@ -331,10 +333,10 @@
     contentHtml={notesHtml}
     emptyLabel="No notes"
     onUpdate={handleUpdateImplementationNotes}
-    {isReadOnly}
+    isReadOnly={isLocked}
   />
 
-  {#if task.finalSummary || !isReadOnly}
+  {#if task.finalSummary || !isLocked}
     <MarkdownSection
       taskId={task.id}
       title="Final Summary"
@@ -343,7 +345,7 @@
       contentHtml={finalSummaryHtml}
       emptyLabel="No summary"
       onUpdate={handleUpdateFinalSummary}
-      {isReadOnly}
+      isReadOnly={isLocked}
     />
   {/if}
 

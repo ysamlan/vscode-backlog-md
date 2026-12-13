@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { resolveDependencyBlockers } from '../core/dependencyReadiness';
 import * as fs from 'fs';
 import * as path from 'path';
 import { BacklogParser, computeSubtasks } from '../core/BacklogParser';
@@ -311,23 +312,15 @@ export class TaskDetailProvider {
       const contextTask = this.resolveTaskFromCollection(contextTasks, task) ?? task;
 
       // Fetch all supporting data
-      const [
-        statuses,
-        uniqueLabels,
-        uniqueAssignees,
-        configMilestones,
-        completedTasks,
-        archivedTasks,
-        localTasks,
-      ] = await Promise.all([
-        this.parser.getStatuses(),
-        this.parser.getUniqueLabels(),
-        this.parser.getUniqueAssignees(),
-        this.parser.getMilestones(),
-        this.parser.getCompletedTasks(),
-        this.parser.getArchivedTasks(),
-        this.parser.getTasks(),
-      ]);
+      const [statuses, uniqueLabels, uniqueAssignees, configMilestones, archivedTasks, localTasks] =
+        await Promise.all([
+          this.parser.getStatuses(),
+          this.parser.getUniqueLabels(),
+          this.parser.getUniqueAssignees(),
+          this.parser.getMilestones(),
+          this.parser.getArchivedTasks(),
+          this.parser.getTasks(),
+        ]);
 
       // Combine config milestones with unique milestones from tasks
       const milestoneOptions = configMilestones.map((milestone) => ({
@@ -361,23 +354,14 @@ export class TaskDetailProvider {
         .sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
 
       // Check if task is blocked by active dependencies and track unresolved links
-      const doneStatus = statuses.length > 0 ? statuses[statuses.length - 1] : 'Done';
       const activeTaskById = new Map(contextTasks.map((activeTask) => [activeTask.id, activeTask]));
-      const completedTaskIds = new Set(completedTasks.map((completedTask) => completedTask.id));
-      const archivedTaskIds = new Set(archivedTasks.map((archivedTask) => archivedTask.id));
-      const missingDependencyIds: string[] = [];
-      const blockingDependencyIds = contextTask.dependencies.filter((depId) => {
-        if (completedTaskIds.has(depId) || archivedTaskIds.has(depId)) {
-          return false;
-        }
-        const depTask = activeTaskById.get(depId);
-        if (!depTask) {
-          missingDependencyIds.push(depId);
-          return true;
-        }
-        return depTask.status !== doneStatus;
-      });
-      const isBlocked = blockingDependencyIds.length > 0;
+      const archivedTaskById = new Map(archivedTasks.map((archived) => [archived.id, archived]));
+      const { blocking, missing: missingDependencyIds } = resolveDependencyBlockers(
+        contextTask.dependencies,
+        (depId) => activeTaskById.get(depId) ?? archivedTaskById.get(depId),
+        statuses
+      );
+      const isBlocked = blocking.length > 0 || missingDependencyIds.length > 0;
 
       // Parse body section markdown
       const parseMarkdown = createMarkdownRenderer(
@@ -730,9 +714,7 @@ export class TaskDetailProvider {
 
         try {
           await this.writer.restoreArchivedTask(TaskDetailProvider.currentTaskId, this.parser);
-          vscode.window.showInformationMessage(
-            `Task ${TaskDetailProvider.currentTaskId} restored to tasks`
-          );
+          vscode.window.showInformationMessage(`Task ${TaskDetailProvider.currentTaskId} restored`);
           TaskDetailProvider.currentPanel?.dispose();
         } catch (error) {
           vscode.window.showErrorMessage(`Failed to restore task: ${error}`);

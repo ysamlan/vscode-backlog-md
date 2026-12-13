@@ -3,14 +3,29 @@ id: TASK-167.1
 title: >-
   Stop corrupting or losing data when writing files current upstream Backlog.md
   reads
-status: To Do
-assignee: []
+status: Done
+assignee:
+  - '@claude'
 created_date: '2026-12-13T00:48:00Z'
+updated_date: '2026-12-13T02:10:00Z'
 labels: []
 dependencies: []
 references:
   - https://github.com/MrLesk/Backlog.md/releases/tag/v1.57.4
 documentation:
+  - AGENTS.md
+modified_files:
+  - src/core/BacklogWriter.ts
+  - src/core/BacklogParser.ts
+  - src/core/dependencyReadiness.ts
+  - src/core/initBacklog.ts
+  - src/core/types.ts
+  - src/providers/TasksController.ts
+  - src/providers/TaskDetailProvider.ts
+  - src/webview/components/task-detail/TaskDetail.svelte
+  - src/webview/components/task-detail/ActionButtons.svelte
+  - src/test/unit/upstreamDataIntegrity.test.ts
+  - e2e/task-detail.spec.ts
   - AGENTS.md
 parent_task_id: TASK-167
 priority: high
@@ -35,14 +50,58 @@ The upstream review that found these is summarized in the parent task. Compare a
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Creating a task or subtask never reuses an ID held by a file in tasks/, archive/tasks/, or completed/, covered by unit tests for each folder
-- [ ] #2 Creating a doc or decision never reuses an ID held by an archived doc or decision
-- [ ] #3 With default_assignee set as a list in config.yml, new tasks get a flat assignee list; with it set as a single string, behavior is unchanged; both covered by tests
-- [ ] #4 Archiving a task leaves other tasks' dependencies and references to it intact, matching upstream v1.57.4
-- [ ] #5 Archiving a draft moves it to archive/drafts/, and archived drafts are loaded wherever the extension shows archived items
-- [ ] #6 Demoting or deleting a task removes other tasks' dependency links to it, matching upstream v1.57.4
-- [ ] #7 The extension no longer writes tasks to completed/ or creates completed/ on init; existing completed/ files still display as archived
-- [ ] #8 Archived tasks are treated as read-only in the UI
-- [ ] #9 A dependency on an archived task counts as satisfied only when that task is in the final status
-- [ ] #10 Unit tests cover each behavior above; bun run test, lint, and typecheck pass; Playwright/CDP tests added or updated where the archive UI changes
+- [x] #1 Creating a task or subtask never reuses an ID held by a file in tasks/, archive/tasks/, or completed/, covered by unit tests for each folder
+- [x] #2 Creating a doc or decision never reuses an ID held by an archived doc or decision
+- [x] #3 With default_assignee set as a list in config.yml, new tasks get a flat assignee list; with it set as a single string, behavior is unchanged; both covered by tests
+- [x] #4 Archiving a task leaves other tasks' dependencies and references to it intact, matching upstream v1.57.4
+- [x] #5 Archiving a draft moves it to archive/drafts/, and archived drafts are loaded wherever the extension shows archived items
+- [x] #6 Demoting or deleting a task removes other tasks' dependency links to it, matching upstream v1.57.4
+- [x] #7 The extension no longer writes tasks to completed/ or creates completed/ on init; existing completed/ files still display as archived
+- [x] #8 Archived tasks are treated as read-only in the UI
+- [x] #9 A dependency on an archived task counts as satisfied only when that task is in the final status
+- [x] #10 Unit tests cover each behavior above; bun run test, lint, and typecheck pass; Playwright/CDP tests added or updated where the archive UI changes
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Real-filesystem unit tests per AC (src/test/unit/upstreamDataIntegrity.test.ts), written first and confirmed failing.
+2. Writer: ID allocation scans tasks/, archive/tasks/, completed/ (tasks + subtasks) and archive/docs, archive/decisions; default_assignee list flattening; archive keeps links and routes drafts to archive/drafts; completeTask removed; demote/delete remove vacated-ID links across active, archived, and draft records; delete refuses parents of subtasks; archived tasks refused by updateTask/toggleChecklistItem/promote/demote.
+3. Parser: completed/ and archive/drafts/ read as archived (folder 'archive').
+4. Shared dependencyReadiness helper (final status = last configured status, case-insensitive) used by TasksController and TaskDetailProvider.
+5. UI: task detail locks editing for archived tasks (restore/delete remain); drafts get an Archive Draft action.
+6. AGENTS.md business rules updated.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Upstream reference: v1.57.4 (src/core/backlog.ts archiveTask/deleteTask/demoteTask/collectVacatedIdCleanup, src/utils/readiness.ts, src/constants ARCHIVED_TASK_DIRECTORIES).
+
+Deliberate divergences / judgment calls:
+- Delete from the board is still allowed (with confirmation). Upstream only deletes archived tasks; removing the board Delete button would drop an existing extension feature, so it is kept and flagged for the user. Delete now refuses tasks that are named as a parent, as upstream does.
+- Vacated-ID cleanup also cleans archived drafts (archive/drafts/), which upstream skips. Harmless and keeps restored drafts from pointing at a reused ID.
+- Draft "Discard" (permanent delete) is kept; "Archive Draft" was added alongside it, matching upstream web UI's draft archive.
+- Draft IDs still only scan drafts/, matching upstream listOccupiedDraftIds.
+- Sibling git worktree ID scanning (upstream) is not implemented; cross-branch IDs are still passed in by callers.
+- Moves now refuse to overwrite an existing destination file (upstream moveWithoutReplacing).
+
+Removed: BacklogWriter.completeTask and the unused 'completeTask' webview message (no webview sent it).
+<!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Brought the extension's writes in line with upstream Backlog.md v1.57.4 so files it writes are not treated as corrupt by the upstream CLI/MCP/web UI, and no longer deletes data upstream keeps.
+
+- Task/subtask IDs skip IDs in archive/tasks/ and legacy completed/; doc/decision IDs skip archive/docs/ and archive/decisions/.
+- default_assignee lists produce a flat assignee list.
+- Archive keeps other tasks' links; drafts archive to archive/drafts/; "Complete" (completed/ writes) removed; init no longer creates completed/; completed/ and archive/drafts/ files read as archived.
+- Demote and delete remove links to the vacated ID from active, archived, and draft records; delete refuses tasks named as a parent.
+- Archived tasks are read-only (writer refuses edits; task detail locks fields, keeps Restore/Delete).
+- Archived dependencies satisfy only in the final status (shared dependencyReadiness helper).
+
+Tests: new real-fs suite upstreamDataIntegrity.test.ts (23 tests), provider tests for archived readiness, Playwright tests for archived lock and Archive Draft. bun run test (957), lint, typecheck, format:check, Playwright (286), CDP (12) all pass.
+
+Divergence flagged for the user: board-level Delete is kept (upstream only deletes archived tasks).
+<!-- SECTION:FINAL_SUMMARY:END -->

@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { resolveDependencyBlockers } from '../core/dependencyReadiness';
 import {
   WebviewMessage,
   ExtensionMessage,
@@ -214,25 +215,22 @@ export class TasksController {
         taskLoader = this.parser.getTasks();
       }
 
-      const [tasks, statuses, milestones, draftCountFromFolder, completedTasks, archivedTasks] =
-        await Promise.all([
-          taskLoader,
-          this.parser.getStatuses(),
-          this.parser.getMilestones(),
-          this.viewMode !== 'drafts'
-            ? this.parser.getDrafts().then((d) => d.length)
-            : Promise.resolve(0),
-          this.parser.getCompletedTasks(),
-          this.parser.getArchivedTasks(),
-        ]);
+      const [tasks, statuses, milestones, draftCountFromFolder, archivedTasks] = await Promise.all([
+        taskLoader,
+        this.parser.getStatuses(),
+        this.parser.getMilestones(),
+        this.viewMode !== 'drafts'
+          ? this.parser.getDrafts().then((d) => d.length)
+          : Promise.resolve(0),
+        this.parser.getArchivedTasks(),
+      ]);
 
       // Compute subtask relationships from parentTaskId fields
       computeSubtasks(tasks);
 
       // The last configured status is treated as the "done" status
       const doneStatus = statuses.length > 0 ? statuses[statuses.length - 1] : 'Done';
-      const completedTaskIds = new Set(completedTasks.map((task) => task.id));
-      const archivedTaskIds = new Set(archivedTasks.map((task) => task.id));
+      const archivedTaskById = new Map(archivedTasks.map((task) => [task.id, task]));
 
       // Build reverse dependency map and task-by-id lookup once — O(n)
       const taskById = new Map<string, Task>();
@@ -258,12 +256,14 @@ export class TasksController {
           ...task,
           blocksTaskIds: reverseDeps.get(task.id) || [],
         };
-        const blockingDependencyIds = task.dependencies.filter((depId) => {
-          if (completedTaskIds.has(depId) || archivedTaskIds.has(depId)) return false;
-          const depTask = taskById.get(depId);
-          if (!depTask) return true;
-          return depTask.status !== doneStatus;
-        });
+        const { blocking, missing } = resolveDependencyBlockers(
+          task.dependencies,
+          (depId) => taskById.get(depId) ?? archivedTaskById.get(depId),
+          statuses
+        );
+        const blockingDependencyIds = task.dependencies.filter(
+          (depId) => blocking.includes(depId) || missing.includes(depId)
+        );
         if (blockingDependencyIds.length > 0) {
           enhanced.blockingDependencyIds = blockingDependencyIds;
         }
@@ -569,32 +569,6 @@ export class TasksController {
             await this.refresh();
           } catch (error) {
             vscode.window.showErrorMessage(`Failed to archive: ${error}`);
-          }
-        }
-        break;
-      }
-
-      case 'completeTask': {
-        if (!this.parser || !message.taskId) break;
-        const completeTarget = await this.parser.getTask(message.taskId);
-        if (completeTarget && isReadOnlyTask(completeTarget)) {
-          vscode.window.showErrorMessage(
-            `Cannot complete task: ${completeTarget.id} is read-only from ${getReadOnlyTaskContext(completeTarget)}.`
-          );
-          break;
-        }
-        const completeConfirmation = await vscode.window.showWarningMessage(
-          `Move task "${completeTarget?.title}" to completed?`,
-          { modal: true },
-          'Complete'
-        );
-
-        if (completeConfirmation === 'Complete') {
-          try {
-            await this.writer.completeTask(message.taskId, this.parser);
-            await this.refresh();
-          } catch (error) {
-            vscode.window.showErrorMessage(`Failed to complete: ${error}`);
           }
         }
         break;

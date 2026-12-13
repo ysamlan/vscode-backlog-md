@@ -60,6 +60,39 @@ export class FileConflictError extends Error {
 }
 
 /**
+ * Folders whose task files reserve a task ID. Upstream Backlog.md (v1.54+) never
+ * reuses the ID of an archived task, and still reads the legacy completed/ folder
+ * as archived.
+ */
+const TASK_ID_FOLDERS = ['tasks', path.join('archive', 'tasks'), 'completed'];
+
+/**
+ * The backlog root for a task file in tasks/, drafts/, completed/, archive/tasks/
+ * or archive/drafts/.
+ */
+function backlogRootOf(taskFilePath: string): string {
+  const folder = path.dirname(taskFilePath);
+  const parent = path.dirname(folder);
+  return path.basename(parent) === 'archive' ? path.dirname(parent) : parent;
+}
+
+function isArchivedTask(task: Pick<Task, 'folder'>): boolean {
+  return task.folder === 'archive';
+}
+
+/**
+ * config.yml's default_assignee may be a single string or (since upstream v1.50)
+ * a list. Either way a new task gets a flat assignee list.
+ */
+function defaultAssignees(value: unknown): string[] {
+  const values = Array.isArray(value) ? value : [value];
+  return values
+    .filter((item): item is string => typeof item === 'string')
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0);
+}
+
+/**
  * Options for creating a new task
  */
 export interface CreateTaskOptions {
@@ -312,41 +345,69 @@ export class BacklogWriter {
   }
 
   /**
-   * Move a completed task to the completed/ folder
-   */
-  async completeTask(taskId: string, parser: BacklogParser): Promise<string> {
-    const destinationPath = await this.moveTaskToFolder(taskId, 'completed', parser);
-    await this.sanitizeArchivedTaskLinks(taskId, parser);
-    return destinationPath;
-  }
-
-  /**
-   * Archive a task (cancelled/duplicate) to the archive/tasks/ folder
+   * Archive a task (archive/tasks/) or draft (archive/drafts/). As in upstream Backlog.md
+   * v1.54+, the record keeps its ID and status, and the links other tasks hold to it stay.
    */
   async archiveTask(taskId: string, parser: BacklogParser): Promise<string> {
-    const destinationPath = await this.moveTaskToFolder(taskId, 'archive/tasks', parser);
-    await this.sanitizeArchivedTaskLinks(taskId, parser);
-    return destinationPath;
+    const task = await this.getTaskOrThrow(taskId, parser);
+    if (isArchivedTask(task)) {
+      throw new Error(`Task ${task.id} is already archived`);
+    }
+    const destFolder = task.folder === 'drafts' ? 'archive/drafts' : 'archive/tasks';
+    return this.moveTaskToFolder(task, destFolder, parser);
   }
 
   /**
-   * Restore an archived task: moves from archive/tasks/ back to tasks/ (or drafts/ for DRAFT- IDs)
+   * Restore an archived task to tasks/, or an archived draft to drafts/. Tasks in the legacy
+   * completed/ folder are archived tasks too and restore to tasks/.
    */
   async restoreArchivedTask(taskId: string, parser: BacklogParser): Promise<string> {
-    const destFolder = taskId.startsWith('DRAFT-') ? 'drafts' : 'tasks';
-    return this.moveTaskToFolder(taskId, destFolder, parser);
+    const task = await this.getTaskOrThrow(taskId, parser);
+    if (!isArchivedTask(task)) {
+      throw new Error(`Task ${task.id} is not archived`);
+    }
+    const isDraft = path.basename(path.dirname(task.filePath)) === 'drafts';
+    return this.moveTaskToFolder(task, isDraft ? 'drafts' : 'tasks', parser);
   }
 
   /**
-   * Permanently delete a task file from disk
+   * Permanently delete a task file from disk. The ID is no longer reserved, so the
+   * dependencies and references other tasks and drafts hold to it are removed, as upstream
+   * does. A task that other tasks name as their parent cannot be deleted.
    */
   async deleteTask(taskId: string, parser: BacklogParser): Promise<void> {
+    const task = await this.getTaskOrThrow(taskId, parser);
+    const corpus = await this.getLinkCorpus(parser);
+    const subtaskIds = corpus
+      .filter((other) => other.parentTaskId && this.areTaskIdsEqual(other.parentTaskId, task.id))
+      .map((other) => other.id);
+    if (subtaskIds.length > 0) {
+      throw new Error(
+        `Task ${task.id} has subtasks (${subtaskIds.join(', ')}). Delete or reparent them first.`
+      );
+    }
+    await this.removeVacatedTaskLinks(task.id, task.filePath, corpus, parser);
+    fs.unlinkSync(task.filePath);
+    parser.invalidateTaskCache(task.filePath);
+  }
+
+  private async getTaskOrThrow(taskId: string, parser: BacklogParser): Promise<Task> {
     const task = await parser.getTask(taskId);
     if (!task) {
       throw new Error(`Task ${taskId} not found`);
     }
-    fs.unlinkSync(task.filePath);
-    parser.invalidateTaskCache(task.filePath);
+    return task;
+  }
+
+  /** Like getTaskOrThrow, but refuses archived tasks: upstream treats them as read-only. */
+  private async getEditableTask(taskId: string, parser: BacklogParser): Promise<Task> {
+    const task = await this.getTaskOrThrow(taskId, parser);
+    if (isArchivedTask(task)) {
+      throw new Error(
+        `Task ${task.id} is archived. Archived tasks are read-only; restore it to make changes.`
+      );
+    }
+    return task;
   }
 
   /**
@@ -358,10 +419,7 @@ export class BacklogWriter {
     parser: BacklogParser,
     crossBranchIds?: string[]
   ): Promise<string> {
-    const task = await parser.getTask(taskId);
-    if (!task) {
-      throw new Error(`Task ${taskId} not found`);
-    }
+    const task = await this.getEditableTask(taskId, parser);
 
     const backlogPath = path.dirname(path.dirname(task.filePath));
     const destDir = path.join(backlogPath, 'tasks');
@@ -374,7 +432,7 @@ export class BacklogWriter {
     const config = await parser.getConfig();
     const taskPrefix = config.task_prefix || 'TASK';
     const zeroPadding = config.zero_padded_ids || 0;
-    const nextId = this.getNextTaskId(destDir, taskPrefix, crossBranchIds);
+    const nextId = this.getNextTaskId(backlogPath, taskPrefix, crossBranchIds);
     const paddedId = zeroPadding > 0 ? String(nextId).padStart(zeroPadding, '0') : String(nextId);
     const newTaskId = `${taskPrefix}-${paddedId}`.toUpperCase();
     const lowerPrefix = taskPrefix.toLowerCase();
@@ -408,13 +466,11 @@ export class BacklogWriter {
 
   /**
    * Demote a task to a draft: assigns new DRAFT-N ID, moves from tasks/ to drafts/,
-   * and sets status to "Draft". Mirrors upstream Backlog.md demote semantics.
+   * and sets status to "Draft". Mirrors upstream Backlog.md demote semantics: the task ID is
+   * vacated, so the dependencies and references other records hold to it are removed.
    */
   async demoteTask(taskId: string, parser: BacklogParser): Promise<string> {
-    const task = await parser.getTask(taskId);
-    if (!task) {
-      throw new Error(`Task ${taskId} not found`);
-    }
+    const task = await this.getEditableTask(taskId, parser);
 
     const backlogPath = path.dirname(path.dirname(task.filePath));
     const destDir = path.join(backlogPath, 'drafts');
@@ -451,38 +507,29 @@ export class BacklogWriter {
     fs.writeFileSync(destPath, updatedContent, 'utf-8');
     parser.invalidateTaskCache(destPath);
 
+    await this.removeVacatedTaskLinks(task.id, destPath, await this.getLinkCorpus(parser), parser);
+
     return newDraftId;
   }
 
   /**
-   * Move a task file to a destination folder
+   * Move a task file to a folder (relative to the backlog root), keeping its file name
    */
   private async moveTaskToFolder(
-    taskId: string,
+    task: Task,
     destFolder: string,
     parser: BacklogParser
   ): Promise<string> {
-    const task = await parser.getTask(taskId);
-    if (!task) {
-      throw new Error(`Task ${taskId} not found`);
-    }
+    const destDir = path.join(backlogRootOf(task.filePath), destFolder);
+    const destPath = path.join(destDir, path.basename(task.filePath));
 
-    // Calculate destination path - go up from file to backlog root
-    // Files in archive/tasks/ are 3 levels deep, others are 2 levels deep
-    const isArchived = task.filePath.includes(path.join('archive', 'tasks'));
-    const backlogPath = isArchived
-      ? path.dirname(path.dirname(path.dirname(task.filePath))) // backlog/archive/tasks/file -> backlog/
-      : path.dirname(path.dirname(task.filePath)); // backlog/tasks/file -> backlog/
-    const destDir = path.join(backlogPath, destFolder);
-    const fileName = path.basename(task.filePath);
-    const destPath = path.join(destDir, fileName);
-
-    // Ensure destination directory exists
     if (!fs.existsSync(destDir)) {
       fs.mkdirSync(destDir, { recursive: true });
     }
+    if (fs.existsSync(destPath)) {
+      throw new Error(`Cannot move ${task.id}: ${destFolder}/${path.basename(destPath)} exists`);
+    }
 
-    // Move the file
     fs.renameSync(task.filePath, destPath);
     parser.invalidateTaskCache(task.filePath);
     parser.invalidateTaskCache(destPath);
@@ -491,38 +538,49 @@ export class BacklogWriter {
   }
 
   /**
-   * After archiving a task, remove its ID from dependencies and exact-ID references
-   * in active tasks to mirror upstream cleanup semantics.
+   * Every record that can hold a link to a task: tasks on the board, archived tasks
+   * (including legacy completed/ and archived drafts), and drafts.
    */
-  private async sanitizeArchivedTaskLinks(taskId: string, parser: BacklogParser): Promise<void> {
-    const activeTasks = await parser.getTasks();
+  private async getLinkCorpus(parser: BacklogParser): Promise<Task[]> {
+    const [active, archived, drafts] = await Promise.all([
+      parser.getTasks(),
+      parser.getArchivedTasks(),
+      parser.getDrafts(),
+    ]);
+    return [...active, ...archived, ...drafts];
+  }
 
-    for (const activeTask of activeTasks) {
-      const existingDependencies = activeTask.dependencies ?? [];
-      const existingReferences = activeTask.references ?? [];
+  /**
+   * Remove a vacated task ID (demoted or deleted) from the dependencies and exact-ID
+   * references of every other record, so a later task given the same ID is not linked by
+   * accident. Mirrors upstream's vacated-ID cleanup. Records are rewritten in place at
+   * their own path, so archived records stay archived.
+   */
+  private async removeVacatedTaskLinks(
+    vacatedTaskId: string,
+    vacatedFilePath: string,
+    corpus: Task[],
+    parser: BacklogParser
+  ): Promise<void> {
+    const isVacated = (value: string) => this.areTaskIdsEqual(value, vacatedTaskId);
+    for (const record of corpus) {
+      if (record.filePath === vacatedFilePath) continue;
+      const dependencies = record.dependencies ?? [];
+      const references = record.references ?? [];
+      if (!dependencies.some(isVacated) && !references.some(isVacated)) continue;
 
-      const nextDependencies = existingDependencies.filter(
-        (dependencyId) => !this.areTaskIdsEqual(dependencyId, taskId)
+      const rawContent = fs.readFileSync(record.filePath, 'utf-8');
+      const hasCRLF = detectCRLF(rawContent);
+      const { frontmatter, body } = this.extractFrontmatter(normalizeToLF(rawContent));
+      frontmatter.dependencies = dependencies.filter((value) => !isVacated(value));
+      frontmatter.references = references.filter((value) => !isVacated(value));
+      frontmatter.updated_date = nowTimestamp();
+      fs.writeFileSync(
+        record.filePath,
+        restoreLineEndings(this.reconstructFile(frontmatter, body), hasCRLF),
+        'utf-8'
       );
-      const nextReferences = existingReferences.filter(
-        (reference) => !this.areTaskIdsEqual(reference, taskId)
-      );
-
-      const dependenciesChanged = existingDependencies.length !== nextDependencies.length;
-      const referencesChanged = existingReferences.length !== nextReferences.length;
-
-      if (!dependenciesChanged && !referencesChanged) {
-        continue;
-      }
-
-      await this.updateTask(
-        activeTask.id,
-        {
-          dependencies: nextDependencies,
-          references: nextReferences,
-        },
-        parser
-      );
+      parser.invalidateTaskCache(record.filePath);
     }
   }
 
@@ -556,10 +614,7 @@ export class BacklogWriter {
     parser: BacklogParser,
     expectedHash?: string
   ): Promise<void> {
-    const task = await parser.getTask(taskId);
-    if (!task) {
-      throw new Error(`Task ${taskId} not found`);
-    }
+    const task = await this.getEditableTask(taskId, parser);
 
     const rawContent = fs.readFileSync(task.filePath, 'utf-8');
 
@@ -692,7 +747,7 @@ export class BacklogWriter {
     const zeroPadding = config.zero_padded_ids || 0;
 
     // Generate next task ID (considering cross-branch IDs to avoid collisions)
-    const nextId = this.getNextTaskId(tasksDir, taskPrefix, crossBranchIds);
+    const nextId = this.getNextTaskId(backlogPath, taskPrefix, crossBranchIds);
     const paddedId = zeroPadding > 0 ? String(nextId).padStart(zeroPadding, '0') : String(nextId);
     const taskId = `${taskPrefix}-${paddedId}`.toUpperCase();
     const lowerPrefix = taskPrefix.toLowerCase();
@@ -713,7 +768,7 @@ export class BacklogWriter {
       priority: options.priority,
       labels: options.labels || [],
       milestone: options.milestone,
-      assignee: options.assignee || (config.default_assignee ? [config.default_assignee] : []),
+      assignee: options.assignee || defaultAssignees(config.default_assignee),
       reporter: config.default_reporter,
       dependencies: [],
       created_date: nowTimestamp(),
@@ -847,11 +902,11 @@ export class BacklogWriter {
     const taskPrefix = prefixMatch ? prefixMatch[1] : 'TASK';
     const lowerPrefix = taskPrefix.toLowerCase();
 
-    // Scan existing files for subtask numbering (prefix-N.M pattern)
-    const files = fs.existsSync(tasksDir) ? fs.readdirSync(tasksDir) : [];
+    // Scan existing files for subtask numbering (prefix-N.M pattern). Archived subtasks
+    // keep their IDs, so they count too.
     let maxSubId = 0;
     const subPattern = new RegExp(`^${lowerPrefix}-${parentNum}\\.(\\d+)`, 'i');
-    for (const file of files) {
+    for (const file of this.listTaskIdFiles(backlogPath)) {
       const match = file.match(subPattern);
       if (match) {
         const subId = parseInt(match[1], 10);
@@ -873,7 +928,7 @@ export class BacklogWriter {
       title: 'Untitled',
       status: config.default_status || 'To Do',
       labels: [],
-      assignee: config.default_assignee ? [config.default_assignee] : [],
+      assignee: defaultAssignees(config.default_assignee),
       reporter: config.default_reporter,
       dependencies: [],
       parent_task_id: parentTaskId,
@@ -907,19 +962,19 @@ export class BacklogWriter {
   }
 
   /**
-   * Get the next available task ID number.
+   * Get the next available task ID number. Task files on the board, in the archive and in
+   * the legacy completed/ folder all reserve their ID, matching upstream allocation.
    * Optionally scans cross-branch task IDs to avoid collisions.
    */
   private getNextTaskId(
-    tasksDir: string,
+    backlogPath: string,
     prefix: string = 'task',
     crossBranchIds?: string[]
   ): number {
-    const files = fs.existsSync(tasksDir) ? fs.readdirSync(tasksDir) : [];
     let maxId = 0;
 
     const pattern = new RegExp(`^${prefix}-(\\d+)`, 'i');
-    for (const file of files) {
+    for (const file of this.listTaskIdFiles(backlogPath)) {
       const match = file.match(pattern);
       if (match) {
         const id = parseInt(match[1], 10);
@@ -944,6 +999,14 @@ export class BacklogWriter {
     }
 
     return maxId + 1;
+  }
+
+  /** File names in every folder whose task files reserve a task ID. */
+  private listTaskIdFiles(backlogPath: string): string[] {
+    return TASK_ID_FOLDERS.flatMap((folder) => {
+      const dir = path.join(backlogPath, folder);
+      return fs.existsSync(dir) ? fs.readdirSync(dir) : [];
+    });
   }
 
   private getNextMilestoneId(milestonesDir: string, archivedMilestonesDir: string): number {
@@ -1195,10 +1258,7 @@ export class BacklogWriter {
     itemId: number,
     parser: BacklogParser
   ): Promise<void> {
-    const task = await parser.getTask(taskId);
-    if (!task) {
-      throw new Error(`Task ${taskId} not found`);
-    }
+    const task = await this.getEditableTask(taskId, parser);
 
     const rawContent = fs.readFileSync(task.filePath, 'utf-8');
     const hasCRLF = detectCRLF(rawContent);
@@ -1408,11 +1468,13 @@ export class BacklogWriter {
   }
 
   /**
-   * Get the next available document ID number
+   * Get the next available document ID number. Archived documents keep their ID.
    */
-  private getNextDocId(docsDir: string): number {
-    if (!fs.existsSync(docsDir)) return 1;
-    const files = this.getMarkdownFilesRecursive(docsDir);
+  private getNextDocId(docsDir: string, archivedDocsDir: string): number {
+    const files = [
+      ...this.getMarkdownFilesRecursive(docsDir),
+      ...this.getMarkdownFilesRecursive(archivedDocsDir),
+    ];
     let maxId = 0;
     for (const file of files) {
       const match = path.basename(file).match(/^doc-(\d+)/i);
@@ -1425,11 +1487,12 @@ export class BacklogWriter {
   }
 
   /**
-   * Get the next available decision ID number
+   * Get the next available decision ID number. Archived decisions keep their ID.
    */
-  private getNextDecisionId(decisionsDir: string): number {
-    if (!fs.existsSync(decisionsDir)) return 1;
-    const files = fs.readdirSync(decisionsDir).filter((f) => f.endsWith('.md'));
+  private getNextDecisionId(decisionsDir: string, archivedDecisionsDir: string): number {
+    const files = [decisionsDir, archivedDecisionsDir].flatMap((dir) =>
+      fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.md')) : []
+    );
     let maxId = 0;
     for (const file of files) {
       const match = file.match(/^decision-(\d+)/i);
@@ -1469,7 +1532,7 @@ export class BacklogWriter {
       fs.mkdirSync(docsDir, { recursive: true });
     }
 
-    const nextId = this.getNextDocId(docsDir);
+    const nextId = this.getNextDocId(docsDir, path.join(backlogPath, 'archive', 'docs'));
     const paddedId = String(nextId).padStart(3, '0');
     const docId = `doc-${paddedId}`;
 
@@ -1560,7 +1623,10 @@ export class BacklogWriter {
       fs.mkdirSync(decisionsDir, { recursive: true });
     }
 
-    const nextId = this.getNextDecisionId(decisionsDir);
+    const nextId = this.getNextDecisionId(
+      decisionsDir,
+      path.join(backlogPath, 'archive', 'decisions')
+    );
     const paddedId = String(nextId).padStart(3, '0');
     const decisionId = `decision-${paddedId}`;
 

@@ -78,7 +78,6 @@ export function generateConfigYml(options: InitBacklogOptions): string {
 const DIRECTORIES = [
   'tasks',
   'drafts',
-  'completed',
   path.join('archive', 'tasks'),
   path.join('archive', 'drafts'),
   path.join('archive', 'milestones'),
