@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-12T22:37:00Z'
-updated_date: '2026-12-13T00:31:00Z'
+updated_date: '2026-12-13T00:48:00Z'
 labels: []
 dependencies: []
 references:
@@ -70,6 +70,8 @@ Local Codex review round 1: (P2, fixed) tiny-markdown-editor 0.2.35 adds click-t
 Security review (/security-review): no findings. Verified lockfile has only registry sources with integrity hashes, action SHAs match tags, marked 18 output identical for ~30 XSS payloads behind sanitizeMarkdownSource.
 
 CI on PR #37: build (22) passed (run 49045770490, 3m16s). Local Codex review round 2 against origin/main: clean.
+
+Decision (user, 2026-12-12): stay on mermaid 11 for now; do not adopt mermaid 12 yet.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
