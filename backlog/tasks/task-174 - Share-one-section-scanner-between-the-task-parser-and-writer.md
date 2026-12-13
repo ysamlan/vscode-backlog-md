@@ -4,7 +4,7 @@ title: Share one section scanner between the task parser and writer
 status: Done
 assignee: []
 created_date: '2026-12-13T16:33:00Z'
-updated_date: '2026-12-13T20:53:00Z'
+updated_date: '2026-12-13T20:57:00Z'
 labels: []
 dependencies:
   - TASK-167.5
@@ -112,6 +112,12 @@ Local Codex pass 5: 3 findings fixed.
 - P2: `containedPair` was cubic on crossing pairs. Old code: 0.6 s at 800 markers, 39 s at 3200. Each pair's crossing families are now computed once per scan: 34 ms at 800, 0.47 s at 3200.
 - `foreignBlockRanges` uses the fence-aware pairs instead of its own tracker.
 - The new tests (one round-trip edit, one autolink, one crossing-pairs timing) all fail on the old code. sectionScanner.test now has 47 tests; unit total 1180 passed; lint and typecheck clean.
+
+Local Codex pass 6: 3 findings fixed.
+- P1: a fenced END could still close a quoted BEGIN earlier in the body. Pass 5 let a fenced END close its open family so that an unclosed fence inside a block would end with the block, but it also applied this to fences that do close. Now only a fence that runs to the end of the body (`unclosedFrom`) gets that treatment; an END in a closed fence is always text.
+- P2: an HTML block closed on its own line (`<!-- note -->`, type 1-5) ends a paragraph, so a following `2. ```js` item opens a list and its fence closes in the item.
+- P2: description, plan, notes and final summary text is checked line by line for its own markers, as upstream's assertSectionInputHasNoMarkerLines does. Upstream doesn't run that check on checklists, so the extension's checklist check still ignores other families' blocks.
+- Tests: 4 new (3 fail on the old code; the unclosed-fence one is a guard). Unit total 1184 passed; lint and typecheck clean; crossing-pair timing unchanged.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

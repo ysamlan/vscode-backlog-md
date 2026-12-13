@@ -228,6 +228,29 @@ describe('scanSections', () => {
     expect(scanSections(body).map((s) => s.key)).toEqual(['context', 'decision']);
   });
 
+  it('keeps an END in a closed code example from closing a quoted BEGIN earlier', () => {
+    const body =
+      '## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\nQuoted:\n<!-- AC:BEGIN -->\n<!-- SECTION:DESCRIPTION:END -->\n\n## Implementation Notes\n\n```\n<!-- AC:END -->\n<!-- SECTION:DESCRIPTION:END -->\n```\n\n## Final Summary\n\nDone.\n';
+    expect(scanSections(body).map((s) => s.key)).toEqual([
+      'description',
+      'implementationNotes',
+      'finalSummary',
+    ]);
+    expect(sectionText(body, 'description')).toBe('Quoted:\n<!-- AC:BEGIN -->\n');
+  });
+
+  it('closes a block at its END when a fence inside it is never closed', () => {
+    const body =
+      '## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\n```\nunclosed\n<!-- SECTION:DESCRIPTION:END -->\n\n## Final Summary\n\nDone.\n';
+    expect(scanSections(body).map((s) => s.key)).toEqual(['description', 'finalSummary']);
+  });
+
+  it('lets an ordered item start after an HTML comment line closed on that line', () => {
+    const body =
+      '## Description\n\nText.\n<!-- next -->\n2. ```js\n   code\n   ```\n\n## Final Summary\n\nDone.\n';
+    expect(scanSections(body).map((s) => s.key)).toEqual(['description', 'finalSummary']);
+  });
+
   it('hides markers and headings inside another block, such as a comment', () => {
     const body =
       '## Comments\n\n<!-- COMMENTS:BEGIN -->\n<!-- AC:BEGIN -->\n## Acceptance Criteria\n<!-- AC:END -->\n<!-- COMMENTS:END -->\n';
@@ -463,6 +486,22 @@ describe('the parser and writer read the same sections', () => {
     expect((await parser.getTask('TASK-9'))?.implementationNotes).toBe(
       '```\n<!-- AC:END -->\n<!-- SECTION:DESCRIPTION:END -->\n```'
     );
+  });
+
+  it('refuses a description holding its own END line, even inside another block', async () => {
+    const content = `${FRONTMATTER}\n## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\nOld.\n<!-- SECTION:DESCRIPTION:END -->\n`;
+    const filePath = writeFile('tasks/task-9 - Sections.md', content);
+
+    await expect(
+      writer.updateTask(
+        'TASK-9',
+        {
+          description: 'New.\n<!-- AC:BEGIN -->\n<!-- SECTION:DESCRIPTION:END -->\n<!-- AC:END -->',
+        },
+        parser
+      )
+    ).rejects.toThrow('reserved marker line "<!-- SECTION:DESCRIPTION:END -->"');
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(content);
   });
 
   it('reads a CRLF legacy section without a leading blank line', async () => {

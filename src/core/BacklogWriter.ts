@@ -20,6 +20,7 @@ import { FRONTMATTER_SCHEMA, REWRITE_SCHEMA, untagOwnedTimestamps } from './fron
 import { isDeepStrictEqual } from 'util';
 import {
   bodyStart,
+  CHECKLIST_KEYS,
   findSection,
   foreignBlockRanges,
   scanSections,
@@ -1404,10 +1405,11 @@ export class BacklogWriter {
   ): string {
     const { begin, end } = sectionMarkers(key);
     // As upstream's assertSectionInputHasNoMarkerLines: the section's own marker as a whole
-    // line would close or nest its block on the next read
-    const reserved = withoutForeignBlocks(text, key)
-      .split('\n')
-      .find((line) => [begin, end].includes(line.trimEnd()));
+    // line would close or nest its block on the next read. Upstream checks every line of the
+    // text sections; a checklist keeps the other families' blocks it already holds (an
+    // example), which pair whole inside it
+    const checked = CHECKLIST_KEYS.has(key) ? withoutForeignBlocks(text, key) : text;
+    const reserved = checked.split('\n').find((line) => [begin, end].includes(line.trimEnd()));
     if (reserved !== undefined) {
       throw new Error(
         `${sectionHeading(key)} content cannot contain the reserved marker line "${reserved.trimEnd()}". Indent it with a space to include it as literal text.`

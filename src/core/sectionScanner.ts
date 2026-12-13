@@ -83,6 +83,10 @@ interface HtmlBlock {
 }
 
 /** A raw HTML block that starts on this line and does not end on it (upstream v1.57.4). */
+/** An HTML block opening of CommonMark types 1-5, which may close on the same line. */
+const HTML_BLOCK_OPENING =
+  /^ {0,3}<(?:(?:script|pre|style|textarea)(?=[\t />]|$)|!--|\?|!\[CDATA\[|![a-zA-Z])/i;
+
 function htmlBlockStart(line: string, containers: readonly number[]): HtmlBlock | undefined {
   const base = containers[containers.length - 1] ?? 0;
   const text = base > 0 && leadingSpaces(line) >= base ? line.slice(base) : line;
@@ -204,8 +208,9 @@ function createFenceTracker(): FenceTracker {
     if (fence) return true;
     // Raw HTML never opens or closes a fence: a ``` line inside <pre> is text
     htmlBlock = htmlBlockStart(line, containers);
-    // An autolink or inline HTML (`<https://…>`) is paragraph text; only an HTML block is not
-    paragraph = paragraphText && htmlBlock === undefined;
+    // An autolink or inline HTML (`<https://…>`) is paragraph text; an HTML block is not, even
+    // one closed on its own line (`<!-- note -->`)
+    paragraph = paragraphText && htmlBlock === undefined && !HTML_BLOCK_OPENING.test(line);
     return htmlBlock !== undefined;
   }) as FenceTracker;
   track.reset = () => {
@@ -315,8 +320,9 @@ export interface BodySection {
  * family (upstream's findSentinelBlocks), or -1 when none closes it; `rawBegin` is the reverse.
  *
  * A marker in a code example is text (`markers` holds null for it), so examples in two places
- * never pair. The exception is an END whose family has a BEGIN open outside any example: a
- * fence left unclosed inside a block ends with the block, as the scan after it starts afresh.
+ * never pair. The exception is an END whose family has a BEGIN open outside any example, in a
+ * fence that never closes: a fence left unclosed inside a block ends with the block, as the
+ * scan after it starts afresh. An END in a fence that does close is always text.
  */
 interface MarkerPairs {
   markers: Array<RegExpMatchArray | null>;
@@ -327,6 +333,12 @@ interface MarkerPairs {
 }
 
 function markerPairs(lines: readonly string[]): MarkerPairs {
+  // Lines from `unclosedFrom` on are all in a fence (or HTML block) that runs to the end
+  const plain = createFenceTracker();
+  let unclosedFrom = 0;
+  lines.forEach((line, i) => {
+    if (!plain(line)) unclosedFrom = i + 1;
+  });
   const inFence = createFenceTracker();
   const rawEnd = new Map<number, number>();
   const rawBegin = new Map<number, number>();
@@ -343,6 +355,7 @@ function markerPairs(lines: readonly string[]): MarkerPairs {
       rawEnd.set(i, -1);
       return marker;
     }
+    if (fenced && i < unclosedFrom) return null;
     const begin = stack.pop();
     if (begin === undefined) return fenced ? null : marker;
     rawEnd.set(begin, i);
@@ -404,7 +417,10 @@ function blockEnd(pairs: MarkerPairs, from: number): number {
 }
 
 /** Checklist sections, whose editor shows only the items: see scanBody. */
-const CHECKLIST_KEYS: ReadonlySet<SectionKey> = new Set(['acceptanceCriteria', 'definitionOfDone']);
+export const CHECKLIST_KEYS: ReadonlySet<SectionKey> = new Set([
+  'acceptanceCriteria',
+  'definitionOfDone',
+]);
 
 export interface BodyScan {
   sections: BodySection[];
