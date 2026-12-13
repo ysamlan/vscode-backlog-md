@@ -14,7 +14,7 @@ import {
 } from './types';
 import { ARCHIVED_TASK_FOLDERS, BacklogParser } from './BacklogParser';
 import { formatUtcTimestamp, normalizeDueDate, normalizeStoredTimestamp } from './utcTimestamp';
-import { REWRITE_SCHEMA, hasForeignTimestampTag } from './frontmatterSchema';
+import { FRONTMATTER_SCHEMA, REWRITE_SCHEMA, untagOwnedTimestamps } from './frontmatterSchema';
 import { isDeepStrictEqual } from 'util';
 
 /**
@@ -128,6 +128,13 @@ function removeLinksTo(frontmatter: FrontmatterData, taskId: string, holderId: s
   return changed;
 }
 
+/** A list field's value as the parser reads it: trimmed non-empty strings, a scalar as one item. */
+function listAsParsed(value: unknown): string[] {
+  if (value === undefined || value === null || value === '') return [];
+  const items = Array.isArray(value) ? value : [value];
+  return items.map((item) => String(item).trim()).filter(Boolean);
+}
+
 /**
  * Quote the bare `@name` values in `assignee`/`reporter` lines (`reporter: @alice` is not
  * valid YAML, but the parser accepts it). Only those tokens change; quoted values, other
@@ -182,6 +189,20 @@ const YAML_ENGINE = {
 
 /** Which upstream serializer a file's frontmatter follows */
 type RecordKind = 'task' | 'document' | 'decision';
+
+/**
+ * How frontmatter is read: for rewriting a record of a kind (milestones own no dates), or
+ * only to look at it, as the parser reads it.
+ */
+type FrontmatterUse = RecordKind | 'milestone' | 'read';
+
+/** The date fields each kind of record owns, whose `!!timestamp` tag a rewrite drops. */
+const OWNED_DATE_FIELDS: Record<Exclude<FrontmatterUse, 'read'>, ReadonlySet<string>> = {
+  task: new Set(['created_date', 'updated_date', 'due_date']),
+  document: new Set(['created_date', 'updated_date']),
+  decision: new Set(['date', 'updated_date']),
+  milestone: new Set(),
+};
 
 /**
  * Raw frontmatter structure for YAML serialization
@@ -340,7 +361,12 @@ export class BacklogWriter {
     const rawContent = fs.readFileSync(filePath, 'utf-8');
     const hasCRLF = detectCRLF(rawContent);
     const content = normalizeToLF(rawContent);
-    const { frontmatter, body } = this.extractFrontmatter(content);
+    const { frontmatter, body } = this.extractFrontmatterForRewrite(
+      content,
+      'milestone',
+      milestoneId,
+      filePath
+    );
 
     const oldName = milestone.name;
     frontmatter.title = newName.trim();
@@ -394,7 +420,12 @@ export class BacklogWriter {
     const rawContent = fs.readFileSync(filePath, 'utf-8');
     const hasCRLF = detectCRLF(rawContent);
     const content = normalizeToLF(rawContent);
-    const { frontmatter, body } = this.extractFrontmatter(content);
+    const { frontmatter, body } = this.extractFrontmatterForRewrite(
+      content,
+      'milestone',
+      milestoneId,
+      filePath
+    );
 
     if (updates.title) {
       frontmatter.title = updates.title.trim();
@@ -529,7 +560,8 @@ export class BacklogWriter {
   async promoteDraft(
     taskId: string,
     parser: BacklogParser,
-    crossBranchIds?: string[]
+    crossBranchIds?: string[],
+    options: { asNewTask?: boolean } = {}
   ): Promise<string> {
     const task = await this.getEditableTask(taskId, parser);
 
@@ -567,10 +599,15 @@ export class BacklogWriter {
     fs.renameSync(task.filePath, destPath);
     parser.invalidateTaskCache(task.filePath);
 
-    // Update frontmatter: new ID, status, and updated_date
+    // Update frontmatter: new ID, status, and updated_date. A draft made only to hold a task
+    // being created (the New Task panel) becomes a new task, which has no updated_date yet.
     frontmatter.id = newTaskId;
     frontmatter.status = config.default_status || 'To Do';
-    frontmatter.updated_date = nowTimestamp();
+    if (options.asNewTask) {
+      delete frontmatter.updated_date;
+    } else {
+      frontmatter.updated_date = nowTimestamp();
+    }
     const updatedContent = restoreLineEndings(this.reconstructFile(frontmatter, body), hasCRLF);
     fs.writeFileSync(destPath, updatedContent, 'utf-8');
     parser.invalidateTaskCache(destPath);
@@ -876,7 +913,7 @@ export class BacklogWriter {
       .filter((key) => key !== 'ordinal' && key !== 'updated_date')
       .map((key) => [
         key,
-        canonical[key] ?? (BacklogWriter.TASK_LIST_FIELDS.has(key) ? [] : undefined),
+        BacklogWriter.TASK_LIST_FIELDS.has(key) ? listAsParsed(canonical[key]) : canonical[key],
       ]);
     return JSON.stringify([owned, body]);
   }
@@ -1162,7 +1199,7 @@ export class BacklogWriter {
   private readFrontmatterId(filePath: string): string | undefined {
     try {
       const content = normalizeToLF(String(fs.readFileSync(filePath, 'utf-8') ?? ''));
-      const id = this.extractFrontmatter(content).frontmatter.id;
+      const id = this.extractFrontmatter(content, 'read').frontmatter.id;
       return id === undefined || id === null ? undefined : String(id).trim();
     } catch {
       return undefined;
@@ -1208,7 +1245,7 @@ export class BacklogWriter {
 
       try {
         const content = fs.readFileSync(filePath, 'utf-8');
-        const { frontmatter } = this.extractFrontmatter(content);
+        const { frontmatter } = this.extractFrontmatter(content, 'read');
         candidateId = String(frontmatter.id || '')
           .trim()
           .toLowerCase();
@@ -1454,12 +1491,12 @@ export class BacklogWriter {
     // When the header can't be stamped in place, rewrite it like any other edit.
     let updated = this.stampUpdatedDate(toggled);
     if (updated === null) {
-      const { frontmatter, body, unreadable } = this.extractFrontmatter(toggled);
-      if (unreadable) {
-        throw new Error(
-          `Cannot rewrite ${task.id}: the frontmatter in ${path.basename(task.filePath)} could not be parsed. Fix the file and try again.`
-        );
-      }
+      const { frontmatter, body } = this.extractFrontmatterForRewrite(
+        toggled,
+        'task',
+        task.id,
+        task.filePath
+      );
       frontmatter.updated_date = nowTimestamp();
       updated = this.reconstructFile(frontmatter, body);
     }
@@ -1484,9 +1521,11 @@ export class BacklogWriter {
     let fields = original;
     const expected: FrontmatterData = { ...before, updated_date: nowTimestamp() };
     const created = fields.match(/^created_date:[ \t]*(.*)$/m);
-    if (created && typeof before.created_date === 'string') {
+    if (typeof before.created_date === 'string') {
       const normalized = normalizeStoredTimestamp(before.created_date);
       if (normalized !== before.created_date) {
+        // The legacy value must be rewritten; without a plain line to edit, give up
+        if (!created) return null;
         expected.created_date = normalized;
         fields = fields.replace(created[0], () => `created_date: '${normalized}'`);
       }
@@ -1545,7 +1584,10 @@ export class BacklogWriter {
   /**
    * Extract YAML frontmatter and body from file content
    */
-  private extractFrontmatter(content: string): {
+  private extractFrontmatter(
+    content: string,
+    use: FrontmatterUse = 'task'
+  ): {
     frontmatter: FrontmatterData;
     body: string;
     /** True when the file opens a frontmatter block that could not be read */
@@ -1574,7 +1616,7 @@ export class BacklogWriter {
 
     const frontmatterYaml = lines.slice(1, endIndex).join('\n');
     const body = lines.slice(endIndex + 1).join('\n');
-    const frontmatter = this.loadFrontmatterYaml(frontmatterYaml);
+    const frontmatter = this.loadFrontmatterYaml(frontmatterYaml, use);
     return frontmatter
       ? { frontmatter, body }
       : { frontmatter: {}, body: content, unreadable: true };
@@ -1586,16 +1628,44 @@ export class BacklogWriter {
    * the parser does (`reporter: @alice` is not valid YAML), so files the parser reads can be
    * rewritten. Dates stay the strings written.
    */
-  private loadFrontmatterYaml(source: string): FrontmatterData | null {
-    if (hasForeignTimestampTag(source)) return null;
+  private loadFrontmatterYaml(
+    source: string,
+    use: FrontmatterUse = 'task'
+  ): FrontmatterData | null {
+    const schema = use === 'read' ? FRONTMATTER_SCHEMA : REWRITE_SCHEMA;
     for (const form of [source, quoteBareAtValues(source)]) {
+      let frontmatter: FrontmatterData;
       try {
-        return (yaml.load(form, { schema: REWRITE_SCHEMA }) as FrontmatterData) || {};
+        frontmatter = (yaml.load(form, { schema }) as FrontmatterData) || {};
       } catch {
-        // Try the next form
+        continue; // Try the next form
       }
+      if (use === 'read' || untagOwnedTimestamps(frontmatter, OWNED_DATE_FIELDS[use])) {
+        return frontmatter;
+      }
+      return null;
     }
     return null;
+  }
+
+  /**
+   * extractFrontmatter for a rewrite of record `id`: throws instead of returning empty
+   * frontmatter when the file's frontmatter cannot be read (or written back unchanged), so a
+   * rewrite never drops it.
+   */
+  private extractFrontmatterForRewrite(
+    content: string,
+    use: Exclude<FrontmatterUse, 'read'>,
+    id: string,
+    filePath: string
+  ): { frontmatter: FrontmatterData; body: string } {
+    const { frontmatter, body, unreadable } = this.extractFrontmatter(content, use);
+    if (unreadable) {
+      throw new Error(
+        `Cannot rewrite ${id}: the frontmatter in ${path.basename(filePath)} could not be parsed. Fix the file and try again.`
+      );
+    }
+    return { frontmatter, body };
   }
 
   /**
@@ -1609,12 +1679,12 @@ export class BacklogWriter {
     hasCRLF: boolean;
   } {
     const rawContent = fs.readFileSync(task.filePath, 'utf-8');
-    const { frontmatter, body, unreadable } = this.extractFrontmatter(normalizeToLF(rawContent));
-    if (unreadable) {
-      throw new Error(
-        `Cannot rewrite ${task.id}: the frontmatter in ${path.basename(task.filePath)} could not be parsed. Fix the file and try again.`
-      );
-    }
+    const { frontmatter, body } = this.extractFrontmatterForRewrite(
+      normalizeToLF(rawContent),
+      'task',
+      task.id,
+      task.filePath
+    );
     return { rawContent, frontmatter, body, hasCRLF: detectCRLF(rawContent) };
   }
 
@@ -1669,7 +1739,7 @@ export class BacklogWriter {
     },
   };
 
-  /** Task fields that hold a list; a missing one means an empty list, as the parser reads it. */
+  /** Task fields that hold a list; the parser reads a missing one as empty, a scalar as one item. */
   private static readonly TASK_LIST_FIELDS: ReadonlySet<string> = new Set([
     'assignee',
     'labels',
@@ -1870,7 +1940,12 @@ export class BacklogWriter {
     const rawContent = fs.readFileSync(doc.filePath, 'utf-8');
     const hasCRLF = detectCRLF(rawContent);
     const content = normalizeToLF(rawContent);
-    const { frontmatter, body } = this.extractFrontmatter(content);
+    const { frontmatter, body } = this.extractFrontmatterForRewrite(
+      content,
+      'document',
+      doc.id,
+      doc.filePath
+    );
 
     if (updates.title !== undefined) frontmatter.title = updates.title;
     if (updates.type !== undefined) frontmatter.type = updates.type;
@@ -1972,7 +2047,12 @@ export class BacklogWriter {
     const rawContent = fs.readFileSync(dec.filePath, 'utf-8');
     const hasCRLF = detectCRLF(rawContent);
     const content = normalizeToLF(rawContent);
-    const { frontmatter, body } = this.extractFrontmatter(content);
+    const { frontmatter, body } = this.extractFrontmatterForRewrite(
+      content,
+      'decision',
+      dec.id,
+      dec.filePath
+    );
 
     if (updates.title !== undefined) frontmatter.title = updates.title;
     if (updates.status !== undefined) frontmatter.status = updates.status;

@@ -623,3 +623,84 @@ describe('local Codex review follow-ups, round 3', () => {
     expect(doc).toContain('modified_files: []\n');
   });
 });
+
+describe('local Codex review follow-ups, round 4', () => {
+  it('edits a task whose text mentions !!timestamp, and reserves its ID', async () => {
+    const filePath = writeFile(
+      'tasks/task-1 - Tags.md',
+      "---\nid: TASK-1\ntitle: 'Handle !!timestamp tags' # !!timestamp in a comment\nstatus: To Do\n---\n"
+    );
+    await writer.updateTask('TASK-1', { status: 'Done' }, parser);
+    expect(fs.readFileSync(filePath, 'utf-8')).toContain('status: Done');
+    const created = await writer.createTask(backlog, { title: 'Next' }, parser);
+    expect(created.id).toBe('TASK-2');
+  });
+
+  it('refuses tagged timestamps on fields the record kind does not own, in any spelling', async () => {
+    for (const custom of [
+      'date: !!timestamp 2026-10-19',
+      'external: !<tag:yaml.org,2002:timestamp> 2026-10-19',
+    ]) {
+      const content = `---\nid: TASK-1\ntitle: Tagged\nstatus: To Do\n${custom}\n---\n`;
+      const filePath = writeFile('tasks/task-1 - Tagged.md', content);
+      parser.invalidateTaskCache(filePath);
+      await expect(writer.updateTask('TASK-1', { ordinal: 5 }, parser)).rejects.toThrow(
+        /could not be parsed/
+      );
+      expect(fs.readFileSync(filePath, 'utf-8')).toBe(content);
+    }
+  });
+
+  it("rewrites a tagged timestamp on the record's own date field as upstream's quoted string", async () => {
+    const filePath = writeFile(
+      'tasks/task-1 - Tagged.md',
+      '---\nid: TASK-1\ntitle: Tagged\nstatus: To Do\ncreated_date: !<tag:yaml.org,2002:timestamp> 2026-01-15 09:00:00\n---\n'
+    );
+    await writer.updateTask('TASK-1', { status: 'Done' }, parser);
+    expect(frontmatterLine(fs.readFileSync(filePath, 'utf-8'), 'created_date')).toBe(
+      "'2026-01-15T09:00:00Z'"
+    );
+  });
+
+  it('refuses to rewrite a document whose frontmatter cannot be read, leaving it alone', async () => {
+    const content = '---\nid: doc-3\ntitle: Spec\nextra: !!set {a: null}\n---\nBody\n';
+    const filePath = writeFile('docs/doc-3 - Spec.md', content);
+    await expect(writer.updateDocument('DOC-3', { content: 'New' }, parser)).rejects.toThrow(
+      /could not be parsed/
+    );
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(content);
+  });
+
+  it('gives a task made in the New Task panel created_date only', async () => {
+    const draft = await writer.createDraft(backlog, parser);
+    await writer.updateTask(draft.id, { title: 'From panel', description: 'Body' }, parser);
+    const id = await writer.promoteDraft(draft.id, parser, undefined, { asNewTask: true });
+    const task = await parser.getTask(id);
+    const written = fs.readFileSync(task!.filePath, 'utf-8');
+    expect(frontmatterLine(written, 'created_date')).toMatch(ISO_UTC);
+    expect(frontmatterLine(written, 'updated_date')).toBeUndefined();
+  });
+
+  it('treats a scalar list as its one item, so saving it back is not an edit', async () => {
+    const filePath = writeFile(
+      'tasks/task-1 - Scalar.md',
+      "---\nid: TASK-1\ntitle: Scalar\nstatus: To Do\nassignee: '@alice'\ncreated_date: '2026-01-15T09:00:00Z'\nupdated_date: '2026-01-16T09:00:00Z'\n---\n"
+    );
+    await writer.updateTask('TASK-1', { assignee: ['@alice'] }, parser);
+    expect(frontmatterLine(fs.readFileSync(filePath, 'utf-8'), 'updated_date')).toBe(
+      "'2026-01-16T09:00:00Z'"
+    );
+  });
+
+  it('rewrites a legacy created_date written with a quoted key when toggling a checklist item', async () => {
+    const filePath = writeFile(
+      'tasks/task-1 - Quoted.md',
+      '---\nid: TASK-1\ntitle: Quoted\nstatus: To Do\n"created_date": \'2026-01-15 09:00\'\n---\n\n## Acceptance Criteria\n<!-- AC:BEGIN -->\n- [ ] #1 First\n<!-- AC:END -->\n'
+    );
+    await writer.toggleChecklistItem('TASK-1', 'acceptanceCriteria', 1, parser);
+    const written = fs.readFileSync(filePath, 'utf-8');
+    expect(frontmatterLine(written, 'created_date')).toBe("'2026-01-15T09:00:00Z'");
+    expect(frontmatterLine(written, 'updated_date')).toMatch(ISO_UTC);
+    expect(written).toContain('- [x] #1 First');
+  });
+});

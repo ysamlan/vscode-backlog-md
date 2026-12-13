@@ -24,30 +24,48 @@ export const FRONTMATTER_SCHEMA = yaml.CORE_SCHEMA.extend({
   explicit: [types.binary, types.omap, types.pairs, types.set, timestampAsString],
 });
 
+/** A value written with an explicit `!!timestamp` tag, kept apart so the writer can find it. */
+export class TaggedTimestamp {
+  constructor(readonly value: string) {}
+}
+
 /**
- * Schema for reading frontmatter that will be written back. Only tags the writer can write
- * back unchanged are accepted: a tagged `!!timestamp` on a record's own date field (rewritten
- * as the plain quoted string upstream also writes). Any other explicit tag (`!!set`,
- * `!!binary`, a custom `!tag`) fails to load, so the file is refused rather than silently
- * changed. See hasForeignTimestampTag for `!!timestamp` elsewhere.
+ * Schema for reading frontmatter that will be written back: like FRONTMATTER_SCHEMA, but it
+ * accepts only the explicit tag the writer can handle, `!!timestamp` (in any spelling), read
+ * as a TaggedTimestamp. Any other explicit tag (`!!set`, `!!binary`, a custom `!tag`) fails
+ * to load, so the file is refused rather than silently changed.
  */
 export const REWRITE_SCHEMA = yaml.CORE_SCHEMA.extend({
   implicit: [types.merge],
-  explicit: [timestampAsString],
+  explicit: [
+    new yaml.Type('tag:yaml.org,2002:timestamp', {
+      kind: 'scalar',
+      resolve: (data: unknown) => types.timestamp.resolve(data),
+      construct: (data: string) => new TaggedTimestamp(data),
+      instanceOf: TaggedTimestamp,
+    }),
+  ],
 });
 
-/** Date fields a record owns, whose `!!timestamp` tag upstream drops on write. */
-const OWNED_DATE_FIELDS = new Set(['created_date', 'updated_date', 'date', 'due_date']);
-
 /**
- * Whether `source` tags a value as `!!timestamp` anywhere but a top-level owned date field.
- * Writing such a value back would turn it into a plain string.
+ * Turn the tagged timestamps on `dateFields` (top-level fields the record owns, which
+ * upstream writes as plain quoted strings) into strings. Returns false when a tagged
+ * timestamp sits anywhere else: writing it back would change its type.
  */
-export function hasForeignTimestampTag(source: string): boolean {
-  const tags = source.match(/!!timestamp\b/g)?.length ?? 0;
-  if (tags === 0) return false;
-  const owned = [...source.matchAll(/^([a-z_]+):[ \t]*!!timestamp\b/gm)].filter((match) =>
-    OWNED_DATE_FIELDS.has(match[1])
-  ).length;
-  return tags > owned;
+export function untagOwnedTimestamps(
+  frontmatter: Record<string, unknown>,
+  dateFields: ReadonlySet<string>
+): boolean {
+  for (const key of dateFields) {
+    const value = frontmatter[key];
+    if (value instanceof TaggedTimestamp) frontmatter[key] = value.value;
+  }
+  const seen = new Set<unknown>();
+  const clean = (value: unknown): boolean => {
+    if (value instanceof TaggedTimestamp) return false;
+    if (value === null || typeof value !== 'object' || seen.has(value)) return true;
+    seen.add(value);
+    return Object.values(value).every(clean);
+  };
+  return clean(frontmatter);
 }
