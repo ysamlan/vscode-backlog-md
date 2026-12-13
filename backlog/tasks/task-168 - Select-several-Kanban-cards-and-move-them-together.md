@@ -4,6 +4,7 @@ title: Select several Kanban cards and move them together
 status: To Do
 assignee: []
 created_date: '2026-12-13T15:56:00Z'
+updated_date: '2026-12-13T16:40:00Z'
 labels: []
 dependencies: []
 references:
@@ -27,7 +28,7 @@ Deferred because it complicates the extension's drag-and-drop code and its Playw
 <!-- AC:BEGIN -->
 - [ ] #1 Users can select several cards (gestures matching upstream where they make sense in a webview, plus keyboard) and see the selection clearly
 - [ ] #2 Dragging or moving a selection changes every selected task's status and assigns ordinals as upstream does, in one write per task
-- [ ] #3 Per-task onStatusChange callbacks run for each moved task
+- [ ] #3 onStatusChange callbacks run only for tasks whose status actually changes, as upstream's moveTasksToStatus and the extension's StatusCallbackRunner do; a selected card already in the target status only moves
 - [ ] #4 Read-only tasks in a selection are handled as upstream does or excluded with feedback
-- [ ] #5 Playwright and CDP tests cover selecting, moving and the written files; bun run test, lint, typecheck, test:playwright and test:cdp pass
+- [ ] #5 Playwright and CDP tests cover selecting, moving a mixed-status selection and the written files; bun run test, lint, typecheck, test:playwright and test:cdp pass
 <!-- AC:END -->
