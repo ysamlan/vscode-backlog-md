@@ -76,21 +76,25 @@ function compareTimesDesc(aId: string, aTime: number, bId: string, bTime: number
   return bTime - aTime;
 }
 
+type DatedTask = { id: string; updatedAt?: string; createdAt?: string };
+
+/** When a task last changed: `updatedAt`, or `createdAt` for a task never edited (upstream lanes.ts). */
+function lastChanged(task: DatedTask): number {
+  return storedDateTime(task.updatedAt || task.createdAt);
+}
+
 /**
- * Newest `updatedAt` first, by instant, so legacy and UTC values sort together. Tasks without a
- * readable date go last, ordered by ID.
+ * Most recently changed first (`updatedAt`, else `createdAt`), by instant, so legacy and UTC
+ * values sort together. Tasks without a readable date go last, ordered by ID.
  */
-export function compareUpdatedDesc(
-  a: { id: string; updatedAt?: string },
-  b: { id: string; updatedAt?: string }
-): number {
-  return compareTimesDesc(a.id, storedDateTime(a.updatedAt), b.id, storedDateTime(b.updatedAt));
+export function compareUpdatedDesc(a: DatedTask, b: DatedTask): number {
+  return compareTimesDesc(a.id, lastChanged(a), b.id, lastChanged(b));
 }
 
 /** A copy of `tasks` in compareUpdatedDesc order, parsing each date once. */
-export function sortByUpdatedDesc<T extends { id: string; updatedAt?: string }>(tasks: T[]): T[] {
+export function sortByUpdatedDesc<T extends DatedTask>(tasks: T[]): T[] {
   return tasks
-    .map((task) => ({ task, time: storedDateTime(task.updatedAt) }))
+    .map((task) => ({ task, time: lastChanged(task) }))
     .sort((a, b) => compareTimesDesc(a.task.id, a.time, b.task.id, b.time))
     .map(({ task }) => task);
 }

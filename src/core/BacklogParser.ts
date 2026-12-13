@@ -18,6 +18,7 @@ import {
 import { GitBranchService } from './GitBranchService';
 import { CrossBranchTaskLoader } from './CrossBranchTaskLoader';
 import { normalizeDueDate } from './utcTimestamp';
+import { FRONTMATTER_SCHEMA } from './frontmatterSchema';
 
 /**
  * Raw frontmatter structure from YAML parsing
@@ -555,9 +556,9 @@ export class BacklogParser {
       // Parse frontmatter using js-yaml
       try {
         const frontmatterYaml = preprocessFrontmatter(frontmatterLines.join('\n'));
-        // CORE_SCHEMA keeps dates as written strings (the default schema makes Date objects)
+        // Dates stay the strings written (the default schema makes Date objects)
         const frontmatter = yaml.load(frontmatterYaml, {
-          schema: yaml.CORE_SCHEMA,
+          schema: FRONTMATTER_SCHEMA,
         }) as RawFrontmatter | null;
         if (frontmatter) {
           this.applyFrontmatter(frontmatter, task);
@@ -919,7 +920,8 @@ export class BacklogParser {
 
   /**
    * A stored date as written, like upstream's normalizeDate: frontmatter is read with
-   * CORE_SCHEMA, so dates stay strings and keep their exact form (see core/utcTimestamp.ts).
+   * FRONTMATTER_SCHEMA, so dates stay strings and keep their exact form (see
+   * core/utcTimestamp.ts).
    * Legacy DD-MM-YY, DD/MM/YY and DD.MM.YY dates are converted to YYYY-MM-DD.
    */
   private normalizeDateValue(value: unknown): string {
@@ -1096,7 +1098,7 @@ export class BacklogParser {
 
       try {
         const fm = yaml.load(frontmatterLines.join('\n'), {
-          schema: yaml.CORE_SCHEMA,
+          schema: FRONTMATTER_SCHEMA,
         }) as Record<string, unknown> | null;
         if (fm) {
           if (fm.id) doc.id = String(fm.id).toUpperCase();
@@ -1175,7 +1177,7 @@ export class BacklogParser {
 
       try {
         const fm = yaml.load(frontmatterLines.join('\n'), {
-          schema: yaml.CORE_SCHEMA,
+          schema: FRONTMATTER_SCHEMA,
         }) as Record<string, unknown> | null;
         if (fm) {
           if (fm.id) decision.id = String(fm.id).toUpperCase();

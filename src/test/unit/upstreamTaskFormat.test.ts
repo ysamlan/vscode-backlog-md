@@ -431,3 +431,62 @@ describe('decision dates', () => {
     expect(frontmatterKeys(written)).toEqual(['id', 'title', 'date', 'status']);
   });
 });
+
+describe('local Codex review follow-ups', () => {
+  it('reads an explicitly tagged !!timestamp as the string written, and can rewrite it', async () => {
+    const filePath = writeFile(
+      'tasks/task-1 - Tagged.md',
+      '---\nid: TASK-1\ntitle: Tagged\nstatus: To Do\nassignee: []\ncreated_date: !!timestamp 2026-10-19T00:00:00Z\ndependencies: []\n---\n'
+    );
+    const task = await parser.getTask('TASK-1');
+    expect(task?.title).toBe('Tagged');
+    expect(task?.createdAt).toBe('2026-10-19T00:00:00Z');
+
+    await writer.updateTask('TASK-1', { title: 'Renamed' }, parser);
+    expect(frontmatterLine(fs.readFileSync(filePath, 'utf-8'), 'created_date')).toBe(
+      "'2026-10-19T00:00:00Z'"
+    );
+  });
+
+  it('sorts a never-edited task by its created_date in the Done column', () => {
+    const tasks = [
+      { id: 'TASK-1', updatedAt: '2026-01-10T00:00:00Z', createdAt: '2026-01-01T00:00:00Z' },
+      { id: 'TASK-2', createdAt: '2026-02-01T00:00:00Z' },
+    ];
+    expect(sortByUpdatedDesc(tasks).map((t) => t.id)).toEqual(['TASK-2', 'TASK-1']);
+    expect([...tasks].sort(compareUpdatedDesc).map((t) => t.id)).toEqual(['TASK-2', 'TASK-1']);
+  });
+
+  it('sets updated_date when a checklist toggle is the first edit', async () => {
+    const filePath = writeFile(
+      'tasks/task-1 - Checklist.md',
+      "---\nid: TASK-1\ntitle: Checklist\nstatus: To Do\nassignee: []\ncreated_date: '2026-01-15 09:00'\ndependencies: []\n---\n\n## Acceptance Criteria\n<!-- AC:BEGIN -->\n- [ ] #1 First\n<!-- AC:END -->\n"
+    );
+    await writer.toggleChecklistItem('TASK-1', 'acceptanceCriteria', 1, parser);
+    const written = fs.readFileSync(filePath, 'utf-8');
+    expect(written).toContain('- [x] #1 First');
+    expect(frontmatterLine(written, 'updated_date')).toMatch(ISO_UTC);
+    expect(frontmatterLine(written, 'created_date')).toBe("'2026-01-15T09:00:00Z'");
+  });
+
+  it('writes a stored due date that carries a time as its day, and does not count that as an edit', async () => {
+    const stored = UPSTREAM_FULL_TASK.replace(
+      "due_date: '2026-12-31'",
+      "due_date: '2026-12-31T00:30:00+14:00'"
+    );
+    const filePath = writeFile('tasks/task-42 - Full-upstream-task.md', stored);
+    await writer.updateTask('TASK-42', { dueDate: '2026-12-31' }, parser);
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(UPSTREAM_FULL_TASK);
+  });
+
+  it('leaves custom metadata out of the updated_date comparison, even a recursive alias', async () => {
+    const filePath = writeFile(
+      'tasks/task-1 - Alias.md',
+      "---\nid: TASK-1\ntitle: Alias\nstatus: To Do\nassignee: []\ncreated_date: '2026-01-15T09:00:00Z'\nupdated_date: '2026-01-16T09:00:00Z'\ndependencies: []\nordinal: 1\ncustom: &node\n  self: *node\n---\n"
+    );
+    await writer.updateTask('TASK-1', { ordinal: 2 }, parser);
+    const written = fs.readFileSync(filePath, 'utf-8');
+    expect(frontmatterLine(written, 'ordinal')).toBe('2');
+    expect(frontmatterLine(written, 'updated_date')).toBe("'2026-01-16T09:00:00Z'");
+  });
+});

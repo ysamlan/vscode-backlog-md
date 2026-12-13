@@ -982,13 +982,10 @@ status: To Do
       vi.mocked(fs.readFileSync).mockReturnValue(content);
       mockReaddirSync(['task-1.md']);
 
-      // Toggle non-existent #999 - should not throw, just not change anything
+      // Toggle non-existent #999 - should not throw, and leaves the file untouched
       await writer.toggleChecklistItem('TASK-1', 'acceptanceCriteria', 999, mockParser);
 
-      const writtenContent = vi.mocked(fs.writeFileSync).mock.calls[0][1] as string;
-      // Original items should be unchanged
-      expect(writtenContent).toContain('- [ ] #1 First item');
-      expect(writtenContent).toContain('- [ ] #2 Second item');
+      expect(fs.writeFileSync).not.toHaveBeenCalled();
     });
 
     it('should handle checklist item with special regex characters', async () => {

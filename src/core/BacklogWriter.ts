@@ -14,6 +14,7 @@ import {
 } from './types';
 import { ARCHIVED_TASK_FOLDERS, BacklogParser } from './BacklogParser';
 import { formatUtcTimestamp, normalizeDueDate, normalizeStoredTimestamp } from './utcTimestamp';
+import { FRONTMATTER_SCHEMA } from './frontmatterSchema';
 
 /**
  * Compute an MD5 hash of file content for conflict detection
@@ -745,7 +746,8 @@ export class BacklogWriter {
     task: Task,
     updates: Partial<Task>,
     parser: BacklogParser,
-    expectedHash?: string
+    expectedHash?: string,
+    transformBody?: (body: string) => string
   ): Promise<void> {
     const { rawContent, frontmatter, body, hasCRLF } = this.readFrontmatterForRewrite(task);
 
@@ -846,6 +848,9 @@ export class BacklogWriter {
         updates.finalSummary
       );
     }
+    if (transformBody) {
+      updatedBody = transformBody(updatedBody);
+    }
 
     // As upstream (v1.48+), updated_date marks real edits: a reorder that only moves the
     // ordinal, or an edit that changes nothing, keeps the stored value (or its absence).
@@ -864,17 +869,16 @@ export class BacklogWriter {
   }
 
   /**
-   * The task state that decides whether an edit bumps updated_date: everything the file
-   * stores except the ordinal and updated_date itself (upstream's
-   * buildUpdatedDateComparableTask).
+   * The task state that decides whether an edit bumps updated_date: the task fields upstream
+   * owns, except the ordinal and updated_date itself, plus the body (upstream's
+   * buildUpdatedDateComparableTask). Other metadata is opaque and left out.
    */
   private updatedDateComparable(frontmatter: FrontmatterData, body: string): string {
-    const {
-      ordinal: _ordinal,
-      updated_date: _updated,
-      ...rest
-    } = this.orderFrontmatter(frontmatter);
-    return JSON.stringify([rest, body]);
+    const canonical = this.canonicalFrontmatter(frontmatter, 'task');
+    const owned = BacklogWriter.FORMAT.task.order
+      .filter((key) => key !== 'ordinal' && key !== 'updated_date')
+      .map((key) => [key, canonical[key]]);
+    return JSON.stringify([owned, body]);
   }
 
   /**
@@ -1426,10 +1430,6 @@ export class BacklogWriter {
   ): Promise<void> {
     const task = await this.getEditableTask(taskId, parser);
 
-    const rawContent = fs.readFileSync(task.filePath, 'utf-8');
-    const hasCRLF = detectCRLF(rawContent);
-    let content = normalizeToLF(rawContent);
-
     // Find and toggle the specific checklist item by its #id.
     // This is in the markdown body, not YAML, so regex is appropriate here.
     const regex = new RegExp(`^(- \\[)([ xX])(\\]\\s*#${itemId}\\s+.*)$`, 'gm');
@@ -1438,18 +1438,13 @@ export class BacklogWriter {
 
     // Scope the replace to the targeted section so that, e.g., toggling Acceptance
     // Criteria #1 never flips Definition of Done #1 (both lists number from #1).
-    const range = this.findChecklistSectionRange(content, listType);
-    if (range) {
-      const before = content.slice(0, range.start);
-      const section = content.slice(range.start, range.end);
-      const after = content.slice(range.end);
-      content = before + section.replace(regex, toggle) + after;
-    } else {
-      content = content.replace(regex, toggle);
-    }
-
-    fs.writeFileSync(task.filePath, restoreLineEndings(content, hasCRLF), 'utf-8');
-    parser.invalidateTaskCache(task.filePath);
+    // Written through the normal update path, so the change sets updated_date.
+    await this.writeTaskUpdates(task, {}, parser, undefined, (body) => {
+      const range = this.findChecklistSectionRange(body, listType);
+      if (!range) return body.replace(regex, toggle);
+      const section = body.slice(range.start, range.end);
+      return body.slice(0, range.start) + section.replace(regex, toggle) + body.slice(range.end);
+    });
   }
 
   /**
@@ -1527,9 +1522,9 @@ export class BacklogWriter {
     // does (`reporter: @alice` is not valid YAML), so files the parser reads can be rewritten.
     for (const source of [frontmatterYaml, quoteBareAtValues(frontmatterYaml)]) {
       try {
-        // Use JSON_SCHEMA to prevent date strings from being parsed as Date objects
+        // The parser's schema: dates stay the strings written, explicit tags still read
         const frontmatter =
-          (yaml.load(source, { schema: yaml.JSON_SCHEMA }) as FrontmatterData) || {};
+          (yaml.load(source, { schema: FRONTMATTER_SCHEMA }) as FrontmatterData) || {};
         return { frontmatter, body };
       } catch {
         // Try the next form
@@ -1643,12 +1638,7 @@ export class BacklogWriter {
     kind: RecordKind = 'task'
   ): string {
     const format = BacklogWriter.FORMAT[kind];
-    const ordered = this.orderFrontmatter(frontmatter, kind);
-    for (const key of format.timestamps) {
-      if (typeof ordered[key] === 'string') {
-        ordered[key] = normalizeStoredTimestamp(ordered[key] as string);
-      }
-    }
+    const ordered = this.canonicalFrontmatter(frontmatter, kind);
     // Strip leading newlines — upstream trims rawContent on parse so
     // matter.stringify controls exactly one newline before the body. Without
     // this, any pre-existing blank line would compound with the post-process
@@ -1662,10 +1652,11 @@ export class BacklogWriter {
   }
 
   /**
-   * Rebuild the frontmatter object in canonical field order and drop optional
-   * empty values so the serializer emits fields in the same order as upstream.
+   * Rebuild the frontmatter object as upstream would write it: canonical field order,
+   * optional empty values dropped, legacy timestamps as explicit UTC, and a task's
+   * `due_date` as a day (an invalid stored value is left as written).
    */
-  private orderFrontmatter(
+  private canonicalFrontmatter(
     frontmatter: FrontmatterData,
     kind: RecordKind = 'task'
   ): Record<string, unknown> {
@@ -1692,6 +1683,18 @@ export class BacklogWriter {
       const value = frontmatter[key];
       if (shouldSkip(key, value)) continue;
       result[key] = value;
+    }
+    for (const key of BacklogWriter.FORMAT[kind].timestamps) {
+      if (typeof result[key] === 'string') {
+        result[key] = normalizeStoredTimestamp(result[key] as string);
+      }
+    }
+    if (kind === 'task' && result.due_date !== undefined) {
+      try {
+        result.due_date = normalizeDueDate(result.due_date);
+      } catch {
+        // Keep an unreadable stored value as written
+      }
     }
     return result;
   }
