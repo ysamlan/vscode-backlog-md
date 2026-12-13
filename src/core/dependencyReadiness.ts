@@ -1,21 +1,10 @@
 import {
   canonicalTaskId,
-  DEFAULT_STATUSES,
   isArchivedTask,
+  isTerminalStatus,
   taskIdPrefix,
   type Task,
 } from './types';
-
-/**
- * The final ("done") status is the last configured status, or upstream's default `Done`
- * when none are configured. Compared trimmed and case-insensitively, as upstream.
- */
-export function isTerminalStatus(status: string | undefined, statuses: readonly string[]): boolean {
-  const effective = statuses.length > 0 ? statuses : DEFAULT_STATUSES;
-  const terminal = effective[effective.length - 1].trim();
-  if (!terminal) return false;
-  return (status ?? '').trim().toLowerCase() === terminal.toLowerCase();
-}
 
 /** Finds the record a dependency names, given the ID of the task that holds the dependency. */
 export type DependencyLookup = (

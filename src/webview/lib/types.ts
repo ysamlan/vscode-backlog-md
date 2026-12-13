@@ -29,7 +29,12 @@ export type {
   ExtensionMessage,
   DataSourceMode,
 } from '../../core/types';
-export { isArchivedTask, isReadOnlyTask, getReadOnlyTaskContext } from '../../core/types';
+export {
+  isArchivedTask,
+  isReadOnlyTask,
+  isTerminalStatus,
+  getReadOnlyTaskContext,
+} from '../../core/types';
 export type { PriorityOption } from '../../core/priorityConfig';
 
 /**
@@ -38,6 +43,8 @@ export type { PriorityOption } from '../../core/priorityConfig';
 export interface DashboardStats {
   totalTasks: number;
   completedCount: number;
+  /** Tasks in the final configured status */
+  doneCount: number;
   byStatus: Record<string, number>;
   byPriority: Record<string, number>;
   milestones: MilestoneStats[];

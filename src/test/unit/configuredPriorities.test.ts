@@ -14,10 +14,10 @@ import { compareByOrdinal, sortCardsByOrdinal } from '../../core/ordinalUtils';
 import {
   formatPriorityLabel,
   getPriorityOptions,
-  getPriorityRank,
+  priorityClassName,
   priorityMenuOptions,
+  priorityRanker,
   resolvePriorityUpdate,
-  resolvePriorityValue,
 } from '../../core/priorityConfig';
 
 describe('priorityConfig', () => {
@@ -42,31 +42,37 @@ describe('priorityConfig', () => {
 
   it('resolves only configured priorities, in any letter case', () => {
     const configured = ['P0', 'P1', 'P2'];
-    expect(resolvePriorityValue('p1', configured)).toBe('p1');
-    expect(resolvePriorityValue(' P0 ', configured)).toBe('p0');
-    expect(resolvePriorityValue('high', configured)).toBeUndefined();
-    expect(resolvePriorityValue('high', undefined)).toBe('high');
-    expect(resolvePriorityValue('critical', undefined)).toBeUndefined();
+    expect(resolvePriorityUpdate('p1', configured)).toBe('p1');
+    expect(resolvePriorityUpdate(' P0 ', configured)).toBe('p0');
+    expect(resolvePriorityUpdate('high', configured)).toBeUndefined();
+    expect(resolvePriorityUpdate('high', undefined)).toBe('high');
+    expect(resolvePriorityUpdate('critical', undefined)).toBeUndefined();
   });
 
   it('treats an empty webview priority as clearing it and ignores unconfigured ones', () => {
     expect(resolvePriorityUpdate('', ['Critical'])).toBe('');
-    expect(resolvePriorityUpdate(null, ['Critical'])).toBe('');
     expect(resolvePriorityUpdate('Critical', ['Critical'])).toBe('critical');
     expect(resolvePriorityUpdate('high', ['Critical'])).toBeUndefined();
     expect(resolvePriorityUpdate(undefined, ['Critical'])).toBeUndefined();
   });
 
   it('ranks the highest configured priority heaviest and anything else as no priority', () => {
-    const configured = ['Critical', 'High', 'Medium', 'Low'];
-    expect(getPriorityRank('critical', configured)).toBe(4);
-    expect(getPriorityRank('low', configured)).toBe(1);
-    expect(getPriorityRank('urgent', configured)).toBe(0);
-    expect(getPriorityRank(undefined, configured)).toBe(0);
+    const rank = priorityRanker(getPriorityOptions(['Critical', 'High', 'Medium', 'Low']));
+    expect(rank('critical')).toBe(4);
+    expect(rank(' Low ')).toBe(1);
+    expect(rank('urgent')).toBe(0);
+    expect(rank(undefined)).toBe(0);
+    expect(priorityRanker()('high')).toBe(3);
+  });
+
+  it('makes a safe CSS class fragment from any priority', () => {
+    expect(priorityClassName('Very  High')).toBe('very-high');
+    expect(priorityClassName('P0!')).toBe('p0-');
+    expect(priorityClassName('Urgent/Now')).toBe('urgent-now');
   });
 
   it('labels a priority with its configured spelling, or title case when not configured', () => {
-    expect(formatPriorityLabel('very high', ['Very HIGH'])).toBe('Very HIGH');
+    expect(formatPriorityLabel('very high', getPriorityOptions(['Very HIGH']))).toBe('Very HIGH');
     expect(formatPriorityLabel('very high')).toBe('Very High');
     expect(formatPriorityLabel('')).toBe('');
   });
@@ -79,12 +85,17 @@ describe('priorityConfig', () => {
       ...configured,
       { label: 'Urgent', value: 'urgent' },
     ]);
+    expect(priorityMenuOptions(configured, 'urgent', 'p0', 'urgent', 'later')).toEqual([
+      ...configured,
+      { label: 'Urgent', value: 'urgent' },
+      { label: 'Later', value: 'later' },
+    ]);
   });
 });
 
 describe('ordinal tiebreaker uses the configured priorities', () => {
   it('sorts the highest configured priority first when ordinals tie', () => {
-    const configured = ['critical', 'high', 'medium', 'low'];
+    const configured = getPriorityOptions(['critical', 'high', 'medium', 'low']);
     const cards = [
       { taskId: 'TASK-1', ordinal: undefined, priority: 'high' },
       { taskId: 'TASK-2', ordinal: undefined, priority: 'critical' },

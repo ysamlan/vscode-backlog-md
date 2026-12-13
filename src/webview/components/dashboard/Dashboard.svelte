@@ -1,6 +1,5 @@
 <script lang="ts">
   import type { DashboardStats, PriorityOption } from '../../lib/types';
-  import { DEFAULT_PRIORITY_OPTIONS } from '../../../core/priorityConfig';
   import StatsGrid from './StatsGrid.svelte';
   import StatusBreakdown from './StatusBreakdown.svelte';
   import PriorityBreakdown from './PriorityBreakdown.svelte';
@@ -11,13 +10,13 @@
     stats = null,
     noBacklog = false,
     projectName = undefined,
-    priorities = [...DEFAULT_PRIORITY_OPTIONS],
+    priorities,
   }: {
     stats: DashboardStats | null;
     noBacklog?: boolean;
     projectName?: string;
     /** Configured priorities, highest first */
-    priorities?: PriorityOption[];
+    priorities: PriorityOption[];
   } = $props();
 
   const viewState = $derived(

@@ -42,28 +42,11 @@ export function getPriorityOptions(configured?: readonly unknown[] | null): Prio
   return options.length > 0 ? options : DEFAULT_PRIORITY_OPTIONS.map((option) => ({ ...option }));
 }
 
-export function getPriorityValues(configured?: readonly unknown[] | null): string[] {
-  return getPriorityOptions(configured).map((option) => option.value);
-}
-
-/** The stored form of a configured priority, or undefined if the value is not one. */
-export function resolvePriorityValue(
-  value: unknown,
-  configured?: readonly unknown[] | null
-): string | undefined {
-  const normalized = normalizePriorityValue(value);
-  if (!normalized) return undefined;
-  return getPriorityValues(configured).includes(normalized) ? normalized : undefined;
-}
-
-/** The configured label for a priority; a priority not configured is title-cased. */
-export function formatPriorityLabel(
-  value: unknown,
-  configured?: readonly unknown[] | null
-): string {
+/** The configured label for a priority; a priority not in `options` is title-cased. */
+export function formatPriorityLabel(value: unknown, options?: readonly PriorityOption[]): string {
   const normalized = normalizePriorityValue(value);
   if (!normalized) return '';
-  const option = getPriorityOptions(configured).find((o) => o.value === normalized);
+  const option = options?.find((o) => o.value === normalized);
   if (option) return option.label;
   return normalized
     .split(' ')
@@ -72,43 +55,51 @@ export function formatPriorityLabel(
 }
 
 /**
- * Sort weight: the highest configured priority weighs the most, and a priority that is not
- * configured, or none, weighs 0.
+ * A sort-weight function for `options` (the defaults when omitted): the highest priority weighs
+ * the most, and a priority not among them, or none, weighs 0. Build it once per sort.
  */
-export function getPriorityRank(value: unknown, configured?: readonly unknown[] | null): number {
-  const normalized = normalizePriorityValue(value);
-  if (!normalized) return 0;
-  const values = getPriorityValues(configured);
-  const index = values.indexOf(normalized);
-  return index === -1 ? 0 : values.length - index;
+export function priorityRanker(
+  options: readonly PriorityOption[] = DEFAULT_PRIORITY_OPTIONS
+): (value: unknown) => number {
+  const ranks = new Map(options.map((option, index) => [option.value, options.length - index]));
+  return (value) => ranks.get(normalizePriorityValue(value) ?? '') ?? 0;
 }
 
 /**
- * A priority sent by a webview control: '' or null clears it (returns ''), a configured
- * priority sets it (returns the stored form), and anything else is ignored (undefined).
+ * A priority sent by a webview control: '' clears it (returns ''), a configured priority sets
+ * it (returns the stored form), and anything else is ignored (undefined).
  */
 export function resolvePriorityUpdate(
   value: unknown,
   configured?: readonly unknown[] | null
 ): string | undefined {
-  if (value === '' || value === null) return '';
-  return resolvePriorityValue(value, configured);
+  if (value === '') return '';
+  const normalized = normalizePriorityValue(value);
+  if (!normalized) return undefined;
+  return getPriorityOptions(configured).some((option) => option.value === normalized)
+    ? normalized
+    : undefined;
 }
 
 /**
- * Choices for a priority menu: the configured priorities, plus a task's current priority when
- * it is not configured, so the menu shows what the file holds instead of "no priority".
+ * Choices for a priority menu or breakdown: `options`, then each of `extra` that is not among
+ * them, so a priority a file holds but config does not list still shows.
  */
 export function priorityMenuOptions(
-  configured: readonly PriorityOption[],
-  current?: string
+  options: readonly PriorityOption[],
+  ...extra: (string | undefined)[]
 ): PriorityOption[] {
-  const value = normalizePriorityValue(current);
-  if (!value || configured.some((option) => option.value === value)) return [...configured];
-  return [...configured, { label: formatPriorityLabel(value), value }];
+  const result = [...options];
+  for (const raw of extra) {
+    const value = normalizePriorityValue(raw);
+    if (value && !result.some((option) => option.value === value)) {
+      result.push({ label: formatPriorityLabel(value), value });
+    }
+  }
+  return result;
 }
 
 /** A CSS class fragment for a priority value: `very high` becomes `very-high`. */
 export function priorityClassName(value: string): string {
-  return value.trim().toLowerCase().replace(/\s+/g, '-');
+  return (normalizePriorityValue(value) ?? '').replace(/[^a-z0-9]+/g, '-');
 }

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { statusToClass, customStatusStyle } from '../../lib/statusColors';
+  import { isTerminalStatus } from '../../lib/types';
 
   interface SubtaskSummary {
     id: string;
@@ -17,9 +18,7 @@
 
   let { subtasks, statuses = [], onOpenTask, onCreateSubtask, isReadOnly = false }: Props = $props();
 
-  // The last configured status is treated as "done"
-  let doneStatus = $derived(statuses.length > 0 ? statuses[statuses.length - 1] : 'Done');
-  let doneCount = $derived(subtasks.filter((s) => s.status === doneStatus).length);
+  let doneCount = $derived(subtasks.filter((s) => isTerminalStatus(s.status, statuses)).length);
 </script>
 
 <div class="section" data-testid="subtasks-section">

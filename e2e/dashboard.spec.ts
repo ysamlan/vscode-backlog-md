@@ -17,6 +17,7 @@ import type { DashboardStats } from '../src/webview/lib/types';
 const sampleStats: DashboardStats = {
   totalTasks: 10,
   completedCount: 0,
+  doneCount: 3,
   byStatus: {
     'To Do': 3,
     'In Progress': 4,
@@ -37,6 +38,7 @@ const sampleStats: DashboardStats = {
 const emptyStats: DashboardStats = {
   totalTasks: 0,
   completedCount: 0,
+  doneCount: 0,
   byStatus: {
     'To Do': 0,
     'In Progress': 0,

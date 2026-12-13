@@ -1,13 +1,14 @@
 <script lang="ts">
   import {
     isReadOnlyTask,
+    isTerminalStatus,
     getReadOnlyTaskContext,
     type Task,
     type Milestone,
     type PriorityOption,
     type TaskIdDisplayMode,
   } from '../../lib/types';
-  import { getPriorityRank } from '../../../core/priorityConfig';
+  import { priorityRanker } from '../../../core/priorityConfig';
   import { statusToClass, customStatusStyle } from '../../lib/statusColors';
   import { formatTaskIdForDisplay } from '../../lib/taskIdDisplay';
   import { compareByOrdinal, calculateOrdinalsForDrop, type CardData } from '../../../core/ordinalUtils';
@@ -109,10 +110,7 @@
       if (filterStatus) {
         filtered = filtered.filter((t) => t.status.toLowerCase() === filterStatus.toLowerCase());
       } else if (currentFilter === 'not-done') {
-        const lastStatus = statuses[statuses.length - 1];
-        if (lastStatus) {
-          filtered = filtered.filter((t) => t.status.toLowerCase() !== lastStatus.toLowerCase());
-        }
+        filtered = filtered.filter((t) => !isTerminalStatus(t.status, statuses));
       }
     }
 
@@ -142,7 +140,7 @@
   });
 
   // Sort tasks
-  let priorityValues = $derived(priorities.map((p) => p.value));
+  let rankPriority = $derived(priorityRanker(priorities));
 
   let sortedTasks = $derived.by(() => {
     const dir = currentSort.direction === 'asc' ? 1 : -1;
@@ -152,8 +150,8 @@
 
       if (currentSort.field === 'priority') {
         // Highest configured priority first; unconfigured and no priority last
-        aVal = -getPriorityRank(aVal, priorityValues);
-        bVal = -getPriorityRank(bVal, priorityValues);
+        aVal = -rankPriority(aVal);
+        bVal = -rankPriority(bVal);
       }
 
       if (currentSort.field === 'status') {
@@ -175,7 +173,7 @@
       if (currentSort.field === 'status') {
         const cardA: CardData = { taskId: a.id, ordinal: a.ordinal, priority: a.priority };
         const cardB: CardData = { taskId: b.id, ordinal: b.ordinal, priority: b.priority };
-        return compareByOrdinal(cardA, cardB, priorityValues);
+        return compareByOrdinal(cardA, cardB, rankPriority);
       }
 
       // Tiebreaker: title (case-insensitive), then ID

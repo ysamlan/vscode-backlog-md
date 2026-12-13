@@ -1,7 +1,6 @@
 <script lang="ts">
-  import type { Task, Milestone, TaskIdDisplayMode } from '../../lib/types';
+  import { isTerminalStatus, type PriorityOption, type Task, type Milestone, type TaskIdDisplayMode } from '../../lib/types';
   import KanbanColumn from './KanbanColumn.svelte';
-  import { isTerminalStatus } from '../../../core/dependencyReadiness';
 
   type TaskWithBlocks = Task & { blocksTaskIds?: string[] };
 
@@ -15,8 +14,8 @@
     milestoneLabel: string;
     tasks: TaskWithBlocks[];
     columns: StatusColumn[];
-    /** Configured priority values, highest first */
-    priorities: string[];
+    /** Configured priorities, highest first */
+    priorities: readonly PriorityOption[];
     collapsed: boolean;
     taskIdDisplay: TaskIdDisplayMode;
     activeEditedTaskId?: string | null;
@@ -96,12 +95,12 @@
   </div>
   <div class="milestone-content">
     <div class="kanban-board nested">
-      {#each columns as col (col.status)}
+      {#each columns as col, i (col.status)}
         {@const columnTasks = tasks.filter((t) => t.status.toLowerCase() === col.status.toLowerCase())}
         <KanbanColumn
           status={col.status}
           label={col.label}
-          {statuses}
+          isFinal={i === columns.length - 1}
           {priorities}
           tasks={columnTasks}
           collapsed={false}

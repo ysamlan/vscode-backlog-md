@@ -10,7 +10,6 @@ import {
   getReadOnlyTaskContext,
 } from '../core/types';
 import { BacklogWriter } from '../core/BacklogWriter';
-import { resolvePriorityUpdate } from '../core/priorityConfig';
 import { computeSubtasks } from '../core/BacklogParser';
 import { openWorkspaceFile, isValidLinkString } from '../core/openWorkspaceFile';
 import { createMarkdownRenderer } from './webviewMarkdown';
@@ -182,8 +181,7 @@ export class TaskPreviewViewProvider extends BaseViewProvider {
           updates.status = message.updates.status;
         }
         if ('priority' in message.updates) {
-          const config = await this.parser.getConfig();
-          const priority = resolvePriorityUpdate(message.updates.priority, config.priorities);
+          const priority = await this.parser.resolvePriorityUpdate(message.updates.priority);
           if (priority !== undefined) updates.priority = priority;
         }
         if (Object.keys(updates).length === 0) return;

@@ -14,7 +14,7 @@ import {
 import { StatusCallbackRunner } from '../core/StatusCallbackRunner';
 import { openWorkspaceFile, isValidLinkString } from '../core/openWorkspaceFile';
 import { createMarkdownRenderer, getWebviewResourceRoots } from './webviewMarkdown';
-import { resolvePriorityUpdate, type PriorityOption } from '../core/priorityConfig';
+import type { PriorityOption } from '../core/priorityConfig';
 
 /**
  * Task detail data structure sent to the webview
@@ -595,8 +595,7 @@ export class TaskDetailProvider {
             if (message.field === 'milestone') {
               updates[message.field] = await this.parser.resolveMilestone(message.value as string);
             } else if (message.field === 'priority') {
-              const config = await this.parser.getConfig();
-              const priority = resolvePriorityUpdate(message.value ?? '', config.priorities);
+              const priority = await this.parser.resolvePriorityUpdate(message.value);
               if (priority === undefined) return;
               updates.priority = priority;
             } else {

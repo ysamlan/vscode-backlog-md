@@ -3,7 +3,9 @@
  * These are extracted for testability.
  */
 
-import { getPriorityRank } from './priorityConfig';
+import { priorityRanker, type PriorityOption } from './priorityConfig';
+
+const defaultRankPriority = priorityRanker();
 
 export interface CardData {
   taskId: string;
@@ -121,14 +123,18 @@ export function calculateOrdinalsForDrop(
  * Compare two cards by ordinal (matching upstream Backlog.md behavior):
  * - Cards WITH ordinal come first, sorted by ordinal ascending
  * - Cards WITHOUT ordinal come last
- * - When ordinals are equal (or both undefined), the higher priority in `priorities` (config.yml
- *   `priorities`, highest first; high/medium/low when empty) comes first, and a priority that is
- *   not configured sorts with no priority
+ * - When ordinals are equal (or both undefined), the higher priority comes first, weighed by
+ *   `rankPriority` (from `priorityRanker` over config.yml `priorities`; high/medium/low by
+ *   default), and a priority that is not configured sorts with no priority
  * - Final tiebreaker is ID comparison
  *
  * Usable as a standalone comparator (e.g. as a tiebreaker in list view sorting).
  */
-export function compareByOrdinal(a: CardData, b: CardData, priorities?: readonly string[]): number {
+export function compareByOrdinal(
+  a: CardData,
+  b: CardData,
+  rankPriority: (priority: unknown) => number = defaultRankPriority
+): number {
   if (hasOrdinal(a) && !hasOrdinal(b)) return -1;
   if (!hasOrdinal(a) && hasOrdinal(b)) return 1;
   if (hasOrdinal(a) && hasOrdinal(b)) {
@@ -136,8 +142,7 @@ export function compareByOrdinal(a: CardData, b: CardData, priorities?: readonly
     if (ordDiff !== 0) return ordDiff;
   }
   // Ordinals are equal or both undefined — use priority tiebreaker
-  const priorityDiff =
-    getPriorityRank(b.priority, priorities) - getPriorityRank(a.priority, priorities);
+  const priorityDiff = rankPriority(b.priority) - rankPriority(a.priority);
   if (priorityDiff !== 0) return priorityDiff;
   return a.taskId.localeCompare(b.taskId);
 }
@@ -147,8 +152,12 @@ export function compareByOrdinal(a: CardData, b: CardData, priorities?: readonly
  * - Cards WITH ordinal come first, sorted by ordinal ascending
  * - Cards WITHOUT ordinal come last, sorted by ID
  */
-export function sortCardsByOrdinal(cards: CardData[], priorities?: readonly string[]): CardData[] {
-  return [...cards].sort((a, b) => compareByOrdinal(a, b, priorities));
+export function sortCardsByOrdinal(
+  cards: CardData[],
+  priorities?: readonly PriorityOption[]
+): CardData[] {
+  const rankPriority = priorityRanker(priorities);
+  return [...cards].sort((a, b) => compareByOrdinal(a, b, rankPriority));
 }
 
 export interface ResolveOrdinalConflictsOptions {

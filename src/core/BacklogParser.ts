@@ -5,7 +5,7 @@ import {
   canonicalTaskId,
   Task,
   TaskStatus,
-  DEFAULT_STATUSES,
+  effectiveStatuses,
   TaskFolder,
   ChecklistItem,
   Milestone,
@@ -18,7 +18,12 @@ import {
 import { GitBranchService } from './GitBranchService';
 import { CrossBranchTaskLoader } from './CrossBranchTaskLoader';
 import { normalizeDueDate } from './utcTimestamp';
-import { getPriorityOptions, normalizePriorityValue, type PriorityOption } from './priorityConfig';
+import {
+  getPriorityOptions,
+  normalizePriorityValue,
+  resolvePriorityUpdate,
+  type PriorityOption,
+} from './priorityConfig';
 import { FRONTMATTER_SCHEMA } from './frontmatterSchema';
 
 /**
@@ -444,13 +449,23 @@ export class BacklogParser {
    */
   async getStatuses(): Promise<string[]> {
     const config = await this.getConfig();
-    return config.statuses || [...DEFAULT_STATUSES];
+    return [...effectiveStatuses(config.statuses)];
   }
 
   /** Configured priorities, highest first (High, Medium, Low when config.yml sets none). */
   async getPriorityOptions(): Promise<PriorityOption[]> {
     const config = await this.getConfig();
     return getPriorityOptions(config.priorities);
+  }
+
+  /**
+   * A priority sent by a webview control, checked against config.yml: '' clears it (returns
+   * ''), a configured priority sets it (returns the stored form), and anything else is ignored
+   * (undefined).
+   */
+  async resolvePriorityUpdate(value: unknown): Promise<string | undefined> {
+    const config = await this.getConfig();
+    return resolvePriorityUpdate(value, config.priorities);
   }
 
   /**
@@ -959,9 +974,7 @@ export class BacklogParser {
    */
   private parseStatus(value: string): TaskStatus {
     const status = value.replace(/^[○◒●◑]\s*/, '').trim();
-    const configured = this.cachedConfig?.statuses?.length
-      ? this.cachedConfig.statuses
-      : DEFAULT_STATUSES;
+    const configured = effectiveStatuses(this.cachedConfig?.statuses);
     const lower = status.toLowerCase();
     return configured.find((s) => s.trim().toLowerCase() === lower) ?? status;
   }

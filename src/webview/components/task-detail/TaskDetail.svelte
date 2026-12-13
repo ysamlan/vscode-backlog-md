@@ -89,7 +89,7 @@
     vscode.postMessage({ type: 'updateField', field: 'status', value: status });
   }
 
-  function handleUpdatePriority(priority: string | undefined) {
+  function handleUpdatePriority(priority: string) {
     vscode.postMessage({ type: 'updateField', field: 'priority', value: priority });
   }
 

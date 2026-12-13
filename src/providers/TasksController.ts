@@ -1,14 +1,10 @@
 import * as vscode from 'vscode';
-import {
-  createDependencyLookup,
-  isTerminalStatus,
-  resolveDependencyBlockers,
-} from '../core/dependencyReadiness';
+import { createDependencyLookup, resolveDependencyBlockers } from '../core/dependencyReadiness';
 import {
   WebviewMessage,
   ExtensionMessage,
   DataSourceMode,
-  DEFAULT_STATUSES,
+  isTerminalStatus,
   Task,
   TaskSource,
   TaskIdDisplayMode,
@@ -18,7 +14,7 @@ import {
 } from '../core/types';
 import { BacklogParser, computeSubtasks } from '../core/BacklogParser';
 import { BacklogWriter } from '../core/BacklogWriter';
-import { getPriorityOptions, resolvePriorityUpdate } from '../core/priorityConfig';
+import { getPriorityOptions, type PriorityOption } from '../core/priorityConfig';
 import { TaskDetailProvider } from './TaskDetailProvider';
 import { StatusCallbackRunner } from '../core/StatusCallbackRunner';
 import { detectIntegration } from '../core/AgentIntegrationDetector';
@@ -462,8 +458,7 @@ export class TasksController {
           updates.status = message.updates.status;
         }
         if ('priority' in message.updates) {
-          const config = await this.parser.getConfig();
-          const priority = resolvePriorityUpdate(message.updates.priority, config.priorities);
+          const priority = await this.parser.resolvePriorityUpdate(message.updates.priority);
           if (priority !== undefined) updates.priority = priority;
         }
 
@@ -899,12 +894,7 @@ export class TasksController {
         this.parser.getStatuses(),
         this.parser.getPriorityOptions(),
       ]);
-      const stats = this.computeStatistics(
-        tasks,
-        completedTasks.length,
-        statuses,
-        priorities.map((p) => p.value)
-      );
+      const stats = this.computeStatistics(tasks, completedTasks.length, statuses, priorities);
       this.host.postMessage({ type: 'statsUpdated', stats });
     } catch (error) {
       console.error('[Backlog.md] Error refreshing dashboard stats:', error);
@@ -915,18 +905,19 @@ export class TasksController {
   /**
    * Compute statistics from tasks.
    * The statuses array comes from the backlog config. The last status in the list
-   * is the final ("done") status for milestone completion, as upstream.
+   * is the final ("done") status for doneCount and milestone completion, as upstream.
    * byPriority lists the configured priorities highest first, then any other priority a task
    * holds, then `none`.
    */
   private computeStatistics(
     tasks: Task[],
-    completedCount: number = 0,
-    statuses: string[] = [...DEFAULT_STATUSES],
-    priorities: string[] = getPriorityOptions().map((p) => p.value)
+    completedCount: number,
+    statuses: string[],
+    priorities: PriorityOption[]
   ): {
     totalTasks: number;
     completedCount: number;
+    doneCount: number;
     byStatus: Record<string, number>;
     byPriority: Record<string, number>;
     milestones: Array<{ name: string; total: number; done: number }>;
@@ -939,14 +930,17 @@ export class TasksController {
 
     const byPriority: Record<string, number> = {};
     for (const priority of priorities) {
-      byPriority[priority] = 0;
+      byPriority[priority.value] = 0;
     }
     let noPriority = 0;
 
     const milestoneMap = new Map<string, { total: number; done: number }>();
+    let doneCount = 0;
 
     for (const task of tasks) {
       byStatus[task.status] = (byStatus[task.status] || 0) + 1;
+      const done = isTerminalStatus(task.status, statuses);
+      if (done) doneCount++;
 
       if (task.priority) {
         byPriority[task.priority] = (byPriority[task.priority] || 0) + 1;
@@ -960,9 +954,7 @@ export class TasksController {
         }
         const m = milestoneMap.get(task.milestone)!;
         m.total++;
-        if (isTerminalStatus(task.status, statuses)) {
-          m.done++;
-        }
+        if (done) m.done++;
       }
     }
     byPriority.none = noPriority;
@@ -978,6 +970,7 @@ export class TasksController {
     return {
       totalTasks: tasks.length,
       completedCount,
+      doneCount,
       byStatus,
       byPriority,
       milestones,

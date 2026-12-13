@@ -9,6 +9,24 @@ export type TaskStatus = string;
 /** Upstream's DEFAULT_STATUSES, used when config.yml configures none. */
 export const DEFAULT_STATUSES: readonly string[] = ['To Do', 'In Progress', 'Done'];
 
+/** The configured statuses, or upstream's defaults when config.yml configures none. */
+export function effectiveStatuses(
+  statuses: readonly string[] | undefined | null
+): readonly string[] {
+  return statuses && statuses.length > 0 ? statuses : DEFAULT_STATUSES;
+}
+
+/**
+ * The final ("done") status is the last configured status, or upstream's default `Done`
+ * when none are configured. Compared trimmed and case-insensitively, as upstream.
+ */
+export function isTerminalStatus(status: string | undefined, statuses: readonly string[]): boolean {
+  const effective = effectiveStatuses(statuses);
+  const terminal = effective[effective.length - 1].trim();
+  if (!terminal) return false;
+  return (status ?? '').trim().toLowerCase() === terminal.toLowerCase();
+}
+
 /**
  * A task priority: one of config.yml `priorities`, lowercased (high/medium/low when none are
  * configured). See priorityConfig.ts.

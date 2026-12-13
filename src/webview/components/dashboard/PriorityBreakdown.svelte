@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { DashboardStats, PriorityOption } from '../../lib/types';
-  import { formatPriorityLabel, priorityClassName } from '../../../core/priorityConfig';
+  import { priorityClassName, priorityMenuOptions } from '../../../core/priorityConfig';
 
   interface Props {
     stats: DashboardStats;
@@ -11,15 +11,10 @@
   let { stats, priorities }: Props = $props();
 
   // Configured priorities first, then any other priority a task holds, then tasks with none
-  let rows = $derived.by(() => {
-    const configured = new Set(priorities.map((p) => p.value));
-    const others = Object.keys(stats.byPriority).filter((key) => key !== 'none' && !configured.has(key));
-    return [
-      ...priorities.map((p) => ({ value: p.value, label: p.label })),
-      ...others.map((value) => ({ value, label: formatPriorityLabel(value) })),
-      { value: 'none', label: 'None' },
-    ];
-  });
+  let rows = $derived([
+    ...priorityMenuOptions(priorities, ...Object.keys(stats.byPriority).filter((key) => key !== 'none')),
+    { value: 'none', label: 'None' },
+  ]);
 </script>
 
 <div class="section">

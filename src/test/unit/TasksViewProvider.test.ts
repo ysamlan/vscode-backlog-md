@@ -40,6 +40,7 @@ describe('TasksViewProvider', () => {
       getConfig: vi.fn().mockResolvedValue({}),
       getStatuses: vi.fn().mockResolvedValue(['To Do', 'In Progress', 'Done']),
       getPriorityOptions: vi.fn().mockResolvedValue(getPriorityOptions()),
+      resolvePriorityUpdate: BacklogParser.prototype.resolvePriorityUpdate,
       getMilestones: vi.fn().mockResolvedValue([]),
       getBlockedByThisTask: vi.fn().mockResolvedValue([]),
       getDrafts: vi.fn().mockResolvedValue([]),
@@ -1081,6 +1082,7 @@ describe('TasksViewProvider', () => {
         expect.objectContaining({
           type: 'statsUpdated',
           stats: expect.objectContaining({
+            doneCount: 1,
             milestones: [expect.objectContaining({ name: 'v1', total: 2, done: 1 })],
           }),
         })
@@ -1097,10 +1099,12 @@ describe('TasksViewProvider', () => {
         definitionOfDone: [],
         filePath: '/t.md',
       };
-      // 'Done' is not the final status here, so it is not done
+      // 'Done' is not the final status here, so it is not done. 'Completed' is not configured:
+      // it is counted last in byStatus but is not the final status either.
       const tasks: Task[] = [
         { ...baseTask, id: 'T-1', status: 'Done', milestone: 'v1' },
         { ...baseTask, id: 'T-2', status: 'closed', milestone: 'v1' },
+        { ...baseTask, id: 'T-3', status: 'Completed' },
       ];
       (mockParser.getStatuses as Mock).mockResolvedValue(['To Do', 'Done', 'Closed']);
       (mockParser.getTasks as Mock).mockResolvedValue(tasks);

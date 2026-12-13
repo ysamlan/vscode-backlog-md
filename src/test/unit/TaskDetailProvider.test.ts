@@ -75,6 +75,7 @@ describe('TaskDetailProvider', () => {
       getTasksWithCrossBranch: vi.fn().mockResolvedValue([]),
       getStatuses: vi.fn().mockResolvedValue(['To Do', 'In Progress', 'Done']),
       getPriorityOptions: vi.fn().mockResolvedValue(getPriorityOptions()),
+      resolvePriorityUpdate: BacklogParser.prototype.resolvePriorityUpdate,
       getBacklogPath: vi.fn().mockReturnValue('/test/backlog'),
       getUniqueLabels: vi.fn().mockResolvedValue([]),
       getUniqueAssignees: vi.fn().mockResolvedValue([]),

@@ -15,7 +15,8 @@
     isReadOnly?: boolean;
     onUpdateTitle: (title: string) => void;
     onUpdateStatus: (status: string) => void;
-    onUpdatePriority: (priority: string | undefined) => void;
+    /** '' clears the priority */
+    onUpdatePriority: (priority: string) => void;
   }
 
   let {
@@ -84,8 +85,7 @@
   }
 
   function handlePriorityChange(e: Event) {
-    const value = (e.target as HTMLSelectElement).value || undefined;
-    onUpdatePriority(value);
+    onUpdatePriority((e.target as HTMLSelectElement).value);
   }
 </script>
 

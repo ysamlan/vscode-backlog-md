@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Task, Milestone, TaskIdDisplayMode } from '../../lib/types';
+  import type { Task, Milestone, PriorityOption, TaskIdDisplayMode } from '../../lib/types';
   import KanbanColumn from './KanbanColumn.svelte';
   import MilestoneSection from './MilestoneSection.svelte';
   import { calculateOrdinalsForDrop, type CardData } from '../../../core/ordinalUtils';
@@ -14,8 +14,8 @@
   interface Props {
     tasks: TaskWithBlocks[];
     columns: StatusColumn[];
-    /** Configured priority values, highest first */
-    priorities: string[];
+    /** Configured priorities, highest first */
+    priorities: readonly PriorityOption[];
     milestoneGrouping: boolean;
     configMilestones: Milestone[];
     collapsedColumns: Set<string>;
@@ -56,8 +56,6 @@
     onUpdateTaskStatus,
     onRequestCreateMilestone,
   }: Props = $props();
-
-  let statuses = $derived(columns.map((c) => c.status));
 
   // Filter out subtasks (they are represented by progress on parent cards)
   let topLevelTasks = $derived(tasks.filter((t) => !t.parentTaskId));
@@ -188,12 +186,12 @@
   </div>
 {:else}
   <div class="kanban-board">
-    {#each columns as col (col.status)}
+    {#each columns as col, i (col.status)}
       {@const columnTasks = topLevelTasks.filter((t) => t.status.toLowerCase() === col.status.toLowerCase())}
       <KanbanColumn
         status={col.status}
         label={col.label}
-        {statuses}
+        isFinal={i === columns.length - 1}
         {priorities}
         tasks={columnTasks}
         collapsed={collapsedColumns.has(col.status)}

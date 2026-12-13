@@ -329,7 +329,7 @@ test.describe('Task Detail', () => {
       });
     });
 
-    test('sends undefined when priority is cleared', async ({ page }) => {
+    test('sends an empty value when priority is cleared', async ({ page }) => {
       await clearPostedMessages(page);
 
       await page.locator('[data-testid="priority-select"]').selectOption('');
@@ -338,7 +338,7 @@ test.describe('Task Detail', () => {
       expect(message).toEqual({
         type: 'updateField',
         field: 'priority',
-        value: undefined,
+        value: '',
       });
     });
   });

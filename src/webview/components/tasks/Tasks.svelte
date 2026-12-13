@@ -40,7 +40,6 @@
   // Config state
   let projectName = $state<string | undefined>(undefined);
   let priorities = $state<PriorityOption[]>([...DEFAULT_PRIORITY_OPTIONS]);
-  let priorityValues = $derived(priorities.map((p) => p.value));
 
   // Documents & Decisions state
   let documents = $state<BacklogDocument[]>([]);
@@ -185,7 +184,7 @@
 
       case 'configUpdated':
         projectName = message.config?.projectName;
-        if (message.config?.priorities?.length) priorities = message.config.priorities;
+        if (message.config?.priorities) priorities = message.config.priorities;
         break;
 
       case 'integrationBannerState':
@@ -511,7 +510,7 @@
       <KanbanBoard
         {tasks}
         {columns}
-        priorities={priorityValues}
+        {priorities}
         {milestoneGrouping}
         {configMilestones}
         {collapsedColumns}

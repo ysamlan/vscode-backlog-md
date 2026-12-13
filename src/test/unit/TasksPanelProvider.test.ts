@@ -54,6 +54,7 @@ describe('TasksPanelProvider', () => {
       getConfig: vi.fn().mockResolvedValue({}),
       getStatuses: vi.fn().mockResolvedValue(['To Do', 'In Progress', 'Done']),
       getPriorityOptions: vi.fn().mockResolvedValue(getPriorityOptions()),
+      resolvePriorityUpdate: BacklogParser.prototype.resolvePriorityUpdate,
       getMilestones: vi.fn().mockResolvedValue([]),
       getDrafts: vi.fn().mockResolvedValue([]),
       getCompletedTasks: vi.fn().mockResolvedValue([]),

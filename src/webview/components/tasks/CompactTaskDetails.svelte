@@ -88,8 +88,8 @@
     const priority = task?.priority;
     if (!priority) return undefined;
     const index = priorities.findIndex((p) => p.value === priority);
-    const title = index >= 0 ? priorities[index].label : formatPriorityLabel(priority);
-    return { text: index >= 0 ? `P${index + 1}` : title, title };
+    const title = formatPriorityLabel(priority, priorities);
+    return { text: index >= 0 ? `P${index + 1}` : title, title, value: priority };
   });
   let hasMeta = $derived(
     Boolean(
@@ -135,8 +135,8 @@
 
     <div class="compact-chip-row">
       <span class="compact-status-chip">{task.status}</span>
-      {#if task.priority && priorityChip}
-        <span class={`compact-priority-chip priority-${priorityClassName(task.priority)}`} title={priorityChip.title}>
+      {#if priorityChip}
+        <span class={`compact-priority-chip priority-${priorityClassName(priorityChip.value)}`} title={priorityChip.title}>
           {priorityChip.text}
         </span>
       {/if}
