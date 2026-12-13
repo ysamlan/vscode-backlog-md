@@ -147,6 +147,12 @@ export const ARCHIVED_TASK_FOLDERS = ['archive/tasks', 'completed', 'archive/dra
 /**
  * Parses Backlog.md task files from the filesystem
  */
+/**
+ * A checklist item line, once trimmed: "- [ ] #1 Item text" or "- [x] Item text". Groups: the
+ * check mark, the optional #id, the text. The writer uses it too, to compare checklists.
+ */
+export const CHECKLIST_ITEM_PATTERN = /^-\s*\[([ xX])\]\s*(?:#(\d+)\s+)?(.+)$/;
+
 export class BacklogParser {
   private cachedConfig: BacklogConfig | undefined;
   private cachedConfigMtime: number | undefined;
@@ -963,7 +969,7 @@ export class BacklogParser {
 
   private parseChecklistItem(line: string, fallbackIndex: number): ChecklistItem | undefined {
     // Match patterns like "- [ ] #1 Item text" or "- [x] Item text"
-    const match = line.match(/^-\s*\[([ xX])\]\s*(?:#(\d+)\s+)?(.+)$/);
+    const match = line.match(CHECKLIST_ITEM_PATTERN);
     if (!match) return undefined;
 
     return {

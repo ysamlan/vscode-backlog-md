@@ -802,3 +802,39 @@ describe('local Codex review follow-ups, round 6', () => {
     expect(written).toMatch(/^assignee:\n {2}- bob$/m);
   });
 });
+
+describe('local Codex review follow-ups, round 7', () => {
+  const header =
+    "---\nid: TASK-1\ntitle: Sections\nstatus: To Do\ncreated_date: '2026-01-15T09:00:00Z'\nupdated_date: '2026-01-16T09:00:00Z'\n---\n";
+
+  it('deletes the last item of an indented legacy checklist', async () => {
+    const filePath = writeFile(
+      'tasks/task-1 - Sections.md',
+      `${header}\n## Acceptance Criteria\n<!-- AC:BEGIN -->\n  - [ ] #1 First\n<!-- AC:END -->\n`
+    );
+    await writer.updateTask('TASK-1', { acceptanceCriteria: '' } as never, parser);
+    expect(fs.readFileSync(filePath, 'utf-8')).not.toContain('First');
+  });
+
+  it('leaves the file alone when a section is saved with its text, blank lines around it or not', async () => {
+    const content = `${header}\n## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\n\nSome text\n\n<!-- SECTION:DESCRIPTION:END -->\n\n## Implementation Plan\n\n<!-- SECTION:PLAN:BEGIN -->\n\n1. Step\n\n<!-- SECTION:PLAN:END -->\n`;
+    const filePath = writeFile('tasks/task-1 - Sections.md', content);
+    await writer.updateTask(
+      'TASK-1',
+      { description: 'Some text', implementationPlan: '1. Step' },
+      parser
+    );
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(content);
+  });
+
+  it('keeps a comment on an empty updated_date line when toggling a checklist item', async () => {
+    const filePath = writeFile(
+      'tasks/task-1 - Sections.md',
+      '---\nid: TASK-1\ntitle: Sections\nstatus: To Do\nupdated_date: # populated on first edit\n---\n\n## Acceptance Criteria\n<!-- AC:BEGIN -->\n- [ ] #1 First\n<!-- AC:END -->\n'
+    );
+    await writer.toggleChecklistItem('TASK-1', 'acceptanceCriteria', 1, parser);
+    expect(fs.readFileSync(filePath, 'utf-8')).toMatch(
+      /^updated_date: '\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z' # populated on first edit$/m
+    );
+  });
+});

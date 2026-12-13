@@ -12,7 +12,7 @@ import {
   taskIdsEqual,
   TaskStatus,
 } from './types';
-import { ARCHIVED_TASK_FOLDERS, BacklogParser } from './BacklogParser';
+import { ARCHIVED_TASK_FOLDERS, BacklogParser, CHECKLIST_ITEM_PATTERN } from './BacklogParser';
 import { formatUtcTimestamp, normalizeDueDate, normalizeStoredTimestamp } from './utcTimestamp';
 import { FRONTMATTER_SCHEMA, REWRITE_SCHEMA, untagOwnedTimestamps } from './frontmatterSchema';
 import { isDeepStrictEqual } from 'util';
@@ -128,12 +128,15 @@ function removeLinksTo(frontmatter: FrontmatterData, taskId: string, holderId: s
   return changed;
 }
 
-/** A checklist's items, as upstream's model holds them: whether checked, and the text. */
+/**
+ * A checklist's items as the parser reads them (upstream's model): whether checked, and the
+ * text.
+ */
 function checklistItems(text: string): Array<[boolean, string]> {
-  return [...text.matchAll(/^- \[([ xX])\]\s*(?:#\d+\s+)?(.*)$/gm)].map((match) => [
-    match[1] !== ' ',
-    match[2].trim(),
-  ]);
+  return text.split('\n').flatMap((line) => {
+    const match = line.trim().match(CHECKLIST_ITEM_PATTERN);
+    return match ? [[match[1] !== ' ', match[3].trim()] as [boolean, string]] : [];
+  });
 }
 
 /** A list field's value as the parser reads it: trimmed non-empty strings, a scalar as one item. */
@@ -858,12 +861,12 @@ export class BacklogWriter {
 
     // Handle body updates (description, AC, DoD are stored in body, not frontmatter).
     // Saving a section with what it already holds leaves the body as written, so it is not
-    // counted as an edit: empty text for an empty or absent section (an editor opened and
-    // closed), or a checklist with the same items.
+    // counted as an edit: the same text (an editor opened and closed, even on an empty or
+    // absent section), or a checklist with the same items.
     let updatedBody = body;
     if (
       updates.description !== undefined &&
-      !(updates.description.trim() === '' && this.sectionIsEmpty(body, 'description'))
+      updates.description.trim() !== this.sectionText(body, 'description')
     ) {
       updatedBody = this.updateDescriptionInBody(updatedBody, updates.description);
     }
@@ -882,7 +885,7 @@ export class BacklogWriter {
     ] as const) {
       const content = updates[sectionKey];
       if (content === undefined) continue;
-      if (content.trim() === '' && this.sectionIsEmpty(body, sectionKey)) continue;
+      if (content.trim() === this.sectionText(body, sectionKey)) continue;
       updatedBody = this.updateStructuredSectionInBody(updatedBody, sectionKey, content);
     }
 
@@ -1309,13 +1312,14 @@ export class BacklogWriter {
   }
 
   /**
-   * Whether a text section holds nothing: absent, or only whitespace between its markers (or,
-   * without markers, between its heading and the next heading).
+   * A text section's content, trimmed: everything between its markers, or, without markers,
+   * from its heading to the next heading (the range the update helpers replace); '' when the
+   * section is absent.
    */
-  private sectionIsEmpty(
+  private sectionText(
     body: string,
     sectionKey: 'description' | 'implementationPlan' | 'implementationNotes' | 'finalSummary'
-  ): boolean {
+  ): string {
     const { markerId, headerVariants } =
       sectionKey === 'description'
         ? { markerId: 'DESCRIPTION', headerVariants: /^## Description\s*$/m }
@@ -1324,12 +1328,12 @@ export class BacklogWriter {
     const beginIndex = body.indexOf(begin);
     const endIndex = body.indexOf(`<!-- SECTION:${markerId}:END -->`);
     if (beginIndex !== -1 && endIndex > beginIndex) {
-      return body.slice(beginIndex + begin.length, endIndex).trim() === '';
+      return body.slice(beginIndex + begin.length, endIndex).trim();
     }
     const header = body.match(headerVariants);
-    if (!header || header.index === undefined) return true;
+    if (!header || header.index === undefined) return '';
     const afterHeader = body.slice(header.index + header[0].length);
-    return afterHeader.slice(0, afterHeader.match(/^## /m)?.index).trim() === '';
+    return afterHeader.slice(0, afterHeader.match(/^## /m)?.index).trim();
   }
 
   /**
@@ -1528,10 +1532,13 @@ export class BacklogWriter {
     parser.invalidateTaskCache(task.filePath);
   }
 
-  /** A plain `key: value` frontmatter line: the key, the value, and any trailing comment. */
+  /**
+   * A plain `key: value` frontmatter line. Groups: `key:`, the space after it, the value
+   * (possibly empty), and any trailing comment with the space before it.
+   */
   private static dateLine(key: string): RegExp {
     return new RegExp(
-      `^(${key}:[ \\t]*)('(?:[^']|'')*'|"(?:[^"\\\\]|\\\\.)*"|[^\\n]*?)([ \\t]+#[^\\n]*)?$`,
+      `^(${key}:)([ \\t]*)('(?:[^']|'')*'|"(?:[^"\\\\]|\\\\.)*"|[^#\\n]*?)([ \\t]*#[^\\n]*)?$`,
       'm'
     );
   }
@@ -1557,9 +1564,11 @@ export class BacklogWriter {
     const setValue = (key: string, value: string): boolean => {
       const line = BacklogWriter.dateLine(key);
       if (!line.test(fields)) return false;
-      fields = fields.replace(line, (_m, start: string, _v: string, comment = '') => {
-        return `${start}'${value}'${comment}`;
-      });
+      fields = fields.replace(
+        line,
+        (_m, name: string, space: string, _value: string, comment = '') =>
+          `${name}${space || ' '}'${value}'${comment && !/^[ \t]/.test(comment) ? ' ' : ''}${comment}`
+      );
       return true;
     };
     if (typeof before.created_date === 'string') {
