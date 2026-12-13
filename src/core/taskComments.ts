@@ -44,8 +44,54 @@ function fenceOpener(text: string): { character: string; minLength: number } | u
   return { character: run[0], minLength: run.length };
 }
 
+const HTML_BLOCK_TAG_NAMES =
+  'address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul';
+const HTML_BLOCK_TAG_OPENING = new RegExp(
+  `^ {0,3}</?(?:${HTML_BLOCK_TAG_NAMES})(?=[\t />]|$)`,
+  'i'
+);
+const HTML_COMPLETE_TAG_LINE = /^ {0,3}<\/?[a-zA-Z][a-zA-Z0-9-]*(?:[\t ][^<>]*)?\/?>[\t ]*$/;
+
+interface HtmlBlock {
+  endRegex?: RegExp;
+  endsOnBlankLine: boolean;
+}
+
+/** A raw HTML block that starts on this line and does not end on it (upstream v1.57.4). */
+function htmlBlockStart(line: string, containers: readonly number[]): HtmlBlock | undefined {
+  const base = containers[containers.length - 1] ?? 0;
+  const text = base > 0 && leadingSpaces(line) >= base ? line.slice(base) : line;
+  const type1 = /^ {0,3}<(script|pre|style|textarea)(?=[\t />]|$)/i.exec(text);
+  if (type1) {
+    const endRegex = new RegExp(`</${type1[1]}>`, 'i');
+    return endRegex.test(text) ? undefined : { endRegex, endsOnBlankLine: false };
+  }
+  const unterminated = (opening: RegExp, end: RegExp): HtmlBlock | undefined | false =>
+    opening.test(text)
+      ? end.test(text)
+        ? undefined
+        : { endRegex: end, endsOnBlankLine: false }
+      : false;
+  for (const [opening, end] of [
+    [/^ {0,3}<!--/, /--!?>/],
+    [/^ {0,3}<\?/, /\?>/],
+    [/^ {0,3}<!\[CDATA\[/, /\]\]>/],
+    [/^ {0,3}<![a-zA-Z]/, />/],
+  ] as const) {
+    const block = unterminated(opening, end);
+    if (block !== false) return block;
+  }
+  if (HTML_BLOCK_TAG_OPENING.test(text) || HTML_COMPLETE_TAG_LINE.test(text)) {
+    return { endsOnBlankLine: true };
+  }
+  return undefined;
+}
+
 export interface FenceTracker {
-  /** True for a fence line or a line inside a fence. */
+  /**
+   * True for a line of a code fence or raw HTML block: text, so a heading or marker on it is
+   * not structure.
+   */
   (line: string): boolean;
   /** Forget any open fence and list, as at a section boundary. */
   reset(): void;
@@ -60,6 +106,7 @@ export interface FenceTracker {
 export function createFenceTracker(): FenceTracker {
   // container: the content column of the list item the fence opened in; the fence ends with it
   let fence: { character: string; minLength: number; container: number } | undefined;
+  let htmlBlock: HtmlBlock | undefined;
   const containers: number[] = [];
   const withinContainer = (indent: number) =>
     indent <= 3 || containers.some((base) => indent - base >= 0 && indent - base <= 3);
@@ -81,6 +128,14 @@ export function createFenceTracker(): FenceTracker {
       // The list item holding the fence has ended, and the fence with it: read this line afresh
       fence = undefined;
     }
+    if (htmlBlock) {
+      if (line.trim() === '') {
+        if (htmlBlock.endsOnBlankLine) htmlBlock = undefined;
+        return false;
+      }
+      if (htmlBlock.endRegex?.test(line)) htmlBlock = undefined;
+      return true;
+    }
     if (line.trim() === '') return false;
     const indent = leadingSpaces(line);
     while ((containers[containers.length - 1] ?? 0) > indent) containers.pop();
@@ -94,10 +149,14 @@ export function createFenceTracker(): FenceTracker {
       const opener = fenceOpener(line.slice(indent));
       fence = opener && { ...opener, container: containers[containers.length - 1] ?? 0 };
     }
-    return fence !== undefined;
+    if (fence) return true;
+    // Raw HTML never opens or closes a fence: a ``` line inside <pre> is text
+    htmlBlock = htmlBlockStart(line, containers);
+    return htmlBlock !== undefined;
   }) as FenceTracker;
   track.reset = () => {
     fence = undefined;
+    htmlBlock = undefined;
     containers.length = 0;
   };
   return track;

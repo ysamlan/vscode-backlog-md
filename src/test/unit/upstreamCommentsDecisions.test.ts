@@ -253,6 +253,35 @@ describe('task comments', () => {
     expect(task?.comments).toHaveLength(1);
   });
 
+  it('reads a fence line inside raw HTML as text', async () => {
+    const legacy = '\n## Description\n\n<pre>\n~~~\n</pre>\n\n' + COMMENTS;
+    const filePath = writeFile('tasks/task-9 - With-comments.md', `${FRONTMATTER}${legacy}`);
+    expect((await parser.getTask('TASK-9'))?.comments).toHaveLength(1);
+    await writer.updateTask('TASK-9', { description: 'New.' }, parser);
+    expect(fs.readFileSync(filePath, 'utf-8')).toContain(COMMENTS);
+  });
+
+  it('ends a fence left open in a checklist at its end marker', async () => {
+    const content =
+      '\n## Acceptance Criteria\n<!-- AC:BEGIN -->\n- [ ] #1 One\n```\n<!-- AC:END -->\n\n' +
+      COMMENTS +
+      '\n' +
+      FINAL_SUMMARY;
+    writeFile('tasks/task-9 - With-comments.md', `${FRONTMATTER}${content}`);
+    const task = await parser.getTask('TASK-9');
+    expect(task?.comments).toHaveLength(1);
+    expect(task?.finalSummary).toBe('Summary.');
+  });
+
+  it('keeps a ## Comments example inside a marked description in the description', async () => {
+    const content =
+      '\n## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\nFormat:\n\n## Comments\n\n<!-- COMMENTS:BEGIN -->\nauthor: @x\ncreated: 2026-01-01T00:00:00Z\n\n---\n\nExample\n\n---\n<!-- COMMENTS:END -->\n\nEnd of description.\n<!-- SECTION:DESCRIPTION:END -->\n';
+    writeFile('tasks/task-9 - With-comments.md', `${FRONTMATTER}${content}`);
+    const task = await parser.getTask('TASK-9');
+    expect(task?.comments).toBeUndefined();
+    expect(task?.description).toContain('End of description.');
+  });
+
   it('adds a final summary after the comments, as upstream does', async () => {
     const filePath = writeFile('tasks/task-9 - With-comments.md', UPSTREAM_TASK_COMMENTS_ONLY);
     await writer.updateTask('TASK-9', { finalSummary: 'Late summary.' }, parser);
@@ -439,6 +468,14 @@ describe('decision section markers', () => {
     expect(decision.context).toBe('Ctx.');
     expect(decision.decision).toBe('Chosen.');
     expect(fs.readFileSync(filePath, 'utf-8')).toContain('<!-- SECTION:DECISION:BEGIN -->');
+  });
+
+  it('matches decision section titles exactly, as upstream', async () => {
+    writeFile(
+      'decisions/decision-1 - Drivers.md',
+      "---\nid: decision-1\ntitle: Drivers\ndate: '2026-11-20T10:00:00Z'\nstatus: accepted\n---\n## Decision Drivers\n\nSpeed.\n\n## Decision\n\n<!-- SECTION:DECISION:BEGIN -->\nGo fast.\n<!-- SECTION:DECISION:END -->\n"
+    );
+    expect((await parser.getDecisions())[0].decision).toBe('Go fast.');
   });
 
   it('creates decisions with marked sections that read back', async () => {

@@ -622,6 +622,8 @@ export class BacklogParser {
         continue;
       }
 
+      // A checklist block's markers end any fence left open inside it
+      if (/^<!-- (?:AC|DOD):(?:BEGIN|END) -->$/.test(line.trimEnd())) inFence.reset();
       // Outside a marked section, a line in a code example is text: no marker or heading in
       // it counts, as in the writer's section scan
       const fenced = !inStructuredBlock && !inDescriptionBlock && inFence(line);
@@ -639,7 +641,11 @@ export class BacklogParser {
       }
 
       // Track description section markers
-      if (!fenced && trimmedLine === '<!-- SECTION:DESCRIPTION:BEGIN -->') {
+      if (
+        !fenced &&
+        trimmedLine === '<!-- SECTION:DESCRIPTION:BEGIN -->' &&
+        hasEndMarker(lines, i, 'SECTION:DESCRIPTION')
+      ) {
         inDescriptionBlock = true;
         inFence.reset(); // a fence never runs past its marked section
         continue;
@@ -661,7 +667,8 @@ export class BacklogParser {
 
       // Parse sections — skip header detection inside structured block markers and code
       // fences (the writer's section scan skips them too)
-      if (trimmedLine.startsWith('## ') && !inStructuredBlock && !fenced) {
+      // A marked Description owns its text up to its END marker, headings included
+      if (trimmedLine.startsWith('## ') && !inStructuredBlock && !inDescriptionBlock && !fenced) {
         const sectionName = trimmedLine.substring(3).toLowerCase();
 
         if (sectionName.trim() === 'comments') {
@@ -1309,18 +1316,15 @@ export class BacklogParser {
 
       // A heading is indented at most three spaces, as in the writer (four make a code block)
       if (/^ {0,3}## /.test(line)) {
-        const sectionName = trimmedLine.substring(3).toLowerCase();
-        if (sectionName.includes('context')) {
-          currentSection = 'context';
-        } else if (sectionName.includes('decision')) {
-          currentSection = 'decision';
-        } else if (sectionName.includes('consequences')) {
-          currentSection = 'consequences';
-        } else if (sectionName.includes('alternatives')) {
-          currentSection = 'alternatives';
-        } else {
-          currentSection = '';
-        }
+        // Exact titles, as upstream and the writer: '## Decision Drivers' is not Decision
+        const title = trimmedLine.substring(3).trim().toLowerCase();
+        currentSection =
+          title === 'context' ||
+          title === 'decision' ||
+          title === 'consequences' ||
+          title === 'alternatives'
+            ? title
+            : '';
         inFence.reset();
         continue;
       }
