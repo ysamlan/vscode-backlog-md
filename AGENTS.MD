@@ -322,6 +322,19 @@ Found that X required Y approach.
 
 <!-- SECTION:NOTES:END -->
 
+## Comments
+
+<!-- COMMENTS:BEGIN -->
+author: @alice
+created: 2026-01-16T14:30:05Z
+
+---
+
+Comment body (markdown).
+
+---
+<!-- COMMENTS:END -->
+
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
@@ -338,6 +351,8 @@ Completed with approach Z.
 - Checklists: `<!-- AC:BEGIN -->` / `<!-- AC:END -->` and `<!-- DOD:BEGIN -->` / `<!-- DOD:END -->`
 - Checklist items: `- [x] #N Text` or `- [ ] #N Text` (1-based index)
 - Legacy checklists without markers are also parsed (backward compat)
+- Comments (v1.46+): `<!-- COMMENTS:BEGIN -->` / `<!-- COMMENTS:END -->` under `## Comments`, between Implementation Notes and Final Summary. Each comment is `author:` (optional) and `created:` lines, then its markdown body between two `---` lines. v1.46 files wrap each comment in `<!-- COMMENT:BEGIN -->` / `<!-- COMMENT:END -->` with the body after a blank line; both are read. A `## ` line inside a comment is comment text
+- Section order: a missing section is added where upstream puts it — Plan after DoD (else AC, else Description, else first); Notes after Plan (else DoD, else AC, else before Comments, else before Final Summary, else last); Final Summary after Comments (else Notes, Plan, DoD, AC, else last)
 
 **AC/DoD data model constraint:** Upstream treats Acceptance Criteria and Definition of Done as **strictly checklist arrays** (`AcceptanceCriterion[]` with `{index, text, checked}`). Non-checklist markdown (headings, paragraphs) may exist between items in the file and is preserved during updates, but is **not part of the structured data model** — only `- [x] #N text` lines are parsed. The UI should provide structured checklist editing (add/edit/delete/toggle items), not freeform markdown editing, for these sections.
 
@@ -415,7 +430,7 @@ date_format: 'yyyy-mm-dd' # string, display format
 
 **Documents** (`docs/`): `id`, `title`, `type` (`readme`|`guide`|`specification`|`other`), `created_date`, `updated_date`, `tags` (string[]). Timestamps use the task format above.
 
-**Decisions** (`decisions/`): `id`, `title`, `date`, `status` (`proposed`|`accepted`|`rejected`|`superseded`). Body sections: `## Context`, `## Decision`, `## Consequences`, `## Alternatives`
+**Decisions** (`decisions/`): `id`, `title`, `date`, `status` (`proposed`|`accepted`|`rejected`|`superseded`), `updated_date` (v1.56+, stamped when an edit changes the decision; not set on create), `superseded_by` (v1.56+, the replacing decision's ID). Body sections: `## Context`, `## Decision`, `## Consequences`, `## Alternatives`, each body between `<!-- SECTION:{CONTEXT|DECISION|CONSEQUENCES|ALTERNATIVES}:BEGIN -->` / `:END -->` markers (v1.56+). A body is marked when its BEGIN marker follows the heading and blank lines only; a marked body is only the text between its markers (a `## ` line inside it is text). Any write that changes a decision wraps every unmarked section in markers, its text byte-for-byte; a write is refused when a section appears twice or an unmarked body holds a marker line (indent it to keep it as text)
 
 **Milestones** (`milestones/`): `id`, `title`. Body: `## Description`
 

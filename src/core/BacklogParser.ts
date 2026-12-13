@@ -25,6 +25,14 @@ import {
   type PriorityOption,
 } from './priorityConfig';
 import { FRONTMATTER_SCHEMA } from './frontmatterSchema';
+import {
+  BLOCK_MARKER_PATTERN,
+  COMMENTS_BEGIN_MARKER,
+  COMMENTS_END_MARKER,
+  createFenceTracker,
+  hasEndMarker,
+  parseCommentsSection,
+} from './taskComments';
 
 /**
  * Raw frontmatter structure from YAML parsing
@@ -610,28 +618,66 @@ export class BacklogParser {
     const planLines: string[] = [];
     let inDescriptionBlock = false;
     let inStructuredBlock = false;
+    // Lines of a `## Comments` block; null outside one. Comment bodies are markdown, so a
+    // `## Heading` inside one belongs to the comment, not the task.
+    let commentLines: string[] | null = null;
+    const inFence = createFenceTracker();
 
     for (let i = lineIndex; i < lines.length; i++) {
       const line = lines[i];
       const trimmedLine = line.trim();
 
-      // Track structured section markers (PLAN, NOTES, FINAL_SUMMARY)
-      if (/^<!-- SECTION:(?:PLAN|NOTES|FINAL_SUMMARY):BEGIN -->$/.test(trimmedLine)) {
-        inStructuredBlock = true;
+      if (commentLines) {
+        if (line.trimEnd() === COMMENTS_END_MARKER) {
+          const comments = parseCommentsSection(commentLines.join('\n'));
+          if (comments.length > 0) task.comments = comments;
+          commentLines = null;
+          inFence.reset();
+        } else {
+          commentLines.push(line);
+        }
         continue;
       }
-      if (/^<!-- SECTION:(?:PLAN|NOTES|FINAL_SUMMARY):END -->$/.test(trimmedLine)) {
+      if (
+        currentSection === 'comments' &&
+        line.trimEnd() === COMMENTS_BEGIN_MARKER &&
+        hasEndMarker(lines, i, 'COMMENTS')
+      ) {
+        commentLines = [];
+        continue;
+      }
+
+      // A checklist block's markers end any fence left open inside it
+      if (/^<!-- (?:AC|DOD):(?:BEGIN|END) -->$/.test(line.trimEnd())) inFence.reset();
+      // Outside a marked section, a line in a code example is text: no marker or heading in
+      // it counts, as in the writer's section scan
+      const fenced = !inStructuredBlock && !inDescriptionBlock && inFence(line);
+
+      // Track structured section markers (PLAN, NOTES, FINAL_SUMMARY)
+      if (!fenced && /^<!-- SECTION:(?:PLAN|NOTES|FINAL_SUMMARY):BEGIN -->$/.test(trimmedLine)) {
+        inStructuredBlock = true;
+        inFence.reset(); // a fence never runs past its marked section
+        continue;
+      }
+      if (!fenced && /^<!-- SECTION:(?:PLAN|NOTES|FINAL_SUMMARY):END -->$/.test(trimmedLine)) {
         inStructuredBlock = false;
+        inFence.reset(); // a fence never runs past its marked section
         continue;
       }
 
       // Track description section markers
-      if (trimmedLine === '<!-- SECTION:DESCRIPTION:BEGIN -->') {
+      if (
+        !fenced &&
+        trimmedLine === '<!-- SECTION:DESCRIPTION:BEGIN -->' &&
+        hasEndMarker(lines, i, 'SECTION:DESCRIPTION')
+      ) {
         inDescriptionBlock = true;
+        inFence.reset(); // a fence never runs past its marked section
         continue;
       }
-      if (trimmedLine === '<!-- SECTION:DESCRIPTION:END -->') {
+      if (!fenced && trimmedLine === '<!-- SECTION:DESCRIPTION:END -->') {
         inDescriptionBlock = false;
+        inFence.reset(); // a fence never runs past its marked section
         continue;
       }
 
@@ -644,11 +690,15 @@ export class BacklogParser {
         continue;
       }
 
-      // Parse sections — skip header detection when inside structured block markers
-      if (trimmedLine.startsWith('## ') && !inStructuredBlock) {
+      // Parse sections — skip header detection inside structured block markers and code
+      // fences (the writer's section scan skips them too)
+      // A marked Description owns its text up to its END marker, headings included
+      if (trimmedLine.startsWith('## ') && !inStructuredBlock && !inDescriptionBlock && !fenced) {
         const sectionName = trimmedLine.substring(3).toLowerCase();
 
-        if (sectionName.includes('description')) {
+        if (sectionName.trim() === 'comments') {
+          currentSection = 'comments';
+        } else if (sectionName.includes('description')) {
           currentSection = 'description';
         } else if (sectionName.includes('acceptance criteria')) {
           currentSection = 'acceptance';
@@ -1210,6 +1260,8 @@ export class BacklogParser {
           if (fm.title) decision.title = String(fm.title);
           if (fm.date) decision.date = this.normalizeDateValue(fm.date);
           if (fm.status) decision.status = String(fm.status).toLowerCase() as DecisionStatus;
+          if (fm.updated_date) decision.updatedDate = this.normalizeDateValue(fm.updated_date);
+          if (fm.superseded_by) decision.supersededBy = String(fm.superseded_by);
         }
       } catch (error) {
         console.error(
@@ -1219,9 +1271,14 @@ export class BacklogParser {
       }
     }
 
-    // Parse body sections (Context, Decision, Consequences, Alternatives)
-    let currentSection = '';
-    const sections: Record<string, string[]> = {
+    // Parse body sections (Context, Decision, Consequences, Alternatives). Upstream v1.56+
+    // wraps each body in `<!-- SECTION:CONTEXT:BEGIN -->` ... `:END -->`; a marked body is just
+    // the text between its markers, and a `## ` line inside it is part of the text.
+    type DecisionSection = 'context' | 'decision' | 'consequences' | 'alternatives';
+    let currentSection: DecisionSection | '' = '';
+    let inMarkedBody = false;
+    const inFence = createFenceTracker();
+    const sections: Record<DecisionSection, string[]> = {
       context: [],
       decision: [],
       consequences: [],
@@ -1232,37 +1289,71 @@ export class BacklogParser {
       const line = lines[i];
       const trimmedLine = line.trim();
 
+      // A marker is a whole unindented line, as upstream: an indented one is an example
+      const marker = currentSection ? line.trimEnd().match(BLOCK_MARKER_PATTERN) : null;
+      const ownMarker = marker?.[1] === `SECTION:${currentSection.toUpperCase()}`;
+      if (inMarkedBody) {
+        if (ownMarker && marker?.[2] === 'END') {
+          // The rest of the section, after its marked body, is not part of it
+          inMarkedBody = false;
+          currentSection = '';
+          inFence.reset();
+        } else if (currentSection) {
+          sections[currentSection].push(line);
+        }
+        continue;
+      }
+      // As upstream's findSentinelBlocks: the opening marker follows the heading and blank
+      // lines only, so a marker pair in a code example further down is text
+      if (
+        currentSection &&
+        ownMarker &&
+        marker?.[2] === 'BEGIN' &&
+        sections[currentSection].every((l) => !l.trim()) &&
+        hasEndMarker(lines, i, marker[1])
+      ) {
+        inMarkedBody = true;
+        sections[currentSection] = [];
+        continue;
+      }
+      // A heading in a code example is text, as in the writer's section scan
+      if (inFence(line)) {
+        if (currentSection) sections[currentSection].push(line);
+        continue;
+      }
+
       // Extract title from first heading if not in frontmatter
       if (trimmedLine.startsWith('# ') && !decision.title) {
         decision.title = trimmedLine.replace(/^#\s+/, '');
         continue;
       }
 
-      if (trimmedLine.startsWith('## ')) {
-        const sectionName = trimmedLine.substring(3).toLowerCase();
-        if (sectionName.includes('context')) {
-          currentSection = 'context';
-        } else if (sectionName.includes('decision')) {
-          currentSection = 'decision';
-        } else if (sectionName.includes('consequences')) {
-          currentSection = 'consequences';
-        } else if (sectionName.includes('alternatives')) {
-          currentSection = 'alternatives';
-        } else {
-          currentSection = '';
-        }
+      // A heading is indented at most three spaces, as in the writer (four make a code block)
+      if (/^ {0,3}## /.test(line)) {
+        // Exact titles, as upstream and the writer: '## Decision Drivers' is not Decision
+        const title = trimmedLine.substring(3).trim().toLowerCase();
+        currentSection =
+          title === 'context' ||
+          title === 'decision' ||
+          title === 'consequences' ||
+          title === 'alternatives'
+            ? title
+            : '';
+        inFence.reset();
         continue;
       }
 
-      if (currentSection && sections[currentSection]) {
+      if (currentSection) {
         sections[currentSection].push(line);
       }
     }
 
-    decision.context = sections.context.join('\n').trim() || undefined;
-    decision.decision = sections.decision.join('\n').trim() || undefined;
-    decision.consequences = sections.consequences.join('\n').trim() || undefined;
-    decision.alternatives = sections.alternatives.join('\n').trim() || undefined;
+    // Trimmed, as upstream's getDecisionSections reads them
+    const text = (body: string[]) => body.join('\n').trim() || undefined;
+    decision.context = text(sections.context);
+    decision.decision = text(sections.decision);
+    decision.consequences = text(sections.consequences);
+    decision.alternatives = text(sections.alternatives);
 
     // Fall back to filename-based title
     if (!decision.title) {
