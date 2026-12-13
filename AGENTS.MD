@@ -410,7 +410,7 @@ date_format: 'yyyy-mm-dd' # string, display format
 - **Promote**: draft → task (new TASK-N ID, old draft file deleted)
 - **Demote**: task → draft (new DRAFT-N ID, old task file deleted). The task ID is vacated, so other records' dependencies/references to it are removed
 - **Archive**: moves to `archive/{tasks,drafts,milestones}/` and is the only way off the board (upstream v1.54 removed "Complete"). The record keeps its ID (never reused), status, and every link other tasks hold to it. Archived tasks are read-only until restored
-- **Delete**: permanent; vacates the ID and removes links to it like demote. Refused while other tasks name it as parent. (Upstream only deletes archived tasks; the extension also allows deleting from the board after confirmation)
+- **Delete**: permanent, and only for archived tasks (archive first). Vacates the ID and removes links to it like demote. Refused while other tasks name it as parent
 - **IDs**: task IDs are allocated past every ID in `tasks/`, `archive/tasks/` and `completed/`; doc/decision IDs past `archive/docs/` and `archive/decisions/` too
 - **Dependencies**: a dependency on an archived task counts as satisfied only when it is in the final (last configured) status
 - **Status callbacks**: per-task `onStatusChange` overrides global config

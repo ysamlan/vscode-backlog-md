@@ -371,12 +371,16 @@ export class BacklogWriter {
   }
 
   /**
-   * Permanently delete a task file from disk. The ID is no longer reserved, so the
-   * dependencies and references other tasks and drafts hold to it are removed, as upstream
-   * does. A task that other tasks name as their parent cannot be deleted.
+   * Permanently delete an archived task. As in upstream, only archived tasks can be deleted:
+   * a task on the board must be archived first. The ID is no longer reserved, so the
+   * dependencies and references other tasks and drafts hold to it are removed. A task that
+   * other tasks name as their parent cannot be deleted.
    */
   async deleteTask(taskId: string, parser: BacklogParser): Promise<void> {
     const task = await this.getTaskOrThrow(taskId, parser);
+    if (!isArchivedTask(task)) {
+      throw new Error(`Task ${task.id} is not archived. Archive it before deleting it.`);
+    }
     const corpus = await this.getLinkCorpus(parser);
     const subtaskIds = corpus
       .filter((other) => other.parentTaskId && this.areTaskIdsEqual(other.parentTaskId, task.id))

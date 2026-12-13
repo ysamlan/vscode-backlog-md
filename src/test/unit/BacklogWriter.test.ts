@@ -2557,7 +2557,8 @@ status: To Do
         id: 'TASK-1',
         title: 'Test',
         status: 'Done',
-        filePath: '/fake/backlog/tasks/task-1.md',
+        folder: 'archive',
+        filePath: '/fake/backlog/archive/tasks/task-1.md',
         labels: [],
         assignee: [],
         dependencies: [],
@@ -2569,7 +2570,7 @@ status: To Do
 
       await writer.deleteTask('TASK-1', mockParser);
 
-      expect(invalidateSpy).toHaveBeenCalledWith('/fake/backlog/tasks/task-1.md');
+      expect(invalidateSpy).toHaveBeenCalledWith('/fake/backlog/archive/tasks/task-1.md');
     });
 
     it('should invalidate cache for both old and new paths after archiveTask', async () => {

@@ -7,7 +7,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-13T00:48:00Z'
-updated_date: '2026-12-13T02:10:00Z'
+updated_date: '2026-12-13T02:26:00Z'
 labels: []
 dependencies: []
 references:
@@ -60,6 +60,7 @@ The upstream review that found these is summarized in the parent task. Compare a
 - [x] #8 Archived tasks are treated as read-only in the UI
 - [x] #9 A dependency on an archived task counts as satisfied only when that task is in the final status
 - [x] #10 Unit tests cover each behavior above; bun run test, lint, and typecheck pass; Playwright/CDP tests added or updated where the archive UI changes
+- [x] #11 Only archived tasks can be permanently deleted, matching upstream v1.57.4: the Delete action is removed from active tasks and the writer refuses to delete a task on the board
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -79,12 +80,13 @@ The upstream review that found these is summarized in the parent task. Compare a
 Upstream reference: v1.57.4 (src/core/backlog.ts archiveTask/deleteTask/demoteTask/collectVacatedIdCleanup, src/utils/readiness.ts, src/constants ARCHIVED_TASK_DIRECTORIES).
 
 Deliberate divergences / judgment calls:
-- Delete from the board is still allowed (with confirmation). Upstream only deletes archived tasks; removing the board Delete button would drop an existing extension feature, so it is kept and flagged for the user. Delete now refuses tasks that are named as a parent, as upstream does.
 - Vacated-ID cleanup also cleans archived drafts (archive/drafts/), which upstream skips. Harmless and keeps restored drafts from pointing at a reused ID.
 - Draft "Discard" (permanent delete) is kept; "Archive Draft" was added alongside it, matching upstream web UI's draft archive.
 - Draft IDs still only scan drafts/, matching upstream listOccupiedDraftIds.
 - Sibling git worktree ID scanning (upstream) is not implemented; cross-branch IDs are still passed in by callers.
 - Moves now refuse to overwrite an existing destination file (upstream moveWithoutReplacing).
+
+User decision (2026-12-12): match upstream on delete. Only archived tasks can be permanently deleted; the Delete button is gone from active tasks and the writer refuses board deletes.
 
 Removed: BacklogWriter.completeTask and the unused 'completeTask' webview message (no webview sent it).
 <!-- SECTION:NOTES:END -->
@@ -104,4 +106,6 @@ Brought the extension's writes in line with upstream Backlog.md v1.57.4 so files
 Tests: new real-fs suite upstreamDataIntegrity.test.ts (23 tests), provider tests for archived readiness, Playwright tests for archived lock and Archive Draft. bun run test (957), lint, typecheck, format:check, Playwright (286), CDP (12) all pass.
 
 Divergence flagged for the user: board-level Delete is kept (upstream only deletes archived tasks).
+
+Follow-up (user decision): only archived tasks can be deleted, as upstream. Active tasks no longer show Delete; the writer refuses board deletes. bun run test (958), lint, typecheck, format:check, Playwright (287) pass.
 <!-- SECTION:FINAL_SUMMARY:END -->

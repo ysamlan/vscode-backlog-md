@@ -1372,6 +1372,22 @@ test.describe('Task Detail', () => {
     });
   });
 
+  test.describe('Active task actions', () => {
+    test('offers Archive but not Delete (upstream deletes only archived tasks)', async ({
+      page,
+    }) => {
+      await installVsCodeMock(page);
+      await page.goto('/task-detail.html');
+      await page.waitForTimeout(100);
+      await postMessageToWebview(page, { type: 'taskData', data: sampleTaskData });
+      await page.waitForTimeout(50);
+
+      await expect(page.locator('[data-testid="archive-btn"]')).toHaveText(/Archive Task/);
+      await expect(page.locator('[data-testid="delete-btn"]')).toHaveCount(0);
+      await expect(page.locator('[data-testid="delete-permanently-btn"]')).toHaveCount(0);
+    });
+  });
+
   test.describe('Draft actions', () => {
     test('offers Archive Draft (not Delete) and sends archiveTask', async ({ page }) => {
       await installVsCodeMock(page);

@@ -272,6 +272,13 @@ describe('demote and delete remove links to the vacated ID (AC #6)', () => {
     expectCleaned(paths, unrelatedBefore);
   });
 
+  it('refuses to delete a task that is still on the board (archive it first)', async () => {
+    const target = writeTask('tasks', 'TASK-2');
+
+    await expect(writer.deleteTask('TASK-2', parser)).rejects.toThrow(/archive/i);
+    expect(fs.existsSync(target)).toBe(true);
+  });
+
   it('refuses to delete a task that other tasks name as their parent', async () => {
     const target = writeTask('archive/tasks', 'TASK-2');
     writeTask('tasks', 'TASK-2.1', { parent_task_id: 'TASK-2' });
