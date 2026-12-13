@@ -158,7 +158,7 @@ function scalarValueRange(
   const rest = text.slice(colon + 1);
   const start = colon + 1 + (rest.length - rest.trimStart().length);
   const quote = text[start] === "'" || text[start] === '"' ? text[start] : '';
-  let end = text.trimEnd().length;
+  let end = -1;
   if (quote) {
     // The closing quote: '' inside single quotes and \" inside double quotes are escapes
     for (let i = start + 1; i < text.length; i++) {
@@ -173,11 +173,14 @@ function scalarValueRange(
         }
       }
     }
+    // No closing quote on this line: the value goes on below, so only VS Code's default
+    // word replacement is safe
+    if (end === -1) return undefined;
   } else if (text[start] === '#') {
     end = start; // no value yet, only a comment
   } else {
     const comment = text.slice(start).search(/\s#/);
-    if (comment !== -1) end = start + comment;
+    end = comment === -1 ? text.trimEnd().length : start + comment;
   }
   end = Math.max(start, end);
   if (position.character < start || position.character > end) return undefined;

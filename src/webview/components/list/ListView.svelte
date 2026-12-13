@@ -68,9 +68,20 @@
     onReadOnlyDragAttempt,
   }: Props = $props();
 
-  let statusOrder = $derived(
-    Object.fromEntries(statuses.map((status, index) => [status.toLowerCase(), index])) as Record<string, number>
-  );
+  // Configured statuses in config order (any letter case), then each status config does not
+  // list by its exact spelling, as the Kanban columns group them, so a status group is contiguous
+  let rankStatus = $derived.by(() => {
+    const configured = new Map(statuses.map((status, index) => [status.toLowerCase(), index]));
+    const extras = new Map<string, number>();
+    for (const task of tasks) {
+      const status = task.status.trim();
+      if (!configured.has(status.toLowerCase()) && !extras.has(status)) {
+        extras.set(status, statuses.length + extras.size);
+      }
+    }
+    return (status: string) =>
+      configured.get(status.trim().toLowerCase()) ?? extras.get(status.trim()) ?? statuses.length;
+  });
 
   let currentSort = $state<{ field: string; direction: 'asc' | 'desc' }>({
     field: 'status',
@@ -156,8 +167,8 @@
       }
 
       if (currentSort.field === 'status') {
-        aVal = statusOrder[(aVal as string).toLowerCase()] ?? statuses.length;
-        bVal = statusOrder[(bVal as string).toLowerCase()] ?? statuses.length;
+        aVal = rankStatus(aVal as string);
+        bVal = rankStatus(bVal as string);
       }
 
       let cmp: number;

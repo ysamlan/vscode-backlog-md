@@ -139,6 +139,14 @@ describe('BacklogCompletionProvider', () => {
       expect(await complete("priority: 'h'", 12)).toEqual({ range: [10, 13], filterText: "'high" });
       // An escaped quote does not end the value
       expect((await complete("priority: 'don''t: wait'", 12)).range).toEqual([10, 24]);
+      // A quoted value that goes on to the next line is not replaced whole
+      const multiline = await provider.provideCompletionItems(
+        createMockTextDocument('---\npriority: "very\n  high"\n---\n') as never,
+        new Position(1, 15),
+        mockToken,
+        mockContext
+      );
+      expect(multiline!.items[0].range).toBeUndefined();
     });
 
     it('keeps a comment that directly follows an empty value', async () => {

@@ -19,7 +19,19 @@ export function effectiveStatuses(
   const configured = Array.isArray(statuses)
     ? statuses.map((s) => (typeof s === 'string' ? s.trim() : '')).filter(Boolean)
     : [];
-  return configured.length > 0 ? [...new Set(configured)] : DEFAULT_STATUSES;
+  if (configured.length === 0) return DEFAULT_STATUSES;
+  // A status listed twice (in any letter case) keeps its last place, so the final status stays
+  // the last one configured
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (let i = configured.length - 1; i >= 0; i--) {
+    const key = configured[i].toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      unique.unshift(configured[i]);
+    }
+  }
+  return unique;
 }
 
 /**

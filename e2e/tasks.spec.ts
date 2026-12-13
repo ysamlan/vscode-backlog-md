@@ -1042,6 +1042,27 @@ test.describe('Tasks View', () => {
       // Not the final status: sorted by ordinal like any other column
       expect(ids).toEqual(['TASK-6', 'TASK-4']);
     });
+
+    test('list keeps each status config does not list together, as the kanban groups them', async ({
+      page,
+    }) => {
+      await postMessageToWebview(page, {
+        type: 'tasksUpdated',
+        tasks: [
+          { ...task('TASK-1'), status: 'Completed', ordinal: 1000 },
+          { ...task('TASK-2'), status: 'completed', ordinal: 750 },
+          { ...task('TASK-3'), status: 'Completed', ordinal: 2000 },
+          { ...task('TASK-4'), status: 'In Progress', ordinal: 500 },
+        ],
+      });
+      await postMessageToWebview(page, { type: 'viewModeChanged', viewMode: 'list' });
+      await page.waitForTimeout(100);
+      const ids = await page
+        .locator('tr[data-testid^="task-row-"]')
+        .evaluateAll((rows) => rows.map((row) => row.getAttribute('data-testid')!.slice(9)));
+      // Configured statuses first, then Completed (first seen) and completed, each contiguous
+      expect(ids).toEqual(['TASK-4', 'TASK-1', 'TASK-3', 'TASK-2']);
+    });
   });
 
   test.describe('Draft Count Badge', () => {

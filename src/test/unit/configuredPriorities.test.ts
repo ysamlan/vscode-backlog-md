@@ -120,6 +120,12 @@ describe('statuses config does not list', () => {
     expect(effectiveStatuses(['Open', ' Released ', '', 3])).toEqual(['Open', 'Released']);
     expect(effectiveStatuses(['  '])).toEqual(['To Do', 'In Progress', 'Done']);
     expect(effectiveStatuses(['Open', ' Open ', 'Released'])).toEqual(['Open', 'Released']);
+    // The final status stays last, and letter case does not make a second status
+    expect(effectiveStatuses(['Open', 'Released', 'Review', ' released '])).toEqual([
+      'Open',
+      'Review',
+      'released',
+    ]);
   });
 });
 
