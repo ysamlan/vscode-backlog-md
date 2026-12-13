@@ -99,13 +99,9 @@ Brought the extension's writes in line with upstream Backlog.md v1.57.4 so files
 - Task/subtask IDs skip IDs in archive/tasks/ and legacy completed/; doc/decision IDs skip archive/docs/ and archive/decisions/.
 - default_assignee lists produce a flat assignee list.
 - Archive keeps other tasks' links; drafts archive to archive/drafts/; "Complete" (completed/ writes) removed; init no longer creates completed/; completed/ and archive/drafts/ files read as archived.
-- Demote and delete remove links to the vacated ID from active, archived, and draft records; delete refuses tasks named as a parent.
+- Demote and delete remove links to the vacated ID from active, archived, and draft records; only archived tasks can be deleted (user decision to match upstream), and delete refuses tasks named as a parent.
 - Archived tasks are read-only (writer refuses edits; task detail locks fields, keeps Restore/Delete).
 - Archived dependencies satisfy only in the final status (shared dependencyReadiness helper).
 
-Tests: new real-fs suite upstreamDataIntegrity.test.ts (23 tests), provider tests for archived readiness, Playwright tests for archived lock and Archive Draft. bun run test (957), lint, typecheck, format:check, Playwright (286), CDP (12) all pass.
-
-Divergence flagged for the user: board-level Delete is kept (upstream only deletes archived tasks).
-
-Follow-up (user decision): only archived tasks can be deleted, as upstream. Active tasks no longer show Delete; the writer refuses board deletes. bun run test (958), lint, typecheck, format:check, Playwright (287) pass.
+Tests: new real-fs suite upstreamDataIntegrity.test.ts, provider tests for archived readiness, Playwright tests for archived lock, Archive Draft, and no Delete on active tasks. bun run test (958), lint, typecheck, format:check, Playwright (287), CDP (12) pass.
 <!-- SECTION:FINAL_SUMMARY:END -->
