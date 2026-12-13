@@ -15,7 +15,8 @@
  *   in the section's own family (`## Notes` then NOTES). Any other block is text of the
  *   section around it that still hides its contents.
  * - A heading is `## ` indented at most three spaces, outside code fences, raw HTML blocks and
- *   list items (`- item` then `  ## Notes` is list content, as upstream's mdast parse reads it).
+ *   list items (`- item` then `  ## Notes` is list content). This is NOT upstream's task rule
+ *   (see below).
  * - Titles match whole, case-insensitively.
  *
  * Divergences, kept on purpose:
@@ -29,11 +30,16 @@
  * - A task section's text keeps its first line's indentation (sectionContent); upstream trims
  *   it, which can turn an indented marker example into a real marker when it is saved back.
  *
- * Heading detection follows CommonMark as upstream's mdast parse does, line by line, and was
- * checked against mdast-util-from-markdown by differential fuzzing. Known approximations:
- * blockquote containers are not modeled (a list or tag inside `>` lines), nor are tabs inside
- * list items; setext headings (`Title` over `---`) are never sections, as upstream's task
- * parser reads only `## ` headings.
+ * Heading detection diverges from upstream and is due to be replaced by upstream's rules
+ * (TASK-177, TASK-178). Upstream finds an unmarked task section with a regex: `## Title` up to
+ * the next `## <known section title>` line (`legacySectionRegex`), or up to any `##` line for
+ * AC/DoD (`findTopLevelHeadings`), code fences and lists ignored. It uses mdast-util-from-markdown
+ * only for decision headings (`decisionSectionRanges`) and to refuse rewriting an unmarked
+ * section whose text holds a real heading (`mustKeepLegacySection`). This scanner instead follows
+ * CommonMark line by line, checked against mdast-util-from-markdown by differential fuzzing.
+ * Known approximations: blockquote containers are not modeled, nor are tabs inside list items,
+ * and an HTML block or indented code inside a list item can end or outlive the item where
+ * CommonMark disagrees; setext headings (`Title` over `---`) are never sections.
  */
 
 /**

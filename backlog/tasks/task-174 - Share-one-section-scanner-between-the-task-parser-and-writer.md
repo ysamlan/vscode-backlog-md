@@ -4,7 +4,7 @@ title: Share one section scanner between the task parser and writer
 status: Done
 assignee: []
 created_date: '2026-12-13T16:33:00Z'
-updated_date: '2026-12-13T21:21:00Z'
+updated_date: '2026-12-13T22:25:00Z'
 labels: []
 dependencies:
   - TASK-167.5
@@ -84,7 +84,7 @@ Behavior changes now that both sides agree:
 - The toggle scans only the body after the frontmatter.
 
 Tests:
-- `src/test/unit/sectionScanner.test.ts` has 55 tests.
+- `src/test/unit/sectionScanner.test.ts` has 69 tests.
 - No-op round trips of upstream's full task, comments task and decision fixtures are in upstreamTaskFormat.test and upstreamCommentsDecisions.test.
 - Every new parser/writer test failed against the code it fixes.
 - The regression tests from TASK-167.5 are unchanged and pass.
@@ -98,7 +98,7 @@ Review history:
 - Pass 7's lazy-continuation finding was fixed in the list tracker.
 - One earlier test (fenced markers in two examples are not masked) now expects upstream's masking.
 - Follow-ups filed: TASK-175 (milestone description edits delete the rest of the file) and TASK-176 (the toggle regex misses items the parser shows).
-- Checks: unit 1188 passed, lint and typecheck clean. CDP 12/12 passed (before the review fixes; to rerun before the PR).
+- Checks: unit 1188 passed, lint and typecheck clean. CDP 12/12 passed (before the review fixes; rerun on the final code below).
 
 Local Codex pass 8: 4 findings, 3 fixed, 1 declined.
 - Fixed (list and paragraph heuristics): an HTML block line after an item is no lazy continuation; a blockquote line is not paragraph text; an item's indented code or HTML comment is not continued lazily.
@@ -115,10 +115,12 @@ Local Codex pass 9: 3 findings fixed.
 - Fuzz against mdast: 14 differences per 20,000 random bodies, 5 per 50,000 without blockquotes.
 - sectionScanner.test has 68 tests; unit 1201 passed; lint and typecheck clean.
 
-Local Codex pass 10: 4 findings, 1 fixed so far.
+Local Codex pass 10: 4 findings, 1 fixed, 3 declined.
 - Fixed (P2): a checklist edit, including adding the first checklist, is refused when the body's checklist markers are ambiguous. Before, adding AC beside a stray fenced `<!-- AC:END -->` wrote a block that reads as unmarked, so the next edit failed. This matches upstream's assertUnambiguousChecklistSentinels, with its messages. `scanBody` now reports `malformed` checklist keys.
-- Open: 3 findings in the line tracker's approximation of CommonMark: an HTML block in a list item that outlives the item, HTML on a list marker line, and indented code before a `2.` line. These are the same class as the 17-per-20,000 fuzz differences.
-- Unit 1202 passed; lint and typecheck clean.
+- Declined: 3 findings in the line tracker's approximation of CommonMark: an HTML block in a list item that outlives the item, HTML on a list marker line, and indented code before a `2.` line. These are the same class as the fuzz differences against mdast. Checking upstream showed it finds unmarked task sections with a regex (`legacySectionRegex`, `findTopLevelHeadings`) and uses mdast only for decision headings and as a guard before rewriting an unmarked section, so the line tracker is already stricter than upstream. Decision (user, 2026-12-13): aim for compatibility with upstream, parser quirks included, not more accurate Markdown parsing. Filed TASK-177 (task sections with upstream's rules, plus the mdast guard) and TASK-178 (decision headings with mdast). AGENTS.md and the scanner header now say where heading detection diverges.
+- Unit 1202 passed; lint and typecheck clean; CDP 12/12 passed on the final code.
+
+Security review rerun on the final branch (the standard /security-review via subagent): no findings. It checked file and path handling (the branch adds none), the webview HTML path (section text still goes through sanitizeMarkdownSource and marked, both unchanged), the title written into frontmatter (js-yaml 4 dump escapes it) and the edit refusal paths.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
@@ -126,7 +128,7 @@ Local Codex pass 10: 4 findings, 1 fixed so far.
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
 The task parser, the decision parser and the writer now find sections with one shared scan, `src/core/sectionScanner.ts`. Before, each had its own scanner, and an edit could replace text the UI never showed.
 
-Marker pairing is upstream v1.57.4's, ported as is: each family pairs on its own stack, and checklists mask other families' blocks. Heading detection follows the CommonMark rules upstream's mdast parse uses (code fences, raw HTML, list items).
+Marker pairing is upstream v1.57.4's, ported as is: each family pairs on its own stack, and checklists mask other families' blocks. Heading detection is a CommonMark line tracker (code fences, raw HTML, list items), checked against mdast-util-from-markdown by fuzzing. That is stricter than upstream, which finds unmarked task sections with a regex and uses mdast only for decisions and as a guard on unmarked rewrites. Per the user's call to match upstream, quirks included, rather than parse Markdown more accurately, TASK-177 and TASK-178 move heading detection onto upstream's rules.
 
 Fixes the four gaps left from TASK-167.5:
 - markers quoted in a comment
@@ -134,11 +136,12 @@ Fixes the four gaps left from TASK-167.5:
 - `## ` lines inside list items
 - nested same-family markers, now depth-counted
 
-Checklist edits merge the submitted items into the section as upstream does, so prose and example blocks are kept. A text-section edit that would add its own marker line is refused, as upstream refuses it.
+Checklist edits merge the submitted items into the section as upstream does, so prose and example blocks are kept. A text-section edit that would add its own marker line is refused, as upstream refuses it, and so is a checklist edit beside ambiguous checklist markers.
 
 Other fixes: HTML comment lines in sections are shown (they used to be hidden yet dropped on save), and repeated sections show the one the writer edits.
 
 Kept divergences, documented in the module header and AGENTS.md:
+- heading detection (see above; TASK-177, TASK-178)
 - a BEGIN inside a code fence opens no block
 - the short Plan/Notes/Summary titles count
 - a checklist's marker pair counts anywhere in its section
