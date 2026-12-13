@@ -279,6 +279,68 @@ describe('scanSections', () => {
     expect(scanSections(body).map((s) => s.key)).toEqual(['description', 'finalSummary']);
   });
 
+  // Each body's top-level `## ` headings as upstream's mdast parse (mdast-util-from-markdown)
+  // reads them, checked against it when written
+  it.each([
+    [
+      'an HTML block after a list item',
+      '## Description\n\n- item\n<div>\n## Implementation Notes\n</div>\n\n## Final Summary\n\nDone.\n',
+      ['Description', 'Final Summary'],
+    ],
+    [
+      'a details block after an ordered item',
+      '## Description\n\n1. item\n<details>\n## Implementation Notes\n</details>\n\n## Final Summary\n',
+      ['Description', 'Final Summary'],
+    ],
+    [
+      'an ordered item after a blockquote',
+      '## Description\n\n> A quote\n2. ~~~js\n   code\n   ~~~\n\n## Implementation Notes\n\nNotes.\n',
+      ['Description', 'Implementation Notes'],
+    ],
+    [
+      'a paragraph after an item of indented code',
+      '## Context\n\n-     code\nparagraph\n\n  ## Decision\n\nKept.\n',
+      ['Context', 'Decision'],
+    ],
+    [
+      'a paragraph after indented code in an item',
+      '## Context\n\n- item\n\n      code\nparagraph\n\n  ## Decision\n\nKept.\n',
+      ['Context', 'Decision'],
+    ],
+    [
+      'a paragraph after an item holding an HTML comment',
+      '## Context\n\n- <!-- c -->\nparagraph\n\n  ## Decision\n\nKept.\n',
+      ['Context', 'Decision'],
+    ],
+    [
+      'lazy lines then an indented heading in the item',
+      '## Context\n\n- item\nlazy one\nlazy two\n  ## Decision\n',
+      ['Context'],
+    ],
+    [
+      'a lone closing tag after paragraph text',
+      '## Context\n\n<https://x.y>\n</pre>\n## Decision\n\nend\n',
+      ['Context', 'Decision'],
+    ],
+    [
+      'a lone closing tag after indented code',
+      '## Context\n\n    code\n</pre>\n## Decision\n\nend\n',
+      ['Context'],
+    ],
+    [
+      'a lone closing tag after a setext heading',
+      '## Context\n\ntext\n===\n</script>\n## Decision\n\nend\n',
+      ['Context'],
+    ],
+    [
+      'a pre block closed by another raw-text end tag',
+      '## Context\n\n<pre>\n</script>\n\n## Decision\n\nend\n',
+      ['Context', 'Decision'],
+    ],
+  ])('finds the headings mdast finds: %s', (_name, body, titles) => {
+    expect(scanSections(body).map((s) => s.title)).toEqual(titles);
+  });
+
   it('hides markers and headings inside another block, such as a comment', () => {
     const body =
       '## Comments\n\n<!-- COMMENTS:BEGIN -->\n<!-- AC:BEGIN -->\n## Acceptance Criteria\n<!-- AC:END -->\n<!-- COMMENTS:END -->\n';

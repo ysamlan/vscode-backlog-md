@@ -4,7 +4,7 @@ title: Share one section scanner between the task parser and writer
 status: Done
 assignee: []
 created_date: '2026-12-13T16:33:00Z'
-updated_date: '2026-12-13T21:04:00Z'
+updated_date: '2026-12-13T21:11:00Z'
 labels: []
 dependencies:
   - TASK-167.5
@@ -99,6 +99,14 @@ Review history:
 - One earlier test (fenced markers in two examples are not masked) now expects upstream's masking.
 - Follow-ups filed: TASK-175 (milestone description edits delete the rest of the file) and TASK-176 (the toggle regex misses items the parser shows).
 - Checks: unit 1188 passed, lint and typecheck clean. CDP 12/12 passed (before the review fixes; to rerun before the PR).
+
+Local Codex pass 8: 4 findings, 3 fixed, 1 declined.
+- Fixed (list and paragraph heuristics): an HTML block line after an item is no lazy continuation; a blockquote line is not paragraph text; an item's indented code or HTML comment is not continued lazily.
+- Each case was checked against mdast-util-from-markdown, the parser upstream uses for decisions, installed in a scratch folder (not a project dependency).
+- A differential fuzz of the scanner's top-level `## ` headings against mdast then found more: a lone tag (type 7) can't interrupt a paragraph; indented code is not paragraph text; a setext underline ends a paragraph; any raw-text end tag closes a `<pre>`/`<script>` block. Differences fell from 86 to 17 per 20,000 random bodies, and from 23 to 5 per 50,000 without blockquotes.
+- Known approximations are documented in the module header: blockquote containers and tabs inside list items are not modeled, and setext headings are never sections, since upstream's task parser reads only `## `.
+- Declined (P2): a PLAN:BEGIN quoted in Description and a PLAN:END quoted in Final Summary mask the AC markers between them. Upstream's resolveChecklistSentinels masks over the whole body the same way, so the CLI reads that checklist as unmarked too. Edits stay safe: an item edit is refused by the marker check and changes nothing.
+- sectionScanner.test has 66 tests; unit 1199 passed; lint and typecheck clean.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

@@ -28,6 +28,12 @@
  *   scanBody), so prose its items-only editor never shows is kept.
  * - A task section's text keeps its first line's indentation (sectionContent); upstream trims
  *   it, which can turn an indented marker example into a real marker when it is saved back.
+ *
+ * Heading detection follows CommonMark as upstream's mdast parse does, line by line, and was
+ * checked against mdast-util-from-markdown by differential fuzzing. Known approximations:
+ * blockquote containers are not modeled (a list or tag inside `>` lines), nor are tabs inside
+ * list items; setext headings (`Title` over `---`) are never sections, as upstream's task
+ * parser reads only `## ` headings.
  */
 
 /**
@@ -77,6 +83,7 @@ const HTML_BLOCK_TAG_OPENING = new RegExp(
   `^ {0,3}</?(?:${HTML_BLOCK_TAG_NAMES})(?=[\t />]|$)`,
   'i'
 );
+/** A complete open or closing tag alone on its line (CommonMark type 7) */
 const HTML_COMPLETE_TAG_LINE = /^ {0,3}<\/?[a-zA-Z][a-zA-Z0-9-]*(?:[\t ][^<>]*)?\/?>[\t ]*$/;
 
 interface HtmlBlock {
@@ -89,12 +96,21 @@ interface HtmlBlock {
 const HTML_BLOCK_OPENING =
   /^ {0,3}<(?:(?:script|pre|style|textarea)(?=[\t />]|$)|!--|\?|!\[CDATA\[|![a-zA-Z])/i;
 
-function htmlBlockStart(line: string, containers: readonly number[]): HtmlBlock | undefined {
+/**
+ * The HTML block a line opens, or undefined. After paragraph text (`afterParagraph`), a lone
+ * complete tag (type 7) is more of the paragraph: it cannot interrupt one (CommonMark).
+ */
+function htmlBlockStart(
+  line: string,
+  containers: readonly number[],
+  afterParagraph = false
+): HtmlBlock | undefined {
   const base = containers[containers.length - 1] ?? 0;
   const text = base > 0 && leadingSpaces(line) >= base ? line.slice(base) : line;
   const type1 = /^ {0,3}<(script|pre|style|textarea)(?=[\t />]|$)/i.exec(text);
   if (type1) {
-    const endRegex = new RegExp(`</${type1[1]}>`, 'i');
+    // Any of the four end tags closes it, whichever opened it (CommonMark)
+    const endRegex = /<\/(?:script|pre|style|textarea)>/i;
     return endRegex.test(text) ? undefined : { endRegex, endsOnBlankLine: false };
   }
   const unterminated = (opening: RegExp, end: RegExp): HtmlBlock | undefined | false =>
@@ -112,7 +128,7 @@ function htmlBlockStart(line: string, containers: readonly number[]): HtmlBlock 
     const block = unterminated(opening, end);
     if (block !== false) return block;
   }
-  if (HTML_BLOCK_TAG_OPENING.test(text) || HTML_COMPLETE_TAG_LINE.test(text)) {
+  if (HTML_BLOCK_TAG_OPENING.test(text) || (!afterParagraph && HTML_COMPLETE_TAG_LINE.test(text))) {
     return { endsOnBlankLine: true };
   }
   return undefined;
@@ -186,13 +202,23 @@ function createFenceTracker(): FenceTracker {
       return false;
     }
     const indent = leadingSpaces(line);
+    // Whether this line follows paragraph text in the same container
+    const afterParagraph =
+      paragraph || (itemText && indent >= (containers[containers.length - 1] ?? 0));
+    // A setext underline (`===`, `---`, `-`) after paragraph text makes it a heading, which ends it
+    if (afterParagraph && /^ {0,3}(?:=+|-+)[\t ]*$/.test(line)) {
+      paragraph = false;
+      itemText = false;
+      return false;
+    }
     const lazy =
       itemText &&
       indent < (containers[containers.length - 1] ?? 0) &&
       !LIST_ITEM_MARKER.test(line) &&
       !THEMATIC_BREAK.test(line) &&
       !/^ {0,3}(?:#{1,6}(?:[\t ]|$)|`{3}|~{3}|>)/.test(line) &&
-      !HTML_BLOCK_OPENING.test(line);
+      !HTML_BLOCK_OPENING.test(line) &&
+      !HTML_BLOCK_TAG_OPENING.test(line);
     if (lazy) return false;
     itemText = false;
     while ((containers[containers.length - 1] ?? 0) > indent) containers.pop();
@@ -205,11 +231,14 @@ function createFenceTracker(): FenceTracker {
       ((/^\d/.test(item[2]) && Number.parseInt(item[2], 10) !== 1) || line.trim() === item[2]);
     if (continuesParagraph) item = null;
     emptyItem = item !== null && line.trim() === item[2];
+    // A blockquote line is a container of its own: what follows it is no top-level paragraph
     const paragraphText =
       !item &&
       containers.length === 0 &&
       !THEMATIC_BREAK.test(line) &&
-      !/^ {0,3}#{1,6}(?:[\t ]|$)/.test(line);
+      !/^ {0,3}(?:#{1,6}(?:[\t ]|$)|>)/.test(line) &&
+      // Indented code, unless it continues a paragraph (it cannot interrupt one)
+      (afterParagraph || !/^(?: {4}| {0,3}\t)/.test(line));
     paragraph = false;
     if (item) {
       const column = listContentColumn(item);
@@ -222,16 +251,24 @@ function createFenceTracker(): FenceTracker {
     }
     if (fence) return true;
     // Raw HTML never opens or closes a fence: a ``` line inside <pre> is text
-    htmlBlock = htmlBlockStart(line, containers);
+    htmlBlock = htmlBlockStart(line, containers, afterParagraph && !item);
     // An autolink or inline HTML (`<https://…>`) is paragraph text; an HTML block is not, even
     // one closed on its own line (`<!-- note -->`)
     paragraph = paragraphText && htmlBlock === undefined && !HTML_BLOCK_OPENING.test(line);
+    // Paragraph text only: an item's indented code (`-     code`, or four spaces past its
+    // column), heading or HTML is not continued lazily
+    const content = item ? line.slice(item[0].length) : line;
+    const indentedCode = item
+      ? item[0].length - item[1].length - item[2].length > 4
+      : !afterParagraph && indent - (containers[containers.length - 1] ?? 0) >= 4;
     itemText =
       containers.length > 0 &&
       !emptyItem &&
+      !indentedCode &&
       htmlBlock === undefined &&
       !THEMATIC_BREAK.test(line) &&
-      !/^ {0,3}#{1,6}(?:[\t ]|$)/.test(item ? line.slice(item[0].length) : line);
+      !HTML_BLOCK_OPENING.test(content) &&
+      !/^ {0,3}#{1,6}(?:[\t ]|$)/.test(content);
     return htmlBlock !== undefined;
   }) as FenceTracker;
   track.reset = () => {
