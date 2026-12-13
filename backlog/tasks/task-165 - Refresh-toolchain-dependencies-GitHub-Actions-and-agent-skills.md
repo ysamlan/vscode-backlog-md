@@ -1,15 +1,16 @@
 ---
 id: TASK-165
 title: 'Refresh toolchain: dependencies, GitHub Actions, and agent skills'
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-12T22:37:00Z'
-updated_date: '2026-12-12T22:50:00Z'
+updated_date: '2026-12-13T00:31:00Z'
 labels: []
 dependencies: []
 references:
   - https://github.com/ysamlan/vscode-backlog-md/pull/29
+  - https://github.com/ysamlan/vscode-backlog-md/pull/37
 priority: medium
 type: chore
 ---
@@ -28,7 +29,7 @@ The project has had no dependency, Actions, or skill maintenance since April 202
 - [x] #4 GitHub Actions updated to latest SHA-pinned versions via the project's update:actions script (actions-up), and the script's pinned actions-up version bumped
 - [x] #5 Vendored agent-browser skill refreshed to match the installed agent-browser CLI version
 - [x] #6 bun run test, lint, typecheck, depcheck, licenses:check, build, and test:playwright all pass
-- [ ] #7 CI passes on the PR
+- [x] #7 CI passes on the PR
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -47,6 +48,8 @@ The project has had no dependency, Actions, or skill maintenance since April 202
 6. Refresh `.agents/skills/agent-browser` via `skills add vercel-labs/agent-browser` (project scope) to match CLI 0.45; this also creates skills-lock.json so future `skills update` works.
 7. Full verification: test, lint, typecheck, depcheck, licenses:check (regenerate ThirdPartyNotices if needed), build, test:playwright.
 8. PR; close #29 as superseded.
+
+Post-review additions: pinned tiny-markdown-editor 0.2.28 (+ Playwright regression test) and fixed .vscodeignore exclusions after local Codex review. PR: https://github.com/ysamlan/vscode-backlog-md/pull/37
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -59,4 +62,28 @@ Deferred majors: (1) js-yaml 5 - default schema is now YAML 1.2 CORE: unquoted d
 Extra fixes found during verification: VS Code 1.150 renamed macOS binary Contents/MacOS/Electron -> Code, breaking CDP/screenshot launchers on Mac (fixed with findMacAppBinary). dompurify 3.5 split its license into Apache+MPL files; pinned Apache in .generate-license-file.config.json. Prettier 3.10 reformat; AGENTS.md format example wrapped in prettier-ignore.
 
 Verified locally: unit 920/920, Playwright 280/280, e2e 4/4, CDP 12/12, lint, typecheck, depcheck, licenses (after commit), build, format:check.
+
+Rebased onto origin/main after PR #36 (markdown images) merged; lockfile conflicts resolved by keeping this branch's lock (origin only re-synced bun.lock to unchanged package.json), verified with bun install --frozen-lockfile. Full suite re-run green.
+
+Local Codex review round 1: (P2, fixed) tiny-markdown-editor 0.2.35 adds click-to-toggle on `[ ]` markers with no styling in our editor -> silent checkbox flips + saves; pinned exact 0.2.28 and added Playwright regression test (verified it fails on 0.2.35). Adopting the clickable checkbox as a styled control is a separate product decision. (P3, fixed) .vscodeignore still listed old .ts config names; also excluded skills-lock.json and dev-only configs leaking into the VSIX. (P3, declined) TASK-165 timestamps are upstream's new UTC format written by the Backlog MCP tool; task files are MCP-managed, and the parser gap is part of the upstream timestamp-format adoption work.
+
+Security review (/security-review): no findings. Verified lockfile has only registry sources with integrity hashes, action SHAs match tags, marked 18 output identical for ~30 XSS payloads behind sanitizeMarkdownSource.
+
+CI on PR #37: build (22) passed (run 49045770490, 3m16s). Local Codex review round 2 against origin/main: clean.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Brought dependencies, GitHub Actions, and agent skills current after ~8 months without maintenance; supersedes Dependabot PR #29.
+
+- Deps: broad in-range `bun update`; esbuild 0.28; Vite 8 / Vitest 5 / vite-plugin-svelte 7 (rolldownOptions, configs renamed to `.mts`); TypeScript 6.0 (explicit `types`, e2e tsconfig on `module: Node20`); marked 18, jsdom 31, lint-staged 17, release-it 21, keep-a-changelog 8, sharp 0.35. tiny-markdown-editor pinned at 0.2.28 because 0.2.35 silently toggles checklist markers on click (Playwright regression test added).
+- Deferred with reasons recorded: js-yaml 5 (parity with upstream's YAML parsing), mermaid 12 (visual default changes + 1.5 MB; needs product decision), TypeScript 7 (typescript-eslint support).
+- Actions: checkout v7.0.1, cache v6.1.0, mise-action v5.5.0 via actions-up v2.1.0.
+- Skills: agent-browser reinstalled as upstream's CLI-backed stub, tracked in skills-lock.json, new `update:skills` script; update scripts documented in AGENTS.md.
+- Also fixed: macOS VS Code 1.150 binary rename in CDP/screenshot launchers; VSIX exclusions for renamed and dev-only configs; dompurify license pin; Prettier 3.10 formatting.
+
+Verification: unit 937, Playwright 283, e2e 4, CDP 12, lint, typecheck, depcheck, licenses, format, packaging; local Codex review (2 fixed, 1 declined, then clean); security review clean; CI green on PR #37.
+
+Follow-ups (not started, need user decision): mermaid 12 adoption; upstream Backlog.md v1.44→v1.57.4 compatibility work (duplicate task IDs from ignoring archived IDs, list-valued default_assignee, archive semantics, new fields/timestamps, custom priorities/final status); optionally style TinyMDE clickable checkboxes and unpin.
+<!-- SECTION:FINAL_SUMMARY:END -->
