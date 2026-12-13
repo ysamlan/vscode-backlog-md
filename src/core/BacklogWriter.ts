@@ -128,6 +128,16 @@ function removeLinksTo(frontmatter: FrontmatterData, taskId: string, holderId: s
   return changed;
 }
 
+/** Whether `value` contains itself (a recursive YAML alias), so it cannot be written out in full. */
+function containsCycle(value: unknown, ancestors = new Set<unknown>()): boolean {
+  if (value === null || typeof value !== 'object') return false;
+  if (ancestors.has(value)) return true;
+  ancestors.add(value);
+  const found = Object.values(value).some((child) => containsCycle(child, ancestors));
+  ancestors.delete(value);
+  return found;
+}
+
 /** A list field's value as the parser reads it: trimmed non-empty strings, a scalar as one item. */
 function listAsParsed(value: unknown): string[] {
   if (value === undefined || value === null || value === '') return [];
@@ -182,19 +192,21 @@ const YAML_ENGINE = {
     yaml: {
       // Only stringify is used: the writer reads frontmatter with js-yaml directly.
       parse: (source: string) => yaml.load(source) as object,
-      stringify: (data: object) => yaml.dump(data),
+      // A value shared through YAML aliases is written out in full rather than as an anchor
+      // the parser's @-quoting could break; only a value that contains itself keeps one.
+      stringify: (data: object) => yaml.dump(data, { noRefs: !containsCycle(data) }),
     },
   },
 };
 
 /** Which upstream serializer a file's frontmatter follows */
-type RecordKind = 'task' | 'document' | 'decision';
+type RecordKind = 'task' | 'document' | 'decision' | 'milestone';
 
 /**
- * How frontmatter is read: for rewriting a record of a kind (milestones own no dates), or
- * only to look at it, as the parser reads it.
+ * How frontmatter is read: for rewriting a record of a kind, or only to look at it, as the
+ * parser reads it.
  */
-type FrontmatterUse = RecordKind | 'milestone' | 'read';
+type FrontmatterUse = RecordKind | 'read';
 
 /** The date fields each kind of record owns, whose `!!timestamp` tag a rewrite drops. */
 const OWNED_DATE_FIELDS: Record<Exclude<FrontmatterUse, 'read'>, ReadonlySet<string>> = {
@@ -279,7 +291,7 @@ export class BacklogWriter {
 
     const frontmatter: FrontmatterData = { id, title: normalizedTitle };
     const body = `\n## Description\n\n${milestoneDescription}\n`;
-    const content = this.reconstructFile(frontmatter, body);
+    const content = this.reconstructFile(frontmatter, body, 'milestone');
     fs.writeFileSync(filePath, content, 'utf-8');
 
     return { id, name: normalizedTitle, description: milestoneDescription };
@@ -370,7 +382,10 @@ export class BacklogWriter {
 
     const oldName = milestone.name;
     frontmatter.title = newName.trim();
-    const updatedContent = restoreLineEndings(this.reconstructFile(frontmatter, body), hasCRLF);
+    const updatedContent = restoreLineEndings(
+      this.reconstructFile(frontmatter, body, 'milestone'),
+      hasCRLF
+    );
 
     // Rename the milestone file
     const safeTitle = this.sanitizeMilestoneTitle(newName.trim());
@@ -446,7 +461,7 @@ export class BacklogWriter {
     }
 
     const updatedContent = restoreLineEndings(
-      this.reconstructFile(frontmatter, updatedBody),
+      this.reconstructFile(frontmatter, updatedBody, 'milestone'),
       hasCRLF
     );
     fs.writeFileSync(filePath, updatedContent, 'utf-8');
@@ -847,7 +862,14 @@ export class BacklogWriter {
 
     // Handle body updates (description, AC, DoD are stored in body, not frontmatter)
     let updatedBody = body;
-    if (updates.description !== undefined) {
+    // A section saved with the text it already has (an editor opened and closed, even on an
+    // empty or absent section) is left as written, so it is not counted as an edit
+    const sectionChanged = (next: string, current: string | undefined) =>
+      next.trim() !== (current ?? '').trim();
+    if (
+      updates.description !== undefined &&
+      sectionChanged(updates.description, task.description)
+    ) {
       updatedBody = this.updateDescriptionInBody(updatedBody, updates.description);
     }
     if ((updates as Record<string, unknown>).acceptanceCriteria !== undefined) {
@@ -864,21 +886,30 @@ export class BacklogWriter {
         String((updates as Record<string, unknown>).definitionOfDone)
       );
     }
-    if (updates.implementationPlan !== undefined) {
+    if (
+      updates.implementationPlan !== undefined &&
+      sectionChanged(updates.implementationPlan, task.implementationPlan)
+    ) {
       updatedBody = this.updateStructuredSectionInBody(
         updatedBody,
         'implementationPlan',
         updates.implementationPlan
       );
     }
-    if (updates.implementationNotes !== undefined) {
+    if (
+      updates.implementationNotes !== undefined &&
+      sectionChanged(updates.implementationNotes, task.implementationNotes)
+    ) {
       updatedBody = this.updateStructuredSectionInBody(
         updatedBody,
         'implementationNotes',
         updates.implementationNotes
       );
     }
-    if (updates.finalSummary !== undefined) {
+    if (
+      updates.finalSummary !== undefined &&
+      sectionChanged(updates.finalSummary, task.finalSummary)
+    ) {
       updatedBody = this.updateStructuredSectionInBody(
         updatedBody,
         'finalSummary',
@@ -1504,6 +1535,14 @@ export class BacklogWriter {
     parser.invalidateTaskCache(task.filePath);
   }
 
+  /** A plain `key: value` frontmatter line: the key, the value, and any trailing comment. */
+  private static dateLine(key: string): RegExp {
+    return new RegExp(
+      `^(${key}:[ \\t]*)('(?:[^']|'')*'|"(?:[^"\\\\]|\\\\.)*"|[^\\n]*?)([ \\t]+#[^\\n]*)?$`,
+      'm'
+    );
+  }
+
   /**
    * Set `updated_date` to now (and rewrite a legacy `created_date` as UTC) by editing just
    * those frontmatter lines, like upstream's upsertTaskUpdatedDate does for a raw save. Other
@@ -1515,31 +1554,38 @@ export class BacklogWriter {
     const header = content.match(/^(\uFEFF?---[ \t]*\n)([\s\S]*?\n)?(---[ \t]*)(?=\n|$)/);
     if (!header) return null;
     const [whole, opening, original = '', closing] = header;
-    const before = this.loadFrontmatterYaml(original);
+    // Only the date lines change, so metadata a full rewrite would refuse is fine here
+    const before = this.loadFrontmatterYaml(original, 'read');
     if (!before) return null;
 
     let fields = original;
     const expected: FrontmatterData = { ...before, updated_date: nowTimestamp() };
-    const created = fields.match(/^created_date:[ \t]*(.*)$/m);
+    // Replace just the value, so a trailing `# comment` on the line stays
+    const setValue = (key: string, value: string): boolean => {
+      const line = BacklogWriter.dateLine(key);
+      if (!line.test(fields)) return false;
+      fields = fields.replace(line, (_m, start: string, _v: string, comment = '') => {
+        return `${start}'${value}'${comment}`;
+      });
+      return true;
+    };
     if (typeof before.created_date === 'string') {
       const normalized = normalizeStoredTimestamp(before.created_date);
       if (normalized !== before.created_date) {
         // The legacy value must be rewritten; without a plain line to edit, give up
-        if (!created) return null;
+        if (!setValue('created_date', normalized)) return null;
         expected.created_date = normalized;
-        fields = fields.replace(created[0], () => `created_date: '${normalized}'`);
       }
     }
     const stamp = `updated_date: '${expected.updated_date}'`;
-    if (/^updated_date:.*$/m.test(fields)) {
-      fields = fields.replace(/^updated_date:.*$/m, () => stamp);
-    } else if (created) {
-      fields = fields.replace(/^(created_date:.*)$/m, (line) => `${line}\n${stamp}`);
-    } else {
-      fields += `${stamp}\n`;
+    if (!setValue('updated_date', String(expected.updated_date))) {
+      const created = BacklogWriter.dateLine('created_date');
+      fields = created.test(fields)
+        ? fields.replace(created, (line) => `${line}\n${stamp}`)
+        : `${fields}${stamp}\n`;
     }
 
-    if (!isDeepStrictEqual(this.loadFrontmatterYaml(fields), expected)) return null;
+    if (!isDeepStrictEqual(this.loadFrontmatterYaml(fields, 'read'), expected)) return null;
     return opening + fields + closing + content.slice(whole.length);
   }
 
@@ -1737,6 +1783,8 @@ export class BacklogWriter {
       timestamps: ['date', 'updated_date'],
       blankLine: false,
     },
+    // Upstream's serializeMilestoneContent writes id and title, then a blank line
+    milestone: { order: ['id', 'title'], timestamps: [], blankLine: true },
   };
 
   /** Task fields that hold a list; the parser reads a missing one as empty, a scalar as one item. */

@@ -704,3 +704,60 @@ describe('local Codex review follow-ups, round 4', () => {
     expect(written).toContain('- [x] #1 First');
   });
 });
+
+describe('local Codex review follow-ups, round 5', () => {
+  const stamped =
+    "---\nid: TASK-1\ntitle: Sections\nstatus: To Do\ncreated_date: '2026-01-15T09:00:00Z'\nupdated_date: '2026-01-16T09:00:00Z'\n---\n";
+
+  it('leaves the file alone when a section editor closes with the text it already had', async () => {
+    const content = `${stamped}\n## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\n<!-- SECTION:DESCRIPTION:END -->\n`;
+    const filePath = writeFile('tasks/task-1 - Sections.md', content);
+    await writer.updateTask('TASK-1', { description: '', implementationPlan: '' }, parser);
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(content);
+  });
+
+  it('keeps a task readable after an edit when its fields share a YAML anchor', async () => {
+    const filePath = writeFile(
+      'tasks/task-1 - Merged.md',
+      '---\nid: TASK-1\ntitle: Merged\nstatus: To Do\nextra: &defaults {assignee: [bob]}\n<<: *defaults\n---\n'
+    );
+    await writer.updateTask('TASK-1', { status: 'Done' }, parser);
+    expect(fs.readFileSync(filePath, 'utf-8')).not.toContain('&ref');
+    parser.invalidateTaskCache(filePath);
+    const task = await parser.getTask('TASK-1');
+    expect(task?.status).toBe('Done');
+    expect(task?.assignee).toEqual(['bob']);
+  });
+
+  it('keeps milestone metadata the task rules would drop or rewrite', async () => {
+    fs.mkdirSync(path.join(backlog, 'milestones'), { recursive: true });
+    const filePath = writeFile(
+      'milestones/m-1 - Launch.md',
+      "---\nid: m-1\ntitle: Launch\nproject: ''\nmodified_files: []\ncreated_date: '2026-01-15 09:00'\n---\n\n## Description\n\nLaunch\n"
+    );
+    await writer.renameMilestone('m-1', 'Launch 2', parser);
+    const dir = path.dirname(filePath);
+    const written = fs.readFileSync(path.join(dir, fs.readdirSync(dir)[0]), 'utf-8');
+    expect(written).toContain('title: Launch 2\n');
+    expect(written).toContain("project: ''\n");
+    expect(written).toContain('modified_files: []\n');
+    expect(written).toContain('created_date: 2026-01-15 09:00\n');
+  });
+
+  it('toggles a checklist item in a task with tagged metadata, keeping it and line comments', async () => {
+    const header =
+      "---\nid: TASK-1\ntitle: Tagged\nstatus: To Do\ncustom: !!set {a: null}\ncreated_date: '2026-01-15 09:00' # imported\nupdated_date: '2026-01-15' # from tracker\n---\n";
+    const filePath = writeFile(
+      'tasks/task-1 - Tagged.md',
+      `${header}\n## Acceptance Criteria\n<!-- AC:BEGIN -->\n- [ ] #1 First\n<!-- AC:END -->\n`
+    );
+    await writer.toggleChecklistItem('TASK-1', 'acceptanceCriteria', 1, parser);
+    const written = fs.readFileSync(filePath, 'utf-8');
+    expect(written).toContain('custom: !!set {a: null}\n');
+    expect(written).toContain("created_date: '2026-01-15T09:00:00Z' # imported\n");
+    expect(written).toMatch(
+      /^updated_date: '\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z' # from tracker$/m
+    );
+    expect(written).toContain('- [x] #1 First');
+  });
+});
