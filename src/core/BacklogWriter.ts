@@ -151,6 +151,21 @@ function checklistItems(text: string): Array<[number, boolean, string]> {
   return items;
 }
 
+/**
+ * Give every `assignee` list, at any depth, its own copy. A list shared through a YAML alias
+ * would be written with an anchor (`assignee: &ref_0`), and both parsers' @-quoting of
+ * assignee lines turns that into invalid YAML.
+ */
+function unshareAssigneeLists(value: unknown, seen = new Set<unknown>()): void {
+  if (value === null || typeof value !== 'object' || seen.has(value)) return;
+  seen.add(value);
+  const record = value as Record<string, unknown>;
+  if (!Array.isArray(value) && Array.isArray(record.assignee)) {
+    record.assignee = [...record.assignee];
+  }
+  Object.values(record).forEach((child) => unshareAssigneeLists(child, seen));
+}
+
 /** A list field's value as the parser reads it: trimmed non-empty strings, a scalar as one item. */
 function listAsParsed(value: unknown): string[] {
   if (value === undefined || value === null || value === '') return [];
@@ -1883,9 +1898,7 @@ export class BacklogWriter {
       if (!(key in frontmatter)) continue;
       const value = frontmatter[key];
       if (shouldSkip(key, value)) continue;
-      // An owned list gets its own copy: one shared through a YAML alias would otherwise be
-      // written as an anchor (`assignee: &ref_0`), which the parser's @-quoting breaks
-      result[key] = Array.isArray(value) ? [...value] : value;
+      result[key] = value;
     }
     for (const key of Object.keys(frontmatter)) {
       if (order.includes(key)) continue;
@@ -1893,6 +1906,7 @@ export class BacklogWriter {
       if (shouldSkip(key, value)) continue;
       result[key] = value;
     }
+    unshareAssigneeLists(result);
     for (const key of BacklogWriter.FORMAT[kind].timestamps) {
       if (typeof result[key] === 'string') {
         result[key] = normalizeStoredTimestamp(result[key] as string);

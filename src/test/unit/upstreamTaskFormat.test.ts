@@ -890,6 +890,8 @@ describe('local Codex review follow-ups, round 10', () => {
       '---\nid: TASK-1\ntitle: Nested\nstatus: To Do\nbase: &base {assignee: [bob]}\nmetadata: {<<: *base}\n---\n'
     );
     await writer.updateTask('TASK-1', { status: 'Done' }, parser);
+    // Upstream's parser quotes assignee values too, so no assignee line may carry an anchor
+    expect(fs.readFileSync(filePath, 'utf-8')).not.toMatch(/assignee: [&*]/);
     parser.invalidateTaskCache(filePath);
     const task = await parser.getTask('TASK-1');
     expect(task?.status).toBe('Done');
