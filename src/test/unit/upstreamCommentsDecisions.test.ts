@@ -161,6 +161,36 @@ describe('task comments', () => {
     );
   });
 
+  it('adds a description without touching a ## Description inside a comment', async () => {
+    const descInComment = COMMENTS.replace('## Not a task heading', '## Description');
+    const filePath = writeFile(
+      'tasks/task-9 - With-comments.md',
+      `${FRONTMATTER}\n## Acceptance Criteria\n<!-- AC:BEGIN -->\n- [ ] #1 AC one\n<!-- AC:END -->\n\n${descInComment}`
+    );
+    await writer.updateTask('TASK-9', { description: 'Real description.' }, parser);
+
+    const written = fs.readFileSync(filePath, 'utf-8');
+    expect(written).toContain(descInComment);
+    const task = await parser.getTask('TASK-9');
+    expect(task?.description).toBe('Real description.');
+    expect(task?.comments?.[0].body).toContain('## Description');
+  });
+
+  it('reads and replaces a legacy section past a heading in its code example', async () => {
+    const legacy =
+      '\n## Implementation Notes\n\nBefore.\n\n~~~~markdown\n```\n## Example\n~~~~\n\nAfter.\n\n## Comments\n\n<!-- COMMENTS:BEGIN -->\nauthor: @alice\ncreated: 2026-11-21T09:00:00Z\n\n---\n\nKept.\n\n---\n<!-- COMMENTS:END -->\n';
+    const filePath = writeFile('tasks/task-9 - With-comments.md', `${FRONTMATTER}${legacy}`);
+    const before = await parser.getTask('TASK-9');
+    expect(before?.implementationNotes).toContain('After.');
+
+    await writer.updateTask('TASK-9', { implementationNotes: 'Replaced.' }, parser);
+    const written = body(fs.readFileSync(filePath, 'utf-8'));
+    expect(written).not.toContain('After.');
+    const task = await parser.getTask('TASK-9');
+    expect(task?.implementationNotes).toBe('Replaced.');
+    expect(task?.comments?.[0].body).toBe('Kept.');
+  });
+
   it('adds a final summary after the comments, as upstream does', async () => {
     const filePath = writeFile('tasks/task-9 - With-comments.md', UPSTREAM_TASK_COMMENTS_ONLY);
     await writer.updateTask('TASK-9', { finalSummary: 'Late summary.' }, parser);
@@ -259,6 +289,36 @@ describe('decision section markers', () => {
       '<!-- SECTION:CONTEXT:BEGIN -->\nReplaced.\n<!-- SECTION:CONTEXT:END -->\n\n## Decision'
     );
     expect(written).not.toContain('more context.');
+  });
+
+  it('treats a begin marker with no end as text, not as hiding later sections', async () => {
+    const filePath = writeFile(
+      'decisions/decision-1 - Broken.md',
+      "---\nid: decision-1\ntitle: Broken\ndate: '2026-11-20T10:00:00Z'\nstatus: accepted\n---\n## Context\n\n<!-- SECTION:CONTEXT:BEGIN -->\nCtx.\n\n## Decision\n\nKeep this decision.\n"
+    );
+    expect((await parser.getDecisions())[0].decision).toBe('Keep this decision.');
+
+    await writer.updateDecision('DECISION-1', { context: 'New context.' }, parser);
+    expect(body(fs.readFileSync(filePath, 'utf-8'))).toContain('## Decision\n\nKeep this decision.');
+  });
+
+  it('keeps the leading indentation of decision text', async () => {
+    const created = await writer.createDecision(backlog, 'Indented', {
+      context: '    code block\n\nprose',
+    });
+    expect(fs.readFileSync(created.filePath, 'utf-8')).toContain(
+      '<!-- SECTION:CONTEXT:BEGIN -->\n    code block\n\nprose\n<!-- SECTION:CONTEXT:END -->'
+    );
+  });
+
+  it('refuses to edit a section the decision has twice, as upstream does', async () => {
+    const content =
+      "---\nid: decision-1\ntitle: Twice\ndate: '2026-11-20T10:00:00Z'\nstatus: accepted\n---\n## Context\n\nOne.\n\n## Context\n\nTwo.\n";
+    const filePath = writeFile('decisions/decision-1 - Twice.md', content);
+    await expect(
+      writer.updateDecision('DECISION-1', { context: 'New.' }, parser)
+    ).rejects.toThrow(/more than one "## Context"/);
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(content);
   });
 
   it('creates decisions with marked sections that read back', async () => {

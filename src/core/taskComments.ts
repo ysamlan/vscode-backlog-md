@@ -27,6 +27,46 @@ import type { TaskComment } from './types';
  */
 export const BLOCK_MARKER_PATTERN = /^<!-- ((?:SECTION:[A-Z_]+)|COMMENTS|AC|DOD):(BEGIN|END) -->$/;
 
+/**
+ * Follows fenced code blocks line by line. Returns true for a fence line or a line inside a
+ * fence. A fence closes only on the character that opened it, at least as many times, as
+ * CommonMark has it.
+ */
+export function createFenceTracker(): (line: string) => boolean {
+  let open: { char: string; length: number } | null = null;
+  return (line: string) => {
+    const fence = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+    if (!open) {
+      if (fence && !(fence[1][0] === '`' && fence[2].includes('`'))) {
+        open = { char: fence[1][0], length: fence[1].length };
+        return true;
+      }
+      return false;
+    }
+    if (
+      fence &&
+      fence[1][0] === open.char &&
+      fence[1].length >= open.length &&
+      !fence[2].trim()
+    ) {
+      open = null;
+    }
+    return true;
+  };
+}
+
+/**
+ * Whether a whole-line `<!-- {name}:END -->` marker follows line `from`: a BEGIN marker with no
+ * END is text, so it never hides the sections after it.
+ */
+export function hasEndMarker(lines: readonly string[], from: number, name: string): boolean {
+  const end = `<!-- ${name}:END -->`;
+  for (let i = from + 1; i < lines.length; i++) {
+    if (lines[i].trimEnd() === end) return true;
+  }
+  return false;
+}
+
 export const COMMENTS_BEGIN_MARKER = '<!-- COMMENTS:BEGIN -->';
 export const COMMENTS_END_MARKER = '<!-- COMMENTS:END -->';
 const COMMENT_BEGIN_MARKER = '<!-- COMMENT:BEGIN -->';

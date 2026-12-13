@@ -23,6 +23,8 @@ import {
   BLOCK_MARKER_PATTERN,
   COMMENTS_BEGIN_MARKER,
   COMMENTS_END_MARKER,
+  createFenceTracker,
+  hasEndMarker,
   parseCommentsSection,
 } from './taskComments';
 
@@ -594,6 +596,7 @@ export class BacklogParser {
     // Lines of a `## Comments` block; null outside one. Comment bodies are markdown, so a
     // `## Heading` inside one belongs to the comment, not the task.
     let commentLines: string[] | null = null;
+    const inFence = createFenceTracker();
 
     for (let i = lineIndex; i < lines.length; i++) {
       const line = lines[i];
@@ -609,7 +612,11 @@ export class BacklogParser {
         }
         continue;
       }
-      if (currentSection === 'comments' && line.trimEnd() === COMMENTS_BEGIN_MARKER) {
+      if (
+        currentSection === 'comments' &&
+        line.trimEnd() === COMMENTS_BEGIN_MARKER &&
+        hasEndMarker(lines, i, 'COMMENTS')
+      ) {
         commentLines = [];
         continue;
       }
@@ -643,8 +650,10 @@ export class BacklogParser {
         continue;
       }
 
-      // Parse sections — skip header detection when inside structured block markers
-      if (trimmedLine.startsWith('## ') && !inStructuredBlock) {
+      // Parse sections — skip header detection inside structured block markers and code
+      // fences (the writer's section scan skips them too)
+      const fenced = inFence(line);
+      if (trimmedLine.startsWith('## ') && !inStructuredBlock && !fenced) {
         const sectionName = trimmedLine.substring(3).toLowerCase();
 
         if (sectionName.trim() === 'comments') {
@@ -1263,7 +1272,12 @@ export class BacklogParser {
         }
         continue;
       }
-      if (currentSection && ownMarker && marker?.[2] === 'BEGIN') {
+      if (
+        currentSection &&
+        ownMarker &&
+        marker?.[2] === 'BEGIN' &&
+        hasEndMarker(lines, i, marker[1])
+      ) {
         // Text between the heading and the marker is not part of a marked body
         inMarkedBody = true;
         sections[currentSection] = [];

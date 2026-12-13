@@ -16,7 +16,7 @@ import { ARCHIVED_TASK_FOLDERS, BacklogParser, CHECKLIST_ITEM_PATTERN } from './
 import { formatUtcTimestamp, normalizeDueDate, normalizeStoredTimestamp } from './utcTimestamp';
 import { FRONTMATTER_SCHEMA, REWRITE_SCHEMA, untagOwnedTimestamps } from './frontmatterSchema';
 import { isDeepStrictEqual } from 'util';
-import { BLOCK_MARKER_PATTERN } from './taskComments';
+import { BLOCK_MARKER_PATTERN, createFenceTracker, hasEndMarker } from './taskComments';
 
 /**
  * Compute an MD5 hash of file content for conflict detection
@@ -1385,16 +1385,12 @@ export class BacklogWriter {
     if (beginIndex !== -1 && endIndex > beginIndex) {
       return sectionContent(body.slice(beginIndex + begin.length, endIndex));
     }
-    if (sectionKey === 'description') {
-      const header = body.match(/^## Description\s*$/m);
-      if (!header || header.index === undefined) return '';
-      const afterHeader = body.slice(header.index + header[0].length);
-      return sectionContent(afterHeader.slice(0, afterHeader.match(/^## /m)?.index));
-    }
-    // The same range updateStructuredSectionInBody's tier 2 replaces
+    // The same range the update's tier 2 replaces
     const section = BacklogWriter.findSection(
       body,
-      BacklogWriter.STRUCTURED_SECTIONS[sectionKey].heading
+      sectionKey === 'description'
+        ? SECTION_TITLES.description
+        : BacklogWriter.STRUCTURED_SECTIONS[sectionKey].heading
     );
     return section ? sectionContent(body.slice(section.headingEnd, section.end)) : '';
   }
@@ -1416,19 +1412,12 @@ export class BacklogWriter {
       return `${before}\n${newDescription}\n${after}`;
     }
 
-    // No markers found - look for ## Description section and add markers
-    const descriptionHeaderRegex = /^## Description\s*$/m;
-    const match = body.match(descriptionHeaderRegex);
-
-    if (match && match.index !== undefined) {
-      // Find the next section header or end of file
-      const afterHeader = body.substring(match.index + match[0].length);
-      const nextSectionMatch = afterHeader.match(/^## /m);
-      const nextSectionIndex = nextSectionMatch?.index ?? afterHeader.length;
-
-      const before = body.substring(0, match.index + match[0].length);
-      const after = body.substring(match.index + match[0].length + nextSectionIndex);
-
+    // No markers found - look for a real ## Description section (not one in a comment) and
+    // add markers
+    const section = BacklogWriter.findSection(body, SECTION_TITLES.description);
+    if (section) {
+      const before = body.substring(0, section.headingEnd);
+      const after = body.substring(section.end);
       return `${before}\n\n${beginMarker}\n${newDescription}\n${endMarker}\n${after}`;
     }
 
@@ -1459,21 +1448,14 @@ export class BacklogWriter {
       return `${before}\n${newContent}\n${after}`;
     }
 
-    // No markers found — look for section header and add markers
-    const headerRegex = new RegExp(
-      `^${sectionHeader.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`,
-      'm'
+    // No markers found — look for a real section heading (not one in a comment) and add markers
+    const section = BacklogWriter.findSection(
+      body,
+      isAC ? SECTION_TITLES.acceptanceCriteria : SECTION_TITLES.definitionOfDone
     );
-    const match = body.match(headerRegex);
-
-    if (match && match.index !== undefined) {
-      const afterHeader = body.substring(match.index + match[0].length);
-      const nextSectionMatch = afterHeader.match(/^## /m);
-      const nextSectionIndex = nextSectionMatch?.index ?? afterHeader.length;
-
-      const before = body.substring(0, match.index + match[0].length);
-      const after = body.substring(match.index + match[0].length + nextSectionIndex);
-
+    if (section) {
+      const before = body.substring(0, section.headingEnd);
+      const after = body.substring(section.end);
       return `${before}\n${beginMarker}\n${newContent}\n${endMarker}\n${after}`;
     }
 
@@ -1579,17 +1561,19 @@ export class BacklogWriter {
    */
   private static bodySections(body: string): Array<{ title: string; start: number; end: number }> {
     const sections: Array<{ title: string; start: number; end: number }> = [];
+    const lines = body.split('\n');
+    const inFence = createFenceTracker();
     let openBlock: string | null = null;
-    let inFence = false;
     let offset = 0;
-    for (const line of body.split('\n')) {
-      const marker = inFence ? null : line.trimEnd().match(BLOCK_MARKER_PATTERN);
-      if (marker) {
-        if (marker[2] === 'BEGIN' && !openBlock) openBlock = marker[1];
-        else if (marker[2] === 'END' && openBlock === marker[1]) openBlock = null;
-      } else if (!openBlock && /^ {0,3}(?:```|~~~)/.test(line)) {
-        inFence = !inFence;
-      } else if (!openBlock && !inFence && line.startsWith('## ')) {
+    for (const [index, line] of lines.entries()) {
+      const marker = line.trimEnd().match(BLOCK_MARKER_PATTERN);
+      if (openBlock) {
+        if (marker?.[2] === 'END' && marker[1] === openBlock) openBlock = null;
+      } else if (inFence(line)) {
+        // a heading or marker in a code example is text
+      } else if (marker?.[2] === 'BEGIN' && hasEndMarker(lines, index, marker[1])) {
+        openBlock = marker[1];
+      } else if (line.startsWith('## ')) {
         if (sections.length > 0) sections[sections.length - 1].end = offset;
         sections.push({ title: line.slice(3).trim(), start: offset, end: body.length });
       }
@@ -1741,7 +1725,6 @@ export class BacklogWriter {
     const isAC = listType === 'acceptanceCriteria';
     const beginMarker = isAC ? '<!-- AC:BEGIN -->' : '<!-- DOD:BEGIN -->';
     const endMarker = isAC ? '<!-- AC:END -->' : '<!-- DOD:END -->';
-    const sectionHeader = isAC ? '## Acceptance Criteria' : '## Definition of Done';
 
     const beginIndex = content.indexOf(beginMarker);
     const endIndex = content.indexOf(endMarker);
@@ -1749,18 +1732,11 @@ export class BacklogWriter {
       return { start: beginIndex + beginMarker.length, end: endIndex };
     }
 
-    const headerRegex = new RegExp(
-      `^${sectionHeader.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`,
-      'm'
+    const section = BacklogWriter.findSection(
+      content,
+      isAC ? SECTION_TITLES.acceptanceCriteria : SECTION_TITLES.definitionOfDone
     );
-    const match = content.match(headerRegex);
-    if (match && match.index !== undefined) {
-      const start = match.index + match[0].length;
-      const afterHeader = content.substring(start);
-      const nextSectionMatch = afterHeader.match(/^## /m);
-      const end = start + (nextSectionMatch?.index ?? afterHeader.length);
-      return { start, end };
-    }
+    if (section) return { start: section.headingEnd, end: section.end };
 
     return null;
   }
@@ -2207,7 +2183,7 @@ export class BacklogWriter {
       ['Consequences', options?.consequences],
       ['Alternatives', options?.alternatives],
     ] as const) {
-      body += `\n${BacklogWriter.decisionSectionBlock(title, text ?? '')}\n`;
+      body += `\n${BacklogWriter.decisionSectionBlock(title, BacklogWriter.decisionText(text ?? ''))}\n`;
     }
 
     const content = this.reconstructFile(frontmatter, body, 'decision');
@@ -2217,9 +2193,16 @@ export class BacklogWriter {
   }
 
   /** A decision section as upstream writes it: heading, then the body between markers. */
+  /** Section text as written: blank lines around it dropped, leading indentation kept. */
+  private static decisionText(text: string): string {
+    return normalizeToLF(text)
+      .replace(/^(?:[ \t]*\n)+/, '')
+      .trimEnd();
+  }
+
   private static decisionSectionBlock(title: string, text: string): string {
     const key = title.toUpperCase();
-    const body = text.trim() ? `${text.trim()}\n` : '';
+    const body = text ? `${text}\n` : '';
     return `## ${title}\n\n<!-- SECTION:${key}:BEGIN -->\n${body}<!-- SECTION:${key}:END -->`;
   }
 
@@ -2272,9 +2255,16 @@ export class BacklogWriter {
     // or a marker mentioned inline, is text
     for (const [sectionName, sectionContent] of Object.entries(sections)) {
       if (sectionContent === undefined) continue;
-      const text = normalizeToLF(sectionContent).trim();
+      const text = BacklogWriter.decisionText(sectionContent);
       const key = sectionName.toUpperCase();
-      const section = BacklogWriter.findSection(updatedBody, new RegExp(`^${sectionName}$`, 'i'));
+      const title = new RegExp(`^${sectionName}$`, 'i');
+      // Upstream refuses to write a decision with a section twice: which one is meant is unclear
+      if (BacklogWriter.bodySections(updatedBody).filter((s) => title.test(s.title)).length > 1) {
+        throw new Error(
+          `Decision ${decisionId} has more than one "## ${sectionName}" section; keep one and try again`
+        );
+      }
+      const section = BacklogWriter.findSection(updatedBody, title);
       if (!section) {
         updatedBody += `\n${BacklogWriter.decisionSectionBlock(sectionName, text)}\n`;
         continue;
