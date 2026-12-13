@@ -16,6 +16,7 @@ import { ARCHIVED_TASK_FOLDERS, BacklogParser, CHECKLIST_ITEM_PATTERN } from './
 import { formatUtcTimestamp, normalizeDueDate, normalizeStoredTimestamp } from './utcTimestamp';
 import { FRONTMATTER_SCHEMA, REWRITE_SCHEMA, untagOwnedTimestamps } from './frontmatterSchema';
 import { isDeepStrictEqual } from 'util';
+import { BLOCK_MARKER_PATTERN } from './taskComments';
 
 /**
  * Compute an MD5 hash of file content for conflict detection
@@ -75,6 +76,26 @@ export class FileConflictError extends Error {
  * Upstream Backlog.md (v1.54+) never reuses the ID of an archived task. Drafts have their
  * own DRAFT-N namespace, so archive/drafts/ is not included.
  */
+/** Body section titles, as headings name them (upstream's title matching). */
+const SECTION_TITLES = {
+  description: /^description$/i,
+  acceptanceCriteria: /^acceptance criteria$/i,
+  definitionOfDone: /^definition of done$/i,
+  implementationPlan: /^(?:implementation )?plan$/i,
+  implementationNotes: /^(?:implementation )?notes$/i,
+  comments: /^comments$/i,
+  finalSummary: /^(?:final )?summary$/i,
+};
+
+/**
+ * Where upstream's updateStructuredSections adds a missing section: the first anchor the body
+ * has wins; with none, the section goes at `fallback`.
+ */
+interface SectionPlacement {
+  anchors: Array<['after' | 'before', RegExp]>;
+  fallback: 'start' | 'end';
+}
+
 const TASK_ID_FOLDERS = [
   'tasks',
   ...ARCHIVED_TASK_FOLDERS.filter((folder) => folder !== 'archive/drafts'),
@@ -1454,22 +1475,50 @@ export class BacklogWriter {
 
   private static readonly STRUCTURED_SECTIONS: Record<
     string,
-    { title: string; markerId: string; headerVariants: RegExp }
+    { title: string; markerId: string; headerVariants: RegExp; placement: SectionPlacement }
   > = {
     implementationPlan: {
       title: 'Implementation Plan',
       markerId: 'PLAN',
       headerVariants: /^## (?:Implementation )?Plan\s*$/m,
+      placement: {
+        anchors: [
+          ['after', SECTION_TITLES.definitionOfDone],
+          ['after', SECTION_TITLES.acceptanceCriteria],
+          ['after', SECTION_TITLES.description],
+        ],
+        fallback: 'start',
+      },
     },
     implementationNotes: {
       title: 'Implementation Notes',
       markerId: 'NOTES',
       headerVariants: /^## (?:Implementation )?Notes\s*$/m,
+      placement: {
+        anchors: [
+          ['after', SECTION_TITLES.implementationPlan],
+          ['after', SECTION_TITLES.definitionOfDone],
+          ['after', SECTION_TITLES.acceptanceCriteria],
+          ['before', SECTION_TITLES.comments],
+          ['before', SECTION_TITLES.finalSummary],
+        ],
+        fallback: 'end',
+      },
     },
     finalSummary: {
       title: 'Final Summary',
       markerId: 'FINAL_SUMMARY',
       headerVariants: /^## (?:Final )?Summary\s*$/m,
+      placement: {
+        anchors: [
+          ['after', SECTION_TITLES.comments],
+          ['after', SECTION_TITLES.implementationNotes],
+          ['after', SECTION_TITLES.implementationPlan],
+          ['after', SECTION_TITLES.definitionOfDone],
+          ['after', SECTION_TITLES.acceptanceCriteria],
+        ],
+        fallback: 'end',
+      },
     },
   };
 
@@ -1516,59 +1565,8 @@ export class BacklogWriter {
 
     // Tier 3: Nothing exists — add the section where upstream puts it
     const block = `## ${config.title}\n\n${beginMarker}\n${newContent}\n${endMarker}`;
-    return BacklogWriter.insertSection(body, BacklogWriter.SECTION_ANCHORS[sectionKey], block);
+    return BacklogWriter.insertSection(body, config.placement, block);
   }
-
-  private static readonly SECTION_TITLES = {
-    description: /^description$/i,
-    acceptanceCriteria: /^acceptance criteria$/i,
-    definitionOfDone: /^definition of done$/i,
-    implementationPlan: /^(?:implementation )?plan$/i,
-    implementationNotes: /^(?:implementation )?notes$/i,
-    comments: /^comments$/i,
-    finalSummary: /^(?:final )?summary$/i,
-  };
-
-  /**
-   * Where upstream's updateStructuredSections adds a missing section: the first anchor the
-   * body has wins; with none, the Plan goes first and the others go last.
-   */
-  private static readonly SECTION_ANCHORS: Record<
-    string,
-    { anchors: Array<['after' | 'before', RegExp]>; fallback: 'start' | 'end' }
-  > = (() => {
-    const t = BacklogWriter.SECTION_TITLES;
-    return {
-      implementationPlan: {
-        anchors: [
-          ['after', t.definitionOfDone],
-          ['after', t.acceptanceCriteria],
-          ['after', t.description],
-        ],
-        fallback: 'start',
-      },
-      implementationNotes: {
-        anchors: [
-          ['after', t.implementationPlan],
-          ['after', t.definitionOfDone],
-          ['after', t.acceptanceCriteria],
-          ['before', t.comments],
-          ['before', t.finalSummary],
-        ],
-        fallback: 'end',
-      },
-      finalSummary: {
-        anchors: [
-          ['after', t.comments],
-          ['after', t.implementationNotes],
-          ['after', t.implementationPlan],
-          ['after', t.definitionOfDone],
-          ['after', t.acceptanceCriteria],
-        ],
-        fallback: 'end',
-      },
-    };
-  })();
 
   /**
    * The body's `## ` sections, each running to the next heading. A heading inside a marked
@@ -1580,7 +1578,7 @@ export class BacklogWriter {
     let offset = 0;
     for (const line of body.split('\n')) {
       const trimmed = line.trim();
-      const marker = trimmed.match(/^<!-- ((?:SECTION:[A-Z_]+)|COMMENTS|AC|DOD):(BEGIN|END) -->$/);
+      const marker = trimmed.match(BLOCK_MARKER_PATTERN);
       if (marker) {
         if (marker[2] === 'BEGIN' && !openBlock) openBlock = marker[1];
         else if (marker[2] === 'END' && openBlock === marker[1]) openBlock = null;
@@ -1594,11 +1592,7 @@ export class BacklogWriter {
   }
 
   /** Put a section block at its upstream place, one blank line on each side. */
-  private static insertSection(
-    body: string,
-    placement: { anchors: Array<['after' | 'before', RegExp]>; fallback: 'start' | 'end' },
-    block: string
-  ): string {
+  private static insertSection(body: string, placement: SectionPlacement, block: string): string {
     const sections = BacklogWriter.bodySections(body);
     let position = placement.fallback === 'start' ? 0 : body.length;
     for (const [side, title] of placement.anchors) {
@@ -2238,7 +2232,7 @@ export class BacklogWriter {
       dec.filePath
     );
 
-    const originalMetadata = [frontmatter.title, frontmatter.status];
+    const { title: originalTitle, status: originalStatus } = frontmatter;
     if (updates.title !== undefined) frontmatter.title = updates.title;
     if (updates.status !== undefined) frontmatter.status = updates.status;
 
@@ -2278,7 +2272,8 @@ export class BacklogWriter {
     // As upstream, updated_date marks an edit that changes the decision
     const changed =
       updatedBody !== body ||
-      !isDeepStrictEqual(originalMetadata, [frontmatter.title, frontmatter.status]);
+      frontmatter.title !== originalTitle ||
+      frontmatter.status !== originalStatus;
     if (changed) frontmatter.updated_date = nowTimestamp();
     const updatedContent = restoreLineEndings(
       this.reconstructFile(frontmatter, updatedBody, 'decision'),

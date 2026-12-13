@@ -19,7 +19,12 @@ import { GitBranchService } from './GitBranchService';
 import { CrossBranchTaskLoader } from './CrossBranchTaskLoader';
 import { normalizeDueDate } from './utcTimestamp';
 import { FRONTMATTER_SCHEMA } from './frontmatterSchema';
-import { COMMENTS_BEGIN_MARKER, COMMENTS_END_MARKER, parseCommentsSection } from './taskComments';
+import {
+  BLOCK_MARKER_PATTERN,
+  COMMENTS_BEGIN_MARKER,
+  COMMENTS_END_MARKER,
+  parseCommentsSection,
+} from './taskComments';
 
 /**
  * Raw frontmatter structure from YAML parsing
@@ -1233,34 +1238,33 @@ export class BacklogParser {
     // the text between its markers, and a `## ` line inside it is part of the text.
     type DecisionSection = 'context' | 'decision' | 'consequences' | 'alternatives';
     let currentSection: DecisionSection | '' = '';
-    let markedSection: DecisionSection | null = null;
+    let inMarkedBody = false;
     const sections: Record<DecisionSection, string[]> = {
       context: [],
       decision: [],
       consequences: [],
       alternatives: [],
     };
-    const marked = new Set<DecisionSection>();
 
     for (let i = lineIndex; i < lines.length; i++) {
       const line = lines[i];
       const trimmedLine = line.trim();
 
-      if (markedSection) {
-        if (trimmedLine === `<!-- SECTION:${markedSection.toUpperCase()}:END -->`) {
-          markedSection = null;
-        } else {
-          sections[markedSection].push(line);
+      const marker = currentSection ? trimmedLine.match(BLOCK_MARKER_PATTERN) : null;
+      const ownMarker = marker?.[1] === `SECTION:${currentSection.toUpperCase()}`;
+      if (inMarkedBody) {
+        if (ownMarker && marker?.[2] === 'END') {
+          // The rest of the section, after its marked body, is not part of it
+          inMarkedBody = false;
+          currentSection = '';
+        } else if (currentSection) {
+          sections[currentSection].push(line);
         }
         continue;
       }
-      const begin = trimmedLine.match(
-        /^<!-- SECTION:(CONTEXT|DECISION|CONSEQUENCES|ALTERNATIVES):BEGIN -->$/
-      );
-      if (begin && currentSection && begin[1].toLowerCase() === currentSection) {
+      if (currentSection && ownMarker && marker?.[2] === 'BEGIN') {
         // Text between the heading and the marker is not part of a marked body
-        markedSection = currentSection;
-        marked.add(currentSection);
+        inMarkedBody = true;
         sections[currentSection] = [];
         continue;
       }
@@ -1287,8 +1291,7 @@ export class BacklogParser {
         continue;
       }
 
-      // After a marked body, the rest of its section is outside the body
-      if (currentSection && !marked.has(currentSection)) {
+      if (currentSection) {
         sections[currentSection].push(line);
       }
     }

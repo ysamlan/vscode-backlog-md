@@ -20,6 +20,13 @@ import type { TaskComment } from './types';
  * wrap each comment in `<!-- COMMENT:BEGIN -->` / `<!-- COMMENT:END -->` instead, with the
  * body after the first blank line; both are read.
  */
+/**
+ * A marker line that opens or closes a marked body block: `<!-- SECTION:{KEY}:BEGIN -->`,
+ * AC, DOD or COMMENTS. Group 1 is the block name, group 2 BEGIN or END. A `## ` line inside a
+ * block is the block's text, not a new section.
+ */
+export const BLOCK_MARKER_PATTERN = /^<!-- ((?:SECTION:[A-Z_]+)|COMMENTS|AC|DOD):(BEGIN|END) -->$/;
+
 export const COMMENTS_BEGIN_MARKER = '<!-- COMMENTS:BEGIN -->';
 export const COMMENTS_END_MARKER = '<!-- COMMENTS:END -->';
 const COMMENT_BEGIN_MARKER = '<!-- COMMENT:BEGIN -->';
