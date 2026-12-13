@@ -934,3 +934,16 @@ describe('local Codex review follow-ups, round 11', () => {
     expect(written).not.toContain('\r\r\n');
   });
 });
+
+describe('local Codex review follow-ups, round 12', () => {
+  it('reads a per-task status callback as YAML does, keeping quotes inside the command', async () => {
+    const filePath = writeFile(
+      'tasks/task-1 - Callback.md',
+      '---\nid: TASK-1\ntitle: Callback\nstatus: To Do\nonStatusChange: \'echo "https://example.com"\'\n---\n'
+    );
+    await writer.updateTask('TASK-1', { status: 'Done' }, parser);
+    parser.invalidateTaskCache(filePath);
+    const task = await parser.getTask('TASK-1');
+    expect(task?.onStatusChange).toBe('echo "https://example.com"');
+  });
+});

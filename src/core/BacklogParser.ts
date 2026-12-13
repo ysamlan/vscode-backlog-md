@@ -36,6 +36,7 @@ interface RawFrontmatter {
   references?: string[] | string;
   documentation?: string[] | string;
   modified_files?: string[] | string;
+  onStatusChange?: string;
   type?: string;
   project?: string;
   due_date?: unknown;
@@ -741,6 +742,9 @@ export class BacklogParser {
     }
     if (fm.type) {
       task.type = String(fm.type);
+    }
+    if (fm.onStatusChange) {
+      task.onStatusChange = String(fm.onStatusChange);
     }
     if (fm.project) {
       task.project = String(fm.project);

@@ -63,6 +63,8 @@ export interface Task {
   type?: string;
   /** Upstream `project` (v1.51+), one of config `projects` */
   project?: string;
+  /** Per-task status change callback (overrides config `onStatusChange`) */
+  onStatusChange?: string;
   /** Upstream `due_date` (v1.51+): a calendar day, `YYYY-MM-DD` */
   dueDate?: string;
   parentTaskId?: string;

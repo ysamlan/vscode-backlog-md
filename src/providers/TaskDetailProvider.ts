@@ -606,15 +606,18 @@ export class TaskDetailProvider {
             if (message.field === 'status' && this.parser) {
               const config = await this.parser.getConfig();
               const backlogPath = path.dirname(path.dirname(task.filePath));
-              const taskContent = fs.readFileSync(task.filePath, 'utf-8');
-              const taskFm = taskContent.match(/onStatusChange:\s*(.+)/);
-              const taskCallback = taskFm?.[1]?.trim().replace(/^['"]|['"]$/g, '');
-              await StatusCallbackRunner.run(backlogPath, taskCallback, config.on_status_change, {
-                taskId: TaskDetailProvider.currentTaskId,
-                oldStatus,
-                newStatus: String(message.value),
-                taskTitle: task.title,
-              });
+              // The callback as YAML reads it, so quoting inside the command survives
+              await StatusCallbackRunner.run(
+                backlogPath,
+                task.onStatusChange,
+                config.on_status_change,
+                {
+                  taskId: TaskDetailProvider.currentTaskId,
+                  oldStatus,
+                  newStatus: String(message.value),
+                  taskTitle: task.title,
+                }
+              );
             }
             // Update stored hash after successful write
             const newContent = fs.readFileSync(task.filePath, 'utf-8');
