@@ -4,8 +4,10 @@
     getReadOnlyTaskContext,
     type Task,
     type Milestone,
+    type PriorityOption,
     type TaskIdDisplayMode,
   } from '../../lib/types';
+  import { getPriorityRank } from '../../../core/priorityConfig';
   import { statusToClass, customStatusStyle } from '../../lib/statusColors';
   import { formatTaskIdForDisplay } from '../../lib/taskIdDisplay';
   import { compareByOrdinal, calculateOrdinalsForDrop, type CardData } from '../../../core/ordinalUtils';
@@ -16,6 +18,8 @@
   interface Props {
     tasks: TaskWithBlocks[];
     statuses: string[];
+    /** Configured priorities, highest first */
+    priorities: PriorityOption[];
     milestones: Milestone[];
     taskIdDisplay: TaskIdDisplayMode;
     activeEditedTaskId?: string | null;
@@ -40,6 +44,7 @@
   let {
     tasks,
     statuses = [],
+    priorities,
     milestones,
     taskIdDisplay,
     activeEditedTaskId = null,
@@ -137,6 +142,8 @@
   });
 
   // Sort tasks
+  let priorityValues = $derived(priorities.map((p) => p.value));
+
   let sortedTasks = $derived.by(() => {
     const dir = currentSort.direction === 'asc' ? 1 : -1;
     return [...filteredTasks].sort((a, b) => {
@@ -144,9 +151,9 @@
       let bVal: string | number = (b as Record<string, unknown>)[currentSort.field] as string ?? '';
 
       if (currentSort.field === 'priority') {
-        const order: Record<string, number> = { high: 0, medium: 1, low: 2, '': 3 };
-        aVal = order[aVal as string] ?? 3;
-        bVal = order[bVal as string] ?? 3;
+        // Highest configured priority first; unconfigured and no priority last
+        aVal = -getPriorityRank(aVal, priorityValues);
+        bVal = -getPriorityRank(bVal, priorityValues);
       }
 
       if (currentSort.field === 'status') {
@@ -168,7 +175,7 @@
       if (currentSort.field === 'status') {
         const cardA: CardData = { taskId: a.id, ordinal: a.ordinal, priority: a.priority };
         const cardB: CardData = { taskId: b.id, ordinal: b.ordinal, priority: b.priority };
-        return compareByOrdinal(cardA, cardB);
+        return compareByOrdinal(cardA, cardB, priorityValues);
       }
 
       // Tiebreaker: title (case-insensitive), then ID
@@ -470,9 +477,9 @@
         data-testid="priority-filter"
       >
         <option value="">All Priorities</option>
-        <option value="high">High</option>
-        <option value="medium">Medium</option>
-        <option value="low">Low</option>
+        {#each priorities as option (option.value)}
+          <option value={option.value}>{option.label}</option>
+        {/each}
       </select>
     </div>
   {/if}

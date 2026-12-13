@@ -10,8 +10,10 @@ import {
   Task,
   taskIdPrefix,
   taskIdsEqual,
+  TaskPriority,
   TaskStatus,
 } from './types';
+import { normalizePriorityValue } from './priorityConfig';
 import { ARCHIVED_TASK_FOLDERS, BacklogParser, CHECKLIST_ITEM_PATTERN } from './BacklogParser';
 import { formatUtcTimestamp, normalizeDueDate, normalizeStoredTimestamp } from './utcTimestamp';
 import { FRONTMATTER_SCHEMA, REWRITE_SCHEMA, untagOwnedTimestamps } from './frontmatterSchema';
@@ -207,7 +209,7 @@ export interface CreateTaskOptions {
   title: string;
   description?: string;
   status?: TaskStatus;
-  priority?: 'high' | 'medium' | 'low';
+  priority?: TaskPriority;
   labels?: string[];
   milestone?: string;
   assignee?: string[];
@@ -847,7 +849,8 @@ export class BacklogWriter {
       frontmatter.status = updates.status;
     }
     if (updates.priority !== undefined) {
-      frontmatter.priority = updates.priority;
+      // Stored lowercased, as upstream; '' clears it (empty values are omitted on write).
+      frontmatter.priority = normalizePriorityValue(updates.priority) ?? '';
     }
     if (updates.title !== undefined) {
       frontmatter.title = updates.title;
@@ -998,7 +1001,7 @@ export class BacklogWriter {
       id: taskId,
       title: options.title,
       status: options.status || config.default_status || 'To Do',
-      priority: options.priority,
+      priority: normalizePriorityValue(options.priority),
       labels: options.labels || [],
       milestone: options.milestone,
       assignee: options.assignee || defaultAssignees(config.default_assignee),

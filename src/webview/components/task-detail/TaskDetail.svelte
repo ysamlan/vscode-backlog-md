@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { onMessage, vscode } from '../../stores/vscode.svelte';
-  import type { TaskDetailData, Task } from '../../lib/types';
+  import type { TaskDetailData, Task, PriorityOption } from '../../lib/types';
   import TaskHeader from './TaskHeader.svelte';
   import MetaSection from './MetaSection.svelte';
   import SubtasksSection from './SubtasksSection.svelte';
@@ -17,6 +17,7 @@
   // Task data
   let task: Task | null = $state(null);
   let statuses: string[] = $state([]);
+  let priorities: PriorityOption[] = $state([]);
   let uniqueLabels: string[] = $state([]);
   let uniqueAssignees: string[] = $state([]);
   let milestones: Array<{ id: string; label: string }> = $state([]);
@@ -45,6 +46,7 @@
           const data = message.data as TaskDetailData;
           task = data.task;
           statuses = data.statuses;
+          priorities = data.priorities;
           uniqueLabels = data.uniqueLabels;
           uniqueAssignees = data.uniqueAssignees;
           milestones = data.milestones;
@@ -215,6 +217,7 @@
     status={task.status}
     priority={task.priority}
     {statuses}
+    {priorities}
     {isBlocked}
     isReadOnly={isLocked}
     onUpdateTitle={handleUpdateTitle}

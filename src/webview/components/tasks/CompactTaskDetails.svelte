@@ -4,9 +4,14 @@
     isArchivedTask,
     isReadOnlyTask,
     type ChecklistItem,
+    type PriorityOption,
     type Task,
-    type TaskPriority,
   } from '../../lib/types';
+  import {
+    formatPriorityLabel,
+    priorityClassName,
+    priorityMenuOptions,
+  } from '../../../core/priorityConfig';
   import { formatStoredUtcDateForDisplay } from '../../lib/date-display';
   import { renderMermaidAction } from '../../lib/mermaidAction';
 
@@ -23,6 +28,8 @@
   interface Props {
     task: TaskWithBlocks | null;
     statuses: string[];
+    /** Configured priorities, highest first */
+    priorities: PriorityOption[];
     descriptionHtml: string;
     planHtml: string;
     notesHtml: string;
@@ -32,7 +39,8 @@
     onOpenSubtask: (subtask: SubtaskSummary) => void;
     onOpenRelatedTask: (taskId: string) => void;
     onUpdateStatus: (task: TaskWithBlocks, status: string) => void;
-    onUpdatePriority: (task: TaskWithBlocks, priority: TaskPriority | undefined) => void;
+    /** '' clears the priority */
+    onUpdatePriority: (task: TaskWithBlocks, priority: string) => void;
     onOpenWorkspaceFile: (relativePath: string, fragment: string | null) => void;
     onToggleChecklistItem: (
       listType: 'acceptanceCriteria' | 'definitionOfDone',
@@ -43,6 +51,7 @@
   let {
     task,
     statuses,
+    priorities,
     descriptionHtml,
     planHtml,
     notesHtml,
@@ -73,16 +82,15 @@
   let isArchived = $derived(isArchivedTask(task ?? undefined));
   let isReadOnly = $derived(task ? isReadOnlyTask(task) || isArchived : false);
   let readOnlyContext = $derived(task ? getReadOnlyTaskContext(task) : '');
-  const priorityLabel: Record<TaskPriority, string> = {
-    high: 'P1',
-    medium: 'P2',
-    low: 'P3',
-  };
-  const priorityTitle: Record<TaskPriority, string> = {
-    high: 'High',
-    medium: 'Medium',
-    low: 'Low',
-  };
+  let priorityOptions = $derived(priorityMenuOptions(priorities, task?.priority));
+  // A configured priority shows its place in the list (P1 is the highest); any other its name
+  let priorityChip = $derived.by(() => {
+    const priority = task?.priority;
+    if (!priority) return undefined;
+    const index = priorities.findIndex((p) => p.value === priority);
+    const title = index >= 0 ? priorities[index].label : formatPriorityLabel(priority);
+    return { text: index >= 0 ? `P${index + 1}` : title, title };
+  });
   let hasMeta = $derived(
     Boolean(
       task?.parentTaskId ||
@@ -127,9 +135,9 @@
 
     <div class="compact-chip-row">
       <span class="compact-status-chip">{task.status}</span>
-      {#if task.priority}
-        <span class={`compact-priority-chip priority-${task.priority}`} title={priorityTitle[task.priority]}>
-          {priorityLabel[task.priority]}
+      {#if task.priority && priorityChip}
+        <span class={`compact-priority-chip priority-${priorityClassName(task.priority)}`} title={priorityChip.title}>
+          {priorityChip.text}
         </span>
       {/if}
       {#if task.updatedAt}
@@ -162,13 +170,13 @@
           disabled={isReadOnly}
           onchange={(e) => {
             const raw = (e.target as HTMLSelectElement).value;
-            onUpdatePriority(task, (raw || undefined) as TaskPriority | undefined);
+            onUpdatePriority(task, raw);
           }}
         >
           <option value="">None</option>
-          <option value="high">High</option>
-          <option value="medium">Medium</option>
-          <option value="low">Low</option>
+          {#each priorityOptions as option (option.value)}
+            <option value={option.value}>{option.label}</option>
+          {/each}
         </select>
       </label>
     </div>

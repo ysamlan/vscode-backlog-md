@@ -1,5 +1,6 @@
 <script lang="ts">
-  import type { TaskStatus, TaskPriority } from '../../lib/types';
+  import type { TaskStatus, TaskPriority, PriorityOption } from '../../lib/types';
+  import { priorityClassName, priorityMenuOptions } from '../../../core/priorityConfig';
   import { statusToClass, customStatusStyle } from '../../lib/statusColors';
   import PriorityIcon from '../shared/PriorityIcon.svelte';
 
@@ -9,6 +10,7 @@
     status: TaskStatus;
     priority: TaskPriority | undefined;
     statuses: string[];
+    priorities: PriorityOption[];
     isBlocked: boolean;
     isReadOnly?: boolean;
     onUpdateTitle: (title: string) => void;
@@ -22,6 +24,7 @@
     status,
     priority,
     statuses,
+    priorities,
     isBlocked,
     isReadOnly = false,
     onUpdateTitle,
@@ -48,8 +51,8 @@
 
   const statusClass = $derived(statusToClass(status));
   const statusInlineStyle = $derived(customStatusStyle(status));
-  const priorityClass = $derived(priority ? `priority-${priority}` : '');
-  const priorities = ['high', 'medium', 'low'];
+  const priorityClass = $derived(priority ? `priority-${priorityClassName(priority)}` : '');
+  const priorityOptions = $derived(priorityMenuOptions(priorities, priority));
 
   function autoResize() {
     if (!titleEl) return;
@@ -124,8 +127,8 @@
         onchange={handlePriorityChange}
       >
         <option value="">No Priority</option>
-        {#each priorities as p (p)}
-          <option value={p}>{p.charAt(0).toUpperCase() + p.slice(1)}</option>
+        {#each priorityOptions as option (option.value)}
+          <option value={option.value}>{option.label}</option>
         {/each}
       </select>
     </span>

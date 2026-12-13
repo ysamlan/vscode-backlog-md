@@ -1,13 +1,19 @@
+import type { PriorityOption } from './priorityConfig';
+
 /**
  * Task status values matching Backlog.md format.
  * Supports arbitrary custom statuses from config.yml in addition to the built-in ones.
  */
 export type TaskStatus = string;
 
+/** Upstream's DEFAULT_STATUSES, used when config.yml configures none. */
+export const DEFAULT_STATUSES: readonly string[] = ['To Do', 'In Progress', 'Done'];
+
 /**
- * Task priority levels
+ * A task priority: one of config.yml `priorities`, lowercased (high/medium/low when none are
+ * configured). See priorityConfig.ts.
  */
-export type TaskPriority = 'high' | 'medium' | 'low';
+export type TaskPriority = string;
 
 /**
  * User preference for how task IDs are displayed in Tasks webview
@@ -358,7 +364,10 @@ export type ExtensionMessage =
         milestones: Array<{ name: string; total: number; done: number }>;
       };
     }
-  | { type: 'configUpdated'; config: { projectName?: string } }
+  | {
+      type: 'configUpdated';
+      config: { projectName?: string; priorities?: PriorityOption[] };
+    }
   | { type: 'documentsUpdated'; documents: BacklogDocument[] }
   | { type: 'decisionsUpdated'; decisions: BacklogDecision[] }
   | { type: 'taskPreviewCleared' }
@@ -366,6 +375,7 @@ export type ExtensionMessage =
       type: 'taskPreviewData';
       task: Task;
       statuses: string[];
+      priorities: PriorityOption[];
       descriptionHtml: string;
       planHtml: string;
       notesHtml: string;

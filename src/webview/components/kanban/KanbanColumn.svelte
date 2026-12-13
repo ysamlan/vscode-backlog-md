@@ -3,12 +3,17 @@
   import TaskCard from '../shared/TaskCard.svelte';
   import { sortCardsByOrdinal, type CardData } from '../../../core/ordinalUtils';
   import { sortCompletedTasks } from '../../../core/utcTimestamp';
+  import { isTerminalStatus } from '../../../core/dependencyReadiness';
 
   type TaskWithBlocks = Task & { blocksTaskIds?: string[] };
 
   interface Props {
     status: string;
     label: string;
+    /** Every board status, in order: the last is the final ("done") status */
+    statuses: string[];
+    /** Configured priority values, highest first, for the ordinal tiebreaker */
+    priorities: string[];
     tasks: TaskWithBlocks[];
     taskIdDisplay: TaskIdDisplayMode;
     activeEditedTaskId?: string | null;
@@ -25,6 +30,8 @@
   let {
     status,
     label,
+    statuses,
+    priorities,
     tasks,
     taskIdDisplay,
     activeEditedTaskId = null,
@@ -40,12 +47,12 @@
 
   let dropIndicatorIndex = $state<number | null>(null);
 
-  // Detect "done"/"complete" columns for special sorting
-  let isDoneColumn = $derived(/done|complete/i.test(status));
+  // The final configured status sorts like upstream's completed column
+  let isFinalColumn = $derived(isTerminalStatus(status, statuses));
 
-  // Sort tasks by ordinal; in done/complete columns, tasks without one go newest first
+  // Sort tasks by ordinal; in the final column, tasks without one go newest first
   let sortedTasks = $derived.by(() => {
-    if (isDoneColumn) {
+    if (isFinalColumn) {
       return sortCompletedTasks(tasks);
     }
     const cardData: CardData[] = tasks.map((t) => ({
@@ -53,7 +60,7 @@
       ordinal: t.ordinal,
       priority: t.priority,
     }));
-    const sortedData = sortCardsByOrdinal(cardData);
+    const sortedData = sortCardsByOrdinal(cardData, priorities);
     return sortedData.map((cd) => tasks.find((t) => t.id === cd.taskId)!);
   });
 

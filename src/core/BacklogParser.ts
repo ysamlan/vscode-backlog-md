@@ -5,7 +5,7 @@ import {
   canonicalTaskId,
   Task,
   TaskStatus,
-  TaskPriority,
+  DEFAULT_STATUSES,
   TaskFolder,
   ChecklistItem,
   Milestone,
@@ -18,6 +18,7 @@ import {
 import { GitBranchService } from './GitBranchService';
 import { CrossBranchTaskLoader } from './CrossBranchTaskLoader';
 import { normalizeDueDate } from './utcTimestamp';
+import { getPriorityOptions, normalizePriorityValue, type PriorityOption } from './priorityConfig';
 import { FRONTMATTER_SCHEMA } from './frontmatterSchema';
 
 /**
@@ -443,7 +444,13 @@ export class BacklogParser {
    */
   async getStatuses(): Promise<string[]> {
     const config = await this.getConfig();
-    return config.statuses || ['To Do', 'In Progress', 'Done'];
+    return config.statuses || [...DEFAULT_STATUSES];
+  }
+
+  /** Configured priorities, highest first (High, Medium, Low when config.yml sets none). */
+  async getPriorityOptions(): Promise<PriorityOption[]> {
+    const config = await this.getConfig();
+    return getPriorityOptions(config.priorities);
   }
 
   /**
@@ -706,7 +713,7 @@ export class BacklogParser {
       task.status = this.parseStatus(String(fm.status));
     }
     if (fm.priority) {
-      task.priority = this.parsePriority(String(fm.priority));
+      task.priority = normalizePriorityValue(fm.priority);
     }
     if (fm.milestone) {
       task.milestone = String(fm.milestone);
@@ -945,32 +952,18 @@ export class BacklogParser {
     return legacy ? `20${legacy[4]}-${legacy[3]}-${legacy[1]}` : str;
   }
 
+  /**
+   * A task's status as written, except that a configured status in other letter case takes the
+   * configured spelling (upstream's createStatusResolver). Never maps one status onto another:
+   * 'Completed' or 'Not Done' stays as written.
+   */
   private parseStatus(value: string): TaskStatus {
-    const cleanValue = value.replace(/^[○◒●◑]\s*/, '');
-    const lower = cleanValue.toLowerCase();
-
-    // Normalize known statuses
-    if (lower.includes('done') || lower.includes('complete')) return 'Done';
-    if (lower.includes('progress')) return 'In Progress';
-    if (lower.includes('draft')) return 'Draft';
-    if (lower === 'to do' || lower === 'todo') return 'To Do';
-
-    // Case-insensitive match against configured statuses
-    if (this.cachedConfig?.statuses) {
-      const match = this.cachedConfig.statuses.find((s) => s.toLowerCase() === lower);
-      if (match) return match;
-    }
-
-    // Preserve custom statuses as-is
-    return cleanValue;
-  }
-
-  private parsePriority(value: string): TaskPriority | undefined {
-    const lower = value.toLowerCase();
-    if (lower.includes('high')) return 'high';
-    if (lower.includes('medium')) return 'medium';
-    if (lower.includes('low')) return 'low';
-    return undefined;
+    const status = value.replace(/^[○◒●◑]\s*/, '').trim();
+    const configured = this.cachedConfig?.statuses?.length
+      ? this.cachedConfig.statuses
+      : DEFAULT_STATUSES;
+    const lower = status.toLowerCase();
+    return configured.find((s) => s.trim().toLowerCase() === lower) ?? status;
   }
 
   private parseChecklistItem(line: string, fallbackIndex: number): ChecklistItem | undefined {

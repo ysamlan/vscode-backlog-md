@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { getPriorityOptions } from '../../core/priorityConfig';
 import * as vscode from 'vscode';
 import { TaskPreviewViewProvider } from '../../providers/TaskPreviewViewProvider';
 import { BacklogParser } from '../../core/BacklogParser';
@@ -38,6 +39,7 @@ describe('TaskPreviewViewProvider', () => {
       getTasks: vi.fn().mockResolvedValue([]),
       getTasksWithCrossBranch: vi.fn().mockResolvedValue([]),
       getStatuses: vi.fn().mockResolvedValue(['To Do', 'In Progress', 'Done']),
+      getPriorityOptions: vi.fn().mockResolvedValue(getPriorityOptions()),
       getBacklogPath: vi.fn().mockReturnValue('/repo/backlog'),
     } as unknown as BacklogParser;
 
@@ -756,4 +758,44 @@ describe('TaskPreviewViewProvider', () => {
       })
     );
   });
+
+  it.each([
+    { sent: 'Critical', written: 'critical' },
+    { sent: '', written: '' },
+    { sent: 'high', written: undefined },
+  ])(
+    'writes priority $sent as $written against the configured priorities',
+    async ({ sent, written }) => {
+      const updateSpy = vi
+        .spyOn(BacklogWriter.prototype, 'updateTask')
+        .mockResolvedValue(undefined);
+      (parser as unknown as { getConfig: unknown }).getConfig = vi
+        .fn()
+        .mockResolvedValue({ priorities: ['Critical', 'Low'] });
+
+      const provider = new TaskPreviewViewProvider(
+        extensionUri,
+        parser,
+        createMockExtensionContext() as unknown as vscode.ExtensionContext
+      );
+      provider.resolveWebviewView(
+        webviewView as unknown as vscode.WebviewView,
+        {} as vscode.WebviewViewResolveContext,
+        {
+          isCancellationRequested: false,
+          onCancellationRequested: vi.fn(),
+        } as vscode.CancellationToken
+      );
+      const handler = webview.onDidReceiveMessage.mock.calls[0]?.[0];
+
+      await handler({ type: 'updateTask', taskId: 'TASK-1', updates: { priority: sent } });
+
+      if (written === undefined) {
+        expect(updateSpy).not.toHaveBeenCalled();
+      } else {
+        expect(updateSpy).toHaveBeenCalledWith('TASK-1', { priority: written }, parser);
+      }
+      updateSpy.mockRestore();
+    }
+  );
 });

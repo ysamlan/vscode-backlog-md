@@ -46,8 +46,8 @@ export class BacklogCompletionProvider implements vscode.CompletionItemProvider 
         break;
       }
       case 'priority': {
-        for (const p of ['high', 'medium', 'low']) {
-          const item = new vscode.CompletionItem(p, vscode.CompletionItemKind.EnumMember);
+        for (const { value } of await this.parser.getPriorityOptions()) {
+          const item = new vscode.CompletionItem(value, vscode.CompletionItemKind.EnumMember);
           item.detail = 'Task priority';
           items.push(item);
         }

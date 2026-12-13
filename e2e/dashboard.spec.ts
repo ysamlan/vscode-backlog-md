@@ -92,6 +92,33 @@ test.describe('Dashboard Tab', () => {
     await expect(page.locator('.stat-card:not(.clickable) .stat-sublabel')).toContainText('30%');
   });
 
+  test('lists configured priorities in order, then other priorities, then none', async ({
+    page,
+  }) => {
+    await postMessageToWebview(page, {
+      type: 'configUpdated',
+      config: {
+        priorities: [
+          { label: 'P0', value: 'p0' },
+          { label: 'P1', value: 'p1' },
+        ],
+      },
+    });
+    await switchToDashboard(page);
+    await postMessageToWebview(page, {
+      type: 'statsUpdated',
+      stats: { ...sampleStats, byPriority: { p0: 1, p1: 4, urgent: 2, none: 3 } },
+    });
+
+    await expect(page.locator('.priority-item .priority-label')).toHaveText([
+      'P0',
+      'P1',
+      'Urgent',
+      'None',
+    ]);
+    await expect(page.locator('[data-testid="priority-item-p1"] .priority-count')).toHaveText('4');
+  });
+
   test('displays status breakdown bars', async ({ page }) => {
     await switchToDashboard(page);
     await postMessageToWebview(page, { type: 'statsUpdated', stats: sampleStats });

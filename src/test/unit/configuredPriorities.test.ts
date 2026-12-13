@@ -1,0 +1,194 @@
+/**
+ * TASK-167.4: configured priorities and the final configured status, as upstream Backlog.md
+ * v1.57.4 (`src/utils/priority-config.ts`, `src/utils/terminal-status.ts`, `src/markdown/parser.ts`).
+ *
+ * Parser and writer tests run against a real temporary backlog folder (no fs mocks).
+ */
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { BacklogParser } from '../../core/BacklogParser';
+import { BacklogWriter } from '../../core/BacklogWriter';
+import { compareByOrdinal, sortCardsByOrdinal } from '../../core/ordinalUtils';
+import {
+  formatPriorityLabel,
+  getPriorityOptions,
+  getPriorityRank,
+  priorityMenuOptions,
+  resolvePriorityUpdate,
+  resolvePriorityValue,
+} from '../../core/priorityConfig';
+
+describe('priorityConfig', () => {
+  it('lists configured priorities highest first, collapsing whitespace and dropping duplicates', () => {
+    expect(getPriorityOptions(['Critical', ' Very   High ', 'critical', '', 'Low'])).toEqual([
+      { label: 'Critical', value: 'critical' },
+      { label: 'Very High', value: 'very high' },
+      { label: 'Low', value: 'low' },
+    ]);
+  });
+
+  it('falls back to High, Medium, Low when none are configured', () => {
+    const defaults = [
+      { label: 'High', value: 'high' },
+      { label: 'Medium', value: 'medium' },
+      { label: 'Low', value: 'low' },
+    ];
+    expect(getPriorityOptions(undefined)).toEqual(defaults);
+    expect(getPriorityOptions([])).toEqual(defaults);
+    expect(getPriorityOptions(['  '])).toEqual(defaults);
+  });
+
+  it('resolves only configured priorities, in any letter case', () => {
+    const configured = ['P0', 'P1', 'P2'];
+    expect(resolvePriorityValue('p1', configured)).toBe('p1');
+    expect(resolvePriorityValue(' P0 ', configured)).toBe('p0');
+    expect(resolvePriorityValue('high', configured)).toBeUndefined();
+    expect(resolvePriorityValue('high', undefined)).toBe('high');
+    expect(resolvePriorityValue('critical', undefined)).toBeUndefined();
+  });
+
+  it('treats an empty webview priority as clearing it and ignores unconfigured ones', () => {
+    expect(resolvePriorityUpdate('', ['Critical'])).toBe('');
+    expect(resolvePriorityUpdate(null, ['Critical'])).toBe('');
+    expect(resolvePriorityUpdate('Critical', ['Critical'])).toBe('critical');
+    expect(resolvePriorityUpdate('high', ['Critical'])).toBeUndefined();
+    expect(resolvePriorityUpdate(undefined, ['Critical'])).toBeUndefined();
+  });
+
+  it('ranks the highest configured priority heaviest and anything else as no priority', () => {
+    const configured = ['Critical', 'High', 'Medium', 'Low'];
+    expect(getPriorityRank('critical', configured)).toBe(4);
+    expect(getPriorityRank('low', configured)).toBe(1);
+    expect(getPriorityRank('urgent', configured)).toBe(0);
+    expect(getPriorityRank(undefined, configured)).toBe(0);
+  });
+
+  it('labels a priority with its configured spelling, or title case when not configured', () => {
+    expect(formatPriorityLabel('very high', ['Very HIGH'])).toBe('Very HIGH');
+    expect(formatPriorityLabel('very high')).toBe('Very High');
+    expect(formatPriorityLabel('')).toBe('');
+  });
+
+  it('keeps a task priority that is not configured in its priority menu', () => {
+    const configured = getPriorityOptions(['P0', 'P1']);
+    expect(priorityMenuOptions(configured, 'p1')).toEqual(configured);
+    expect(priorityMenuOptions(configured, undefined)).toEqual(configured);
+    expect(priorityMenuOptions(configured, 'urgent')).toEqual([
+      ...configured,
+      { label: 'Urgent', value: 'urgent' },
+    ]);
+  });
+});
+
+describe('ordinal tiebreaker uses the configured priorities', () => {
+  it('sorts the highest configured priority first when ordinals tie', () => {
+    const configured = ['critical', 'high', 'medium', 'low'];
+    const cards = [
+      { taskId: 'TASK-1', ordinal: undefined, priority: 'high' },
+      { taskId: 'TASK-2', ordinal: undefined, priority: 'critical' },
+      { taskId: 'TASK-3', ordinal: undefined, priority: 'urgent' },
+      { taskId: 'TASK-4', ordinal: undefined },
+    ];
+    expect(sortCardsByOrdinal(cards, configured).map((c) => c.taskId)).toEqual([
+      'TASK-2',
+      'TASK-1',
+      'TASK-3',
+      'TASK-4',
+    ]);
+  });
+
+  it('defaults to high, medium, low', () => {
+    const high = { taskId: 'TASK-2', ordinal: undefined, priority: 'high' };
+    const low = { taskId: 'TASK-1', ordinal: undefined, priority: 'low' };
+    expect(compareByOrdinal(high, low)).toBeLessThan(0);
+  });
+});
+
+describe('parser and writer with configured priorities and statuses', () => {
+  let root: string;
+  let backlog: string;
+
+  function writeConfig(lines: string[]): void {
+    fs.writeFileSync(path.join(backlog, 'config.yml'), lines.join('\n') + '\n');
+  }
+
+  function writeTask(id: number, frontmatter: string[]): string {
+    const filePath = path.join(backlog, 'tasks', `task-${id} - Task-${id}.md`);
+    fs.writeFileSync(
+      filePath,
+      ['---', `id: TASK-${id}`, `title: Task ${id}`, ...frontmatter, '---', '', ''].join('\n')
+    );
+    return filePath;
+  }
+
+  async function parse(id: number) {
+    const parser = new BacklogParser(backlog);
+    await parser.getConfig();
+    const tasks = await parser.getTasks();
+    return { parser, task: tasks.find((t) => t.id === `TASK-${id}`)! };
+  }
+
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'priorities-'));
+    backlog = path.join(root, 'backlog');
+    fs.mkdirSync(path.join(backlog, 'tasks'), { recursive: true });
+  });
+
+  afterEach(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  it('reads any priority lowercased, without mapping it onto high/medium/low', async () => {
+    writeConfig(['project_name: Test', 'priorities: [Critical, Highest, Low]']);
+    writeTask(1, ['status: To Do', 'priority: Critical']);
+    writeTask(2, ['status: To Do', 'priority: HIGHEST']);
+    writeTask(3, ['status: To Do', "priority: 'Very   High'"]);
+
+    expect((await parse(1)).task.priority).toBe('critical');
+    expect((await parse(2)).task.priority).toBe('highest');
+    expect((await parse(3)).task.priority).toBe('very high');
+  });
+
+  it('offers the configured priorities from the parser', async () => {
+    writeConfig(['project_name: Test', 'priorities: [P0, P1]']);
+    const parser = new BacklogParser(backlog);
+    expect(await parser.getPriorityOptions()).toEqual([
+      { label: 'P0', value: 'p0' },
+      { label: 'P1', value: 'p1' },
+    ]);
+  });
+
+  it('writes a priority lowercased', async () => {
+    writeConfig(['project_name: Test', 'priorities: [Critical, Low]']);
+    const filePath = writeTask(1, ['status: To Do']);
+    const { parser } = await parse(1);
+
+    await new BacklogWriter().updateTask('TASK-1', { priority: 'Critical' }, parser);
+
+    expect(fs.readFileSync(filePath, 'utf-8')).toContain('\npriority: critical\n');
+  });
+
+  it('never rewrites a configured status', async () => {
+    writeConfig(['project_name: Test', "statuses: ['Not Done', 'In Review', 'Completed']"]);
+    writeTask(1, ["status: 'Not Done'"]);
+    writeTask(2, ['status: completed']);
+    writeTask(3, ['status: Blocked']);
+
+    expect((await parse(1)).task.status).toBe('Not Done');
+    expect((await parse(2)).task.status).toBe('Completed');
+    expect((await parse(3)).task.status).toBe('Blocked');
+  });
+
+  it('keeps an unconfigured status as written instead of guessing a default one', async () => {
+    writeConfig(['project_name: Test']);
+    writeTask(1, ['status: done']);
+    writeTask(2, ['status: Completed']);
+    writeTask(3, ['status: todo']);
+
+    expect((await parse(1)).task.status).toBe('Done');
+    expect((await parse(2)).task.status).toBe('Completed');
+    expect((await parse(3)).task.status).toBe('todo');
+  });
+});

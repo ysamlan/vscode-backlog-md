@@ -1,7 +1,10 @@
-import { canonicalTaskId, isArchivedTask, taskIdPrefix, type Task } from './types';
-
-/** Upstream's DEFAULT_STATUSES, used when config.yml configures none. */
-const DEFAULT_STATUSES = ['To Do', 'In Progress', 'Done'] as const;
+import {
+  canonicalTaskId,
+  DEFAULT_STATUSES,
+  isArchivedTask,
+  taskIdPrefix,
+  type Task,
+} from './types';
 
 /**
  * The final ("done") status is the last configured status, or upstream's default `Done`

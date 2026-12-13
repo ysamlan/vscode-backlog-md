@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach, Mock } from 'vitest';
+import { getPriorityOptions } from '../../core/priorityConfig';
 import * as vscode from 'vscode';
 import * as fs from 'fs';
 import { TaskDetailProvider } from '../../providers/TaskDetailProvider';
@@ -73,6 +74,7 @@ describe('TaskDetailProvider', () => {
       getTask: vi.fn(),
       getTasksWithCrossBranch: vi.fn().mockResolvedValue([]),
       getStatuses: vi.fn().mockResolvedValue(['To Do', 'In Progress', 'Done']),
+      getPriorityOptions: vi.fn().mockResolvedValue(getPriorityOptions()),
       getBacklogPath: vi.fn().mockReturnValue('/test/backlog'),
       getUniqueLabels: vi.fn().mockResolvedValue([]),
       getUniqueAssignees: vi.fn().mockResolvedValue([]),

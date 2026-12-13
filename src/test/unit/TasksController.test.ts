@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { getPriorityOptions } from '../../core/priorityConfig';
 import * as vscode from 'vscode';
 import { createMockExtensionContext } from '../mocks/vscode';
 import { TasksController, TasksHost } from '../../providers/TasksController';
@@ -46,6 +47,7 @@ describe('TasksController', () => {
       getTask: vi.fn(),
       getConfig: vi.fn().mockResolvedValue({}),
       getStatuses: vi.fn().mockResolvedValue(['To Do', 'In Progress', 'Done']),
+      getPriorityOptions: vi.fn().mockResolvedValue(getPriorityOptions()),
       getMilestones: vi.fn().mockResolvedValue([]),
       getDrafts: vi.fn().mockResolvedValue([]),
       getCompletedTasks: vi.fn().mockResolvedValue([]),

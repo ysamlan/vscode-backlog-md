@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach, Mock } from 'vitest';
+import { getPriorityOptions } from '../../core/priorityConfig';
 import * as vscode from 'vscode';
 import { createMockExtensionContext } from '../mocks/vscode';
 import { TasksViewProvider } from '../../providers/TasksViewProvider';
@@ -38,6 +39,7 @@ describe('TasksViewProvider', () => {
       getTask: vi.fn(),
       getConfig: vi.fn().mockResolvedValue({}),
       getStatuses: vi.fn().mockResolvedValue(['To Do', 'In Progress', 'Done']),
+      getPriorityOptions: vi.fn().mockResolvedValue(getPriorityOptions()),
       getMilestones: vi.fn().mockResolvedValue([]),
       getBlockedByThisTask: vi.fn().mockResolvedValue([]),
       getDrafts: vi.fn().mockResolvedValue([]),
@@ -1085,6 +1087,75 @@ describe('TasksViewProvider', () => {
       );
     });
 
+    it('should count only the final configured status as done, in any letter case', async () => {
+      const baseTask = {
+        title: 'Task',
+        labels: [],
+        assignee: [],
+        dependencies: [],
+        acceptanceCriteria: [],
+        definitionOfDone: [],
+        filePath: '/t.md',
+      };
+      // 'Done' is not the final status here, so it is not done
+      const tasks: Task[] = [
+        { ...baseTask, id: 'T-1', status: 'Done', milestone: 'v1' },
+        { ...baseTask, id: 'T-2', status: 'closed', milestone: 'v1' },
+      ];
+      (mockParser.getStatuses as Mock).mockResolvedValue(['To Do', 'Done', 'Closed']);
+      (mockParser.getTasks as Mock).mockResolvedValue(tasks);
+
+      const provider = new TasksViewProvider(extensionUri, mockParser, mockContext);
+      resolveView(provider);
+      provider.setViewMode('dashboard');
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(mockWebview.postMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'statsUpdated',
+          stats: expect.objectContaining({
+            milestones: [expect.objectContaining({ name: 'v1', total: 2, done: 1 })],
+          }),
+        })
+      );
+    });
+
+    it('should count priorities in configured order, then other priorities, then none', async () => {
+      const baseTask = {
+        title: 'Task',
+        labels: [],
+        assignee: [],
+        dependencies: [],
+        acceptanceCriteria: [],
+        definitionOfDone: [],
+        filePath: '/t.md',
+        status: 'To Do',
+      };
+      const tasks: Task[] = [
+        { ...baseTask, id: 'T-1', priority: 'p1' },
+        { ...baseTask, id: 'T-2', priority: 'urgent' },
+        { ...baseTask, id: 'T-3', priority: 'p1' },
+        { ...baseTask, id: 'T-4' },
+      ];
+      (mockParser.getPriorityOptions as Mock).mockResolvedValue(getPriorityOptions(['P0', 'P1']));
+      (mockParser.getTasks as Mock).mockResolvedValue(tasks);
+
+      const provider = new TasksViewProvider(extensionUri, mockParser, mockContext);
+      resolveView(provider);
+      provider.setViewMode('dashboard');
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      const statsMessage = (mockWebview.postMessage as Mock).mock.calls
+        .map(([message]) => message)
+        .find((message) => message.type === 'statsUpdated');
+      expect(Object.entries(statsMessage.stats.byPriority)).toEqual([
+        ['p0', 0],
+        ['p1', 2],
+        ['urgent', 1],
+        ['none', 1],
+      ]);
+    });
+
     it('should include completedCount from completed folder', async () => {
       const tasks: Task[] = [
         {
@@ -1311,7 +1382,7 @@ describe('TasksViewProvider', () => {
 
       expect(mockWebview.postMessage).toHaveBeenCalledWith({
         type: 'configUpdated',
-        config: { projectName: 'My Project' },
+        config: { projectName: 'My Project', priorities: getPriorityOptions() },
       });
     });
 
@@ -1326,7 +1397,32 @@ describe('TasksViewProvider', () => {
 
       expect(mockWebview.postMessage).toHaveBeenCalledWith({
         type: 'configUpdated',
-        config: { projectName: undefined },
+        config: { projectName: undefined, priorities: getPriorityOptions() },
+      });
+    });
+
+    it('should send the configured priorities, highest first, on every tab', async () => {
+      (mockParser.getConfig as ReturnType<typeof vi.fn>).mockResolvedValue({
+        priorities: ['Critical', 'High', ' Very  Low '],
+      });
+
+      const provider = new TasksViewProvider(extensionUri, mockParser, mockContext);
+      resolveView(provider);
+      provider.setViewMode('dashboard');
+      (mockWebview.postMessage as ReturnType<typeof vi.fn>).mockClear();
+
+      await provider.refresh();
+
+      expect(mockWebview.postMessage).toHaveBeenCalledWith({
+        type: 'configUpdated',
+        config: {
+          projectName: undefined,
+          priorities: [
+            { label: 'Critical', value: 'critical' },
+            { label: 'High', value: 'high' },
+            { label: 'Very Low', value: 'very low' },
+          ],
+        },
       });
     });
   });

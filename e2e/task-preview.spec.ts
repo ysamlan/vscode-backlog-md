@@ -39,6 +39,11 @@ const samplePreviewData = {
   notesHtml: '',
   finalSummaryHtml: '',
   statuses: ['To Do', 'In Progress', 'Done'],
+  priorities: [
+    { label: 'High', value: 'high' },
+    { label: 'Medium', value: 'medium' },
+    { label: 'Low', value: 'low' },
+  ],
   isReadOnly: false,
   subtaskSummaries: [
     {
@@ -68,6 +73,11 @@ const readOnlyPreviewData = {
     acceptanceCriteria: [{ id: 1, text: 'Read-only criterion', checked: false }],
   },
   statuses: ['To Do', 'In Progress', 'Done'],
+  priorities: [
+    { label: 'High', value: 'high' },
+    { label: 'Medium', value: 'medium' },
+    { label: 'Low', value: 'low' },
+  ],
   isReadOnly: true,
   readOnlyReason: 'Task is from feature/other-work and is read-only.',
   subtaskSummaries: [],
@@ -93,6 +103,11 @@ const checklistPreviewData = {
   notesHtml: '',
   finalSummaryHtml: '',
   statuses: ['To Do', 'In Progress', 'Done'],
+  priorities: [
+    { label: 'High', value: 'high' },
+    { label: 'Medium', value: 'medium' },
+    { label: 'Low', value: 'low' },
+  ],
   isReadOnly: false,
   subtaskSummaries: [],
 };
@@ -281,7 +296,7 @@ test.describe('Task Preview Panel', () => {
       });
     });
 
-    test('priority cleared sends updateTask with undefined priority', async ({ page }) => {
+    test('priority cleared sends updateTask with an empty priority', async ({ page }) => {
       await clearPostedMessages(page);
 
       await page.locator('[data-testid="compact-priority-select"]').selectOption('');
@@ -290,7 +305,7 @@ test.describe('Task Preview Panel', () => {
       expect(message).toEqual({
         type: 'updateTask',
         taskId: 'TASK-10',
-        updates: { priority: undefined },
+        updates: { priority: '' },
       });
     });
 

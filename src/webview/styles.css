@@ -2025,6 +2025,8 @@ body {
   padding: 8px 12px;
   border-radius: 6px;
   background: var(--vscode-sideBar-background, #252526);
+  /* A configured priority other than high/medium/low */
+  border-left: 3px solid var(--vscode-charts-blue, #3794ff);
 }
 
 .priority-item.priority-high {

@@ -41,7 +41,11 @@ for (const view of ['task-detail', 'task-preview']) {
         description: markdown,
       },
       statuses: ['To Do', 'Done'],
-      priorities: ['high', 'medium', 'low'],
+      priorities: [
+        { label: 'High', value: 'high' },
+        { label: 'Medium', value: 'medium' },
+        { label: 'Low', value: 'low' },
+      ],
       uniqueLabels: [],
       uniqueAssignees: [],
       milestones: [],

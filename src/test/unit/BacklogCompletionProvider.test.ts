@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { getPriorityOptions } from '../../core/priorityConfig';
 import { BacklogCompletionProvider } from '../../language/BacklogCompletionProvider';
 import { createMockTextDocument, Position, CompletionItemKind } from '../mocks/vscode';
 import type { BacklogParser } from '../../core/BacklogParser';
@@ -7,6 +8,7 @@ import type { CancellationToken, CompletionContext } from 'vscode';
 function createMockParser(overrides?: Partial<BacklogParser>): BacklogParser {
   return {
     getStatuses: vi.fn().mockResolvedValue(['To Do', 'In Progress', 'Done']),
+    getPriorityOptions: vi.fn().mockResolvedValue(getPriorityOptions()),
     getMilestones: vi.fn().mockResolvedValue([
       { id: 'm-1', name: 'v1.0' },
       { id: 'm-2', name: 'v2.0' },

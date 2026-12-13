@@ -14,6 +14,8 @@
   interface Props {
     tasks: TaskWithBlocks[];
     columns: StatusColumn[];
+    /** Configured priority values, highest first */
+    priorities: string[];
     milestoneGrouping: boolean;
     configMilestones: Milestone[];
     collapsedColumns: Set<string>;
@@ -38,6 +40,7 @@
   let {
     tasks,
     columns,
+    priorities,
     milestoneGrouping,
     configMilestones,
     collapsedColumns,
@@ -53,6 +56,8 @@
     onUpdateTaskStatus,
     onRequestCreateMilestone,
   }: Props = $props();
+
+  let statuses = $derived(columns.map((c) => c.status));
 
   // Filter out subtasks (they are represented by progress on parent cards)
   let topLevelTasks = $derived(tasks.filter((t) => !t.parentTaskId));
@@ -159,6 +164,7 @@
           milestoneLabel={group.label}
           tasks={group.tasks}
           {columns}
+          {priorities}
           collapsed={collapsedMilestones.has(group.id ?? '__uncategorized__')}
           {taskIdDisplay}
           {activeEditedTaskId}
@@ -187,6 +193,8 @@
       <KanbanColumn
         status={col.status}
         label={col.label}
+        {statuses}
+        {priorities}
         tasks={columnTasks}
         collapsed={collapsedColumns.has(col.status)}
         {taskIdDisplay}

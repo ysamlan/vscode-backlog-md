@@ -30,6 +30,7 @@ export type {
   DataSourceMode,
 } from '../../core/types';
 export { isArchivedTask, isReadOnlyTask, getReadOnlyTaskContext } from '../../core/types';
+export type { PriorityOption } from '../../core/priorityConfig';
 
 /**
  * Dashboard statistics data structure
@@ -54,7 +55,8 @@ export interface MilestoneStats {
 export interface TaskDetailData {
   task: import('../../core/types').Task;
   statuses: string[];
-  priorities: string[];
+  /** Configured priorities, highest first */
+  priorities: import('../../core/priorityConfig').PriorityOption[];
   uniqueLabels: string[];
   uniqueAssignees: string[];
   milestones: Array<{ id: string; label: string }>;
