@@ -875,28 +875,30 @@ export class BacklogWriter {
     // Saving a section with what it already holds leaves the body as written, so it is not
     // counted as an edit: the same text (an editor opened and closed, even on an empty or
     // absent section), or a checklist with the same items.
+    // The body is LF here (line endings are restored on write), so incoming text is too.
     let updatedBody = body;
-    if (
-      updates.description !== undefined &&
-      sectionContent(updates.description) !== this.sectionText(body, 'description')
-    ) {
-      updatedBody = this.updateDescriptionInBody(updatedBody, updates.description);
+    if (updates.description !== undefined) {
+      const description = normalizeToLF(updates.description);
+      if (sectionContent(description) !== this.sectionText(body, 'description')) {
+        updatedBody = this.updateDescriptionInBody(updatedBody, description);
+      }
     }
     for (const listType of ['acceptanceCriteria', 'definitionOfDone'] as const) {
-      const content = (updates as Record<string, unknown>)[listType];
-      if (content === undefined) continue;
+      const raw = (updates as Record<string, unknown>)[listType];
+      if (raw === undefined) continue;
+      const content = normalizeToLF(String(raw));
       const range = this.findChecklistSectionRange(updatedBody, listType);
       const current = range ? updatedBody.slice(range.start, range.end) : '';
-      if (isDeepStrictEqual(checklistItems(String(content)), checklistItems(current))) continue;
-      updatedBody = this.updateChecklistInBody(updatedBody, listType, String(content));
+      if (isDeepStrictEqual(checklistItems(content), checklistItems(current))) continue;
+      updatedBody = this.updateChecklistInBody(updatedBody, listType, content);
     }
     for (const sectionKey of [
       'implementationPlan',
       'implementationNotes',
       'finalSummary',
     ] as const) {
-      const content = updates[sectionKey];
-      if (content === undefined) continue;
+      if (updates[sectionKey] === undefined) continue;
+      const content = normalizeToLF(updates[sectionKey]);
       if (sectionContent(content) === this.sectionText(body, sectionKey)) continue;
       updatedBody = this.updateStructuredSectionInBody(updatedBody, sectionKey, content);
     }

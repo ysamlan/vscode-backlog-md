@@ -904,3 +904,33 @@ describe('local Codex review follow-ups, round 10', () => {
     expect(fs.readFileSync(filePath, 'utf-8')).toContain('- [ ] #1 First');
   });
 });
+
+describe('local Codex review follow-ups, round 11', () => {
+  it('leaves a CRLF file alone when a multi-line section is saved with its text', async () => {
+    const content = [
+      '---',
+      'id: TASK-1',
+      'title: Crlf',
+      'status: To Do',
+      "updated_date: '2026-01-16T09:00:00Z'",
+      '---',
+      '',
+      '## Description',
+      '',
+      '<!-- SECTION:DESCRIPTION:BEGIN -->',
+      'Line one',
+      'Line two',
+      '<!-- SECTION:DESCRIPTION:END -->',
+      '',
+    ].join('\r\n');
+    const filePath = writeFile('tasks/task-1 - Crlf.md', content);
+    const task = await parser.getTask('TASK-1');
+    await writer.updateTask('TASK-1', { description: task!.description }, parser);
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(content);
+
+    await writer.updateTask('TASK-1', { description: 'Line one\r\nLine 2' }, parser);
+    const written = fs.readFileSync(filePath, 'utf-8');
+    expect(written).toContain('Line one\r\nLine 2\r\n');
+    expect(written).not.toContain('\r\r\n');
+  });
+});
