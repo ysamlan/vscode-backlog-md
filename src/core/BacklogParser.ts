@@ -622,25 +622,29 @@ export class BacklogParser {
         continue;
       }
 
+      // Outside a marked section, a line in a code example is text: no marker or heading in
+      // it counts, as in the writer's section scan
+      const fenced = !inStructuredBlock && !inDescriptionBlock && inFence(line);
+
       // Track structured section markers (PLAN, NOTES, FINAL_SUMMARY)
-      if (/^<!-- SECTION:(?:PLAN|NOTES|FINAL_SUMMARY):BEGIN -->$/.test(trimmedLine)) {
+      if (!fenced && /^<!-- SECTION:(?:PLAN|NOTES|FINAL_SUMMARY):BEGIN -->$/.test(trimmedLine)) {
         inStructuredBlock = true;
         inFence.reset(); // a fence never runs past its marked section
         continue;
       }
-      if (/^<!-- SECTION:(?:PLAN|NOTES|FINAL_SUMMARY):END -->$/.test(trimmedLine)) {
+      if (!fenced && /^<!-- SECTION:(?:PLAN|NOTES|FINAL_SUMMARY):END -->$/.test(trimmedLine)) {
         inStructuredBlock = false;
         inFence.reset(); // a fence never runs past its marked section
         continue;
       }
 
       // Track description section markers
-      if (trimmedLine === '<!-- SECTION:DESCRIPTION:BEGIN -->') {
+      if (!fenced && trimmedLine === '<!-- SECTION:DESCRIPTION:BEGIN -->') {
         inDescriptionBlock = true;
         inFence.reset(); // a fence never runs past its marked section
         continue;
       }
-      if (trimmedLine === '<!-- SECTION:DESCRIPTION:END -->') {
+      if (!fenced && trimmedLine === '<!-- SECTION:DESCRIPTION:END -->') {
         inDescriptionBlock = false;
         inFence.reset(); // a fence never runs past its marked section
         continue;
@@ -657,7 +661,6 @@ export class BacklogParser {
 
       // Parse sections — skip header detection inside structured block markers and code
       // fences (the writer's section scan skips them too)
-      const fenced = inFence(line);
       if (trimmedLine.startsWith('## ') && !inStructuredBlock && !fenced) {
         const sectionName = trimmedLine.substring(3).toLowerCase();
 
@@ -1304,7 +1307,8 @@ export class BacklogParser {
         continue;
       }
 
-      if (trimmedLine.startsWith('## ')) {
+      // A heading is indented at most three spaces, as in the writer (four make a code block)
+      if (/^ {0,3}## /.test(line)) {
         const sectionName = trimmedLine.substring(3).toLowerCase();
         if (sectionName.includes('context')) {
           currentSection = 'context';

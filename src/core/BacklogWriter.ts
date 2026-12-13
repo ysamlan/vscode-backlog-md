@@ -1575,9 +1575,9 @@ export class BacklogWriter {
         // a heading or marker in a code example is text
       } else if (marker?.[2] === 'BEGIN' && hasEndMarker(lines, index, marker[1])) {
         openBlock = marker[1];
-      } else if (line.startsWith('## ')) {
+      } else if (/^ {0,3}## /.test(line)) {
         if (sections.length > 0) sections[sections.length - 1].end = offset;
-        sections.push({ title: line.slice(3).trim(), start: offset, end: body.length });
+        sections.push({ title: line.trim().slice(3).trim(), start: offset, end: body.length });
       }
       offset += line.length + 1;
     }
@@ -2177,6 +2177,16 @@ export class BacklogWriter {
       status: options?.status || 'proposed',
     };
 
+    // Upstream refuses a section marker line in new text as it does on update
+    for (const [name, text] of [
+      ['Context', options?.context],
+      ['Decision', options?.decision],
+      ['Consequences', options?.consequences],
+      ['Alternatives', options?.alternatives],
+    ] as const) {
+      BacklogWriter.assertNoDecisionMarkerLines(text && normalizeToLF(text), name);
+    }
+
     // As upstream's serializeDecision (v1.56+): each body between section markers
     let body = '';
     for (const [title, text] of [
@@ -2362,11 +2372,15 @@ export class BacklogWriter {
 
     // Update sections in body
     let updatedBody = body;
+    // As upstream's serializeDecision, a body equal to the one read back is not an edit: the
+    // stored markdown stays as written (the parser trims it) and updated_date is kept
+    const changedOnly = (value: string | undefined, current: string | undefined) =>
+      value === undefined || value === (current ?? '') ? undefined : value;
     const sections: Record<string, string | undefined> = {
-      Context: updates.context,
-      Decision: updates.decision,
-      Consequences: updates.consequences,
-      Alternatives: updates.alternatives,
+      Context: changedOnly(updates.context, dec.context),
+      Decision: changedOnly(updates.decision, dec.decision),
+      Consequences: changedOnly(updates.consequences, dec.consequences),
+      Alternatives: changedOnly(updates.alternatives, dec.alternatives),
     };
 
     // As upstream's updateDecisionSections: a marked body (v1.56+) is replaced between its

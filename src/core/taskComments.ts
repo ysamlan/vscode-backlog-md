@@ -58,21 +58,28 @@ export interface FenceTracker {
  * the character that opened it, at least as many times, with nothing after it.
  */
 export function createFenceTracker(): FenceTracker {
-  let fence: { character: string; minLength: number } | undefined;
+  // container: the content column of the list item the fence opened in; the fence ends with it
+  let fence: { character: string; minLength: number; container: number } | undefined;
   const containers: number[] = [];
   const withinContainer = (indent: number) =>
     indent <= 3 || containers.some((base) => indent - base >= 0 && indent - base <= 3);
 
-  const track = ((line: string) => {
+  const track = ((rawLine: string) => {
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
     if (fence) {
       const indent = leadingSpaces(line);
-      if (withinContainer(indent)) {
-        const rest = line.slice(indent);
-        let run = 0;
-        while (rest.charAt(run) === fence.character) run += 1;
-        if (run >= fence.minLength && /^[\t ]*$/.test(rest.slice(run))) fence = undefined;
+      const itemEnded = fence.container > 0 && line.trim() !== '' && indent < fence.container;
+      if (!itemEnded) {
+        if (withinContainer(indent)) {
+          const rest = line.slice(indent);
+          let run = 0;
+          while (rest.charAt(run) === fence.character) run += 1;
+          if (run >= fence.minLength && /^[\t ]*$/.test(rest.slice(run))) fence = undefined;
+        }
+        return true; // inside the fence, or its closing line
       }
-      return true;
+      // The list item holding the fence has ended, and the fence with it: read this line afresh
+      fence = undefined;
     }
     if (line.trim() === '') return false;
     const indent = leadingSpaces(line);
@@ -81,9 +88,11 @@ export function createFenceTracker(): FenceTracker {
     if (item) {
       const column = item[0].length;
       containers.push(column);
-      fence = fenceOpener(line.slice(column));
+      const opener = fenceOpener(line.slice(column));
+      fence = opener && { ...opener, container: column };
     } else if (withinContainer(indent)) {
-      fence = fenceOpener(line.slice(indent));
+      const opener = fenceOpener(line.slice(indent));
+      fence = opener && { ...opener, container: containers[containers.length - 1] ?? 0 };
     }
     return fence !== undefined;
   }) as FenceTracker;
