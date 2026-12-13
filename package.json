@@ -259,6 +259,6 @@
     "marked": "^18",
     "mermaid": "^11.17.2",
     "svelte": "^5.60.2",
-    "tiny-markdown-editor": "^0.2.35"
+    "tiny-markdown-editor": "0.2.28"
   }
 }

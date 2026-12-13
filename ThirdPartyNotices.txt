@@ -2222,7 +2222,7 @@ SOFTWARE.
 
 The following npm package may be included in this product:
 
- - tiny-markdown-editor@0.2.35
+ - tiny-markdown-editor@0.2.28
 
 This package contains the following license:
 

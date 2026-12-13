@@ -688,6 +688,49 @@ test.describe('Task Detail', () => {
       expect(rawContent).not.toContain('- [ ] ');
     });
 
+    test('clicking inside a checklist marker places the caret without toggling it', async ({
+      page,
+    }) => {
+      // Regression guard: tiny-markdown-editor 0.2.35 added click-to-toggle on
+      // `[ ]` markers, which (without matching styling) silently flipped
+      // checkboxes and triggered a save when users just positioned the caret.
+      await page.locator('[data-testid="edit-description-btn"]').click();
+      const tinyMDE = page.locator('.TinyMDE');
+      await expect(tinyMDE).toBeVisible();
+      await tinyMDE.click();
+
+      await selectAllInTinyMDE(page);
+      await page.keyboard.type('- [ ] keep me unchecked');
+
+      // Click on the space character between the brackets (offset 3 of "- [ ] ...").
+      const point = await page.evaluate(() => {
+        const line = document.querySelector('.TinyMDE > div') as HTMLElement;
+        const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+        let remaining = 3;
+        let node = walker.nextNode() as Text | null;
+        while (node && remaining >= node.length) {
+          remaining -= node.length;
+          node = walker.nextNode() as Text | null;
+        }
+        if (!node) return null;
+        const range = document.createRange();
+        range.setStart(node, remaining);
+        range.setEnd(node, remaining + 1);
+        const rect = range.getBoundingClientRect();
+        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      });
+      expect(point).not.toBeNull();
+      await page.mouse.click(point!.x, point!.y);
+      await page.waitForTimeout(50);
+
+      const rawContent = await page.evaluate(() => {
+        const editorEl = document.querySelector('.TinyMDE') as HTMLElement;
+        const lines = editorEl?.querySelectorAll(':scope > div');
+        return Array.from(lines || []).map((l) => l.textContent);
+      });
+      expect(rawContent).toContain('- [ ] keep me unchecked');
+    });
+
     test('regular bullet list continuation still works', async ({ page }) => {
       await page.locator('[data-testid="edit-description-btn"]').click();
       const tinyMDE = page.locator('.TinyMDE');

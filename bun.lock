@@ -11,7 +11,7 @@
         "marked": "^18",
         "mermaid": "^11.17.2",
         "svelte": "^5.60.2",
-        "tiny-markdown-editor": "^0.2.35",
+        "tiny-markdown-editor": "0.2.28",
       },
       "devDependencies": {
         "@eslint/js": "^10.0.1",
@@ -1917,7 +1917,7 @@
 
     "timed-out": ["timed-out@4.0.1", "", {}, "sha512-G7r3AhovYtr5YKOWQkta8RKAPb+J9IsO4uVmzjl8AZwfhs8UcUwTiD6gcJYSgOtzyjvQKrKYn41syHbUWMkafA=="],
 
-    "tiny-markdown-editor": ["tiny-markdown-editor@0.2.35", "", { "dependencies": { "core-js": "^3.42.0" } }, "sha512-H2IJYBl9gfElF9ovYOr3SVRMtjWmE3OAMm7IjgARnZ4tJq8xDCOv6TIomc7+Op5izEzRT/HVi16wpqxnXXHldw=="],
+    "tiny-markdown-editor": ["tiny-markdown-editor@0.2.28", "", { "dependencies": { "core-js": "^3.42.0" } }, "sha512-nfwDL4thukEMi9rA/SLMQ69YnF0MgWrqeUjBk8covunbpZFbPYjCdh9ApzpWMBpa3jIiDpepNA+P463Myric1w=="],
 
     "tinybench": ["tinybench@6.2.5", "", {}, "sha512-b/8GRMdnY4cqkfCLyaFpTGIv1qwfi3oT0mWaepwT++6Z/ZrYehNfZZ2JDKVLKGhNoEkS3IIB1ELtCT0XS5DtOA=="],
 
