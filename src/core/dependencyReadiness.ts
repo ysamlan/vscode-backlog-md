@@ -23,18 +23,24 @@ export type DependencyLookup = (
 /**
  * Index board and archived records by canonical ID, so `task-1`, `TASK-001` and a bare `1`
  * (which takes the holder's prefix) all find the same record. Board records win when a board
- * and an archived record claim the same ID.
+ * and an archived record claim the same ID. An ID that several archived records claim, with
+ * no board record, is ambiguous and resolves to nothing (unresolved, as upstream), rather
+ * than to whichever folder was read last.
  */
 export function createDependencyLookup(
   activeTasks: readonly Task[],
   archivedTasks: readonly Task[]
 ): DependencyLookup {
-  const byId = new Map<string, Task>();
-  for (const task of [...archivedTasks, ...activeTasks]) {
+  const byId = new Map<string, Task | null>();
+  for (const task of archivedTasks) {
+    const key = canonicalTaskId(task.id);
+    byId.set(key, byId.has(key) ? null : task);
+  }
+  for (const task of activeTasks) {
     byId.set(canonicalTaskId(task.id), task);
   }
   return (dependencyId, holderId) =>
-    byId.get(canonicalTaskId(dependencyId, taskIdPrefix(holderId) ?? 'TASK'));
+    byId.get(canonicalTaskId(dependencyId, taskIdPrefix(holderId) ?? 'TASK')) ?? undefined;
 }
 
 /**

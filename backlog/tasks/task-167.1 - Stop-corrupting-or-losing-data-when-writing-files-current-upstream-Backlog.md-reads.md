@@ -7,7 +7,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-13T00:48:00Z'
-updated_date: '2026-12-13T02:53:00Z'
+updated_date: '2026-12-13T02:59:00Z'
 labels: []
 dependencies: []
 references:
@@ -70,6 +70,7 @@ The upstream review that found these is summarized in the parent task. Compare a
 - [x] #18 Second Codex round: frontmatter IDs are read as YAML (comments allowed); a dependent body starting with a --- rule survives rewrites; valid YAML is not reinterpreted by @-preprocessing; draft IDs are allocated after async work and never replace a file; IDs compare as strings (no number coercion) and a bare number takes the other ID's prefix for parents and dependencies, but not for free-text references
 - [x] #19 Finished or archived tasks are never shown as blocked; the Create Task panel never deletes a draft that was archived; archived drafts and completed/ tasks are linkable in the Markdown editor
 - [x] #20 Third Codex round: bare dependency and parent IDs resolve in the holder's namespace; vacated-link cleanup recomputes from each file's current contents and leaves structured and unrelated entries as written; a numeric self-dependency is removed on demote; promote refuses unparseable drafts before moving; restore and delete refuse an ID that two archived files claim; with no statuses configured, Done is final (upstream defaults)
+- [x] #21 Fourth Codex round: restore/delete refuse an ID that any other file claims (same folder, other archive folder, or the board); demote/delete check dependent files are writable before moving anything; scalar link values are cleaned like lists; invalid-YAML recovery quotes only bare @ tokens; a dependency two archived records claim is unresolved; getTask finds a task by any spelling of its ID
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -104,6 +105,8 @@ Local Codex review follow-ups: fixed 8 of its 9 findings (see the added ACs). De
 Second local Codex review: 9 findings, all fixed except one part of the precision finding. Canonical ID comparison now strips leading zeros as strings, but the allocator still increments with Number. A task number above 2^53 is not a realistic backlog, so that part was declined. The readiness lookup is now one shared createDependencyLookup used by both providers.
 
 Third local Codex review: 7 findings, all addressed. For duplicate archived IDs (one in completed/ and one in archive/tasks/), restore and delete now refuse and point to upstream's doctor --fix; carrying the selected file's identity through the UI was left out of scope. Checks: unit 986, Playwright 288, CDP 12, lint, typecheck and format all pass.
+
+Fourth local Codex review: 6 findings, all fixed. The writability preflight (fs.accessSync W_OK) narrows the partial-demote window but does not remove it entirely; a write can still fail mid-cleanup, for example when the disk is full. A full transactional rollback was judged out of proportion for this change. Checks: unit 992, Playwright 288, CDP 12, lint, typecheck and format all pass.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

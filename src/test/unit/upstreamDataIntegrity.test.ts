@@ -407,6 +407,16 @@ describe('dependency readiness (AC #9)', () => {
     expect(resolveDependencyBlockers(archived, lookup, statuses).unsatisfied).toEqual([]);
   });
 
+  it('treats a dependency that two archived records claim with different statuses as unresolved', () => {
+    const lookup = createDependencyLookup(
+      [],
+      [task('TASK-3', 'Done'), { ...task('TASK-003', 'To Do') }]
+    );
+    const holder = { ...task('TASK-9', 'To Do'), dependencies: ['TASK-3'] };
+
+    expect(resolveDependencyBlockers(holder, lookup, statuses).missing).toEqual(['TASK-3']);
+  });
+
   it('looks dependencies up by canonical ID, giving bare numbers the holder prefix', () => {
     const lookup = createDependencyLookup(
       [task('BUG-7', 'Done')],
@@ -690,6 +700,78 @@ describe('Codex review follow-ups', () => {
     await expect(writer.deleteTask('TASK-3', parser)).rejects.toThrow(/more than one/i);
     await expect(writer.restoreArchivedTask('TASK-3', parser)).rejects.toThrow(/more than one/i);
     expect(fs.existsSync(legacy) && fs.existsSync(archived)).toBe(true);
+  });
+
+  it('refuses to delete an ID claimed by another file, even in the same folder or on the board', async () => {
+    const first = writeTask('archive/tasks', 'TASK-1');
+    const second = writeRecord('archive/tasks/task-1 - Copy.md', {
+      id: 'TASK-1',
+      title: 'Copy',
+      status: 'Done',
+      assignee: [],
+      dependencies: [],
+    });
+    await expect(writer.deleteTask('TASK-1', parser)).rejects.toThrow(/more than one/i);
+    expect(fs.existsSync(first) && fs.existsSync(second)).toBe(true);
+
+    writeTask('archive/tasks', 'TASK-2');
+    writeTask('tasks', 'TASK-002');
+    await expect(writer.deleteTask('TASK-2', parser)).rejects.toThrow(/more than one/i);
+  });
+
+  // Root ignores file permissions, so the read-only file would still be writable
+  it.skipIf(process.getuid?.() === 0)(
+    'refuses to demote, without moving anything, when a dependent file is not writable',
+    async () => {
+      const target = writeTask('tasks', 'TASK-5');
+      const dependent = writeTask('tasks', 'TASK-9', { dependencies: ['TASK-5'] });
+      fs.chmodSync(dependent, 0o444);
+      try {
+        await expect(writer.demoteTask('TASK-5', parser)).rejects.toThrow(/TASK-9/);
+        expect(fs.existsSync(target)).toBe(true);
+      } finally {
+        fs.chmodSync(dependent, 0o644);
+      }
+    }
+  );
+
+  it('removes a scalar (non-list) link to the vacated ID', async () => {
+    writeTask('archive/tasks', 'TASK-2');
+    const dependent = path.join(backlog, 'tasks/task-9 - Title.md');
+    fs.writeFileSync(
+      dependent,
+      '---\nid: TASK-9\ntitle: T\nstatus: To Do\nassignee: []\ndependencies: TASK-2\nreferences: task-2\n---\n\nBody\n',
+      'utf-8'
+    );
+
+    await writer.deleteTask('TASK-2', parser);
+
+    const fm = readFrontmatter(dependent);
+    expect(fm.dependencies).toEqual([]);
+    expect(fm.references ?? []).toEqual([]);
+  });
+
+  it('quotes only the bare @ values when recovering invalid frontmatter', async () => {
+    writeTask('tasks', 'TASK-5');
+    const dependent = path.join(backlog, 'tasks/task-9 - Title.md');
+    fs.writeFileSync(
+      dependent,
+      '---\nid: TASK-9\ntitle: T\nstatus: To Do\nreporter: @alice\nassignee: ["last,first", @bob]\ndependencies:\n  - TASK-5\n---\n\nBody\n',
+      'utf-8'
+    );
+
+    await writer.demoteTask('TASK-5', parser);
+
+    const fm = readFrontmatter(dependent);
+    expect(fm.reporter).toBe('@alice');
+    expect(fm.assignee).toEqual(['last,first', '@bob']);
+  });
+
+  it('finds a task by any spelling of its ID', async () => {
+    writeTask('tasks', 'TASK-7');
+
+    expect((await parser.getTask('task-007'))?.id).toBe('TASK-7');
+    expect((await parser.getTask('7'))?.id).toBe('TASK-7');
   });
 
   it('removes bare numeric dependencies on a vacated ID but keeps bare free-text references', async () => {

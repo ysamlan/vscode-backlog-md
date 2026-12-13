@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as yaml from 'js-yaml';
 import {
+  canonicalTaskId,
   Task,
   TaskStatus,
   TaskPriority,
@@ -57,7 +58,7 @@ interface RawMilestoneFrontmatter {
  * so bare values like `reporter: @alice` cause parse errors.
  * Matches upstream Backlog.md behavior (src/markdown/parser.ts).
  */
-export function preprocessFrontmatter(raw: string): string {
+function preprocessFrontmatter(raw: string): string {
   return raw
     .split(/\r?\n/)
     .map((line) => {
@@ -309,9 +310,20 @@ export class BacklogParser {
    * Get a single task by ID, searching tasks/, then drafts/, then the archived folders
    */
   async getTask(taskId: string): Promise<Task | undefined> {
-    for (const folder of ['tasks', 'drafts', ...ARCHIVED_TASK_FOLDERS]) {
+    const folders = ['tasks', 'drafts', ...ARCHIVED_TASK_FOLDERS];
+    for (const folder of folders) {
       const tasks = await this.getTasksFromFolder(folder);
       const found = tasks.find((t) => t.id === taskId);
+      if (found) return found;
+    }
+    // Then any spelling of the ID (`task-007`, or a bare `7` with the configured prefix), as
+    // dependencies and links may be written that way
+    const prefix = this.cachedConfig?.task_prefix ?? 'TASK';
+    const wanted = canonicalTaskId(taskId, prefix);
+    for (const folder of folders) {
+      const found = (await this.getTasksFromFolder(folder)).find(
+        (t) => canonicalTaskId(t.id) === wanted
+      );
       if (found) return found;
     }
     return undefined;

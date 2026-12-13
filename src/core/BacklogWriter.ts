@@ -12,7 +12,7 @@ import {
   taskIdsEqual,
   TaskStatus,
 } from './types';
-import { ARCHIVED_TASK_FOLDERS, BacklogParser, preprocessFrontmatter } from './BacklogParser';
+import { ARCHIVED_TASK_FOLDERS, BacklogParser } from './BacklogParser';
 
 /**
  * Compute an MD5 hash of file content for conflict detection
@@ -105,20 +105,40 @@ function isReferenceTo(value: string, taskId: string): boolean {
 function removeLinksTo(frontmatter: FrontmatterData, taskId: string, holderId: string): boolean {
   let changed = false;
   const strip = (field: 'dependencies' | 'references', matches: (value: string) => boolean) => {
-    const values = frontmatter[field];
-    if (!Array.isArray(values)) return;
+    const raw = frontmatter[field];
+    // The parser reads a scalar (`dependencies: TASK-2`) as a one-item list; so does this
+    const isScalar = typeof raw === 'string' || typeof raw === 'number';
+    if (!Array.isArray(raw) && !isScalar) return;
+    const values: unknown[] = isScalar ? [raw] : (raw as unknown[]);
     const kept = values.filter(
       (value) =>
         !(typeof value === 'string' || typeof value === 'number') || !matches(String(value))
     );
     if (kept.length !== values.length) {
-      frontmatter[field] = kept;
+      // Raw YAML may hold non-string entries; they are written back exactly as read
+      frontmatter[field] = kept as string[];
       changed = true;
     }
   };
   strip('dependencies', (value) => isLinkTo(value, taskId, holderId));
   strip('references', (value) => isReferenceTo(value, taskId));
   return changed;
+}
+
+/**
+ * Quote the bare `@name` values in `assignee`/`reporter` lines (`reporter: @alice` is not
+ * valid YAML, but the parser accepts it). Only those tokens change; quoted values, other
+ * list entries and comments stay exactly as written.
+ */
+function quoteBareAtValues(yamlText: string): string {
+  return yamlText
+    .split('\n')
+    .map((line) => {
+      const match = line.match(/^(\s*(?:assignee|reporter):\s*|\s*-\s+)(.*)$/);
+      if (!match) return line;
+      return match[1] + match[2].replace(/(^|[[,]\s*)(@[^\s,\]#'"]+)/g, '$1"$2"');
+    })
+    .join('\n');
 }
 
 function defaultAssignees(value: unknown): string[] {
@@ -443,13 +463,21 @@ export class BacklogWriter {
    * clear which file is meant. Upstream's `backlog doctor --fix` renumbers duplicates.
    */
   private async assertSingleArchivedRecord(task: Task, parser: BacklogParser): Promise<void> {
-    const claims = (await parser.getArchivedTasks()).filter((other) =>
-      taskIdsEqual(other.id, task.id)
+    // Scan the files themselves: the parser keeps one record per ID in each folder
+    const backlogPath = parser.getBacklogPath();
+    const files = this.listMarkdownFiles(
+      ['tasks', 'drafts', ...ARCHIVED_TASK_FOLDERS].map((folder) => path.join(backlogPath, folder))
     );
+    const claims = files.filter((filePath) => {
+      const id =
+        this.readFrontmatterId(filePath) ??
+        path.basename(filePath).match(/^([a-z]+-\d+(?:\.\d+)*)/i)?.[1];
+      return id !== undefined && taskIdsEqual(id, task.id);
+    });
     if (claims.length > 1) {
-      const files = claims.map((other) => path.relative(parser.getBacklogPath(), other.filePath));
+      const names = claims.map((filePath) => path.relative(backlogPath, filePath));
       throw new Error(
-        `More than one archived file claims ${task.id} (${files.join(', ')}). Rename or renumber one (upstream: backlog doctor --fix) and try again.`
+        `More than one file claims ${task.id} (${names.join(', ')}). Rename or renumber one (upstream: backlog doctor --fix) and try again.`
       );
     }
   }
@@ -631,7 +659,15 @@ export class BacklogWriter {
     return corpus.filter((record) => {
       if (record.filePath === vacated.filePath || !fs.existsSync(record.filePath)) return false;
       const { frontmatter } = this.readFrontmatterForRewrite(record);
-      return removeLinksTo(frontmatter, vacated.id, record.id);
+      if (!removeLinksTo(frontmatter, vacated.id, record.id)) return false;
+      try {
+        fs.accessSync(record.filePath, fs.constants.W_OK);
+      } catch {
+        throw new Error(
+          `Cannot remove links to ${vacated.id}: ${record.id} (${path.basename(record.filePath)}) is not writable.`
+        );
+      }
+      return true;
     });
   }
 
@@ -1444,7 +1480,7 @@ export class BacklogWriter {
 
     // Read valid YAML as is. Only when it fails, quote bare @-values the way the parser
     // does (`reporter: @alice` is not valid YAML), so files the parser reads can be rewritten.
-    for (const source of [frontmatterYaml, preprocessFrontmatter(frontmatterYaml)]) {
+    for (const source of [frontmatterYaml, quoteBareAtValues(frontmatterYaml)]) {
       try {
         // Use JSON_SCHEMA to prevent date strings from being parsed as Date objects
         const frontmatter =
