@@ -10,6 +10,17 @@ export type TaskStatus = string;
 export const DEFAULT_STATUSES: readonly string[] = ['To Do', 'In Progress', 'Done'];
 
 /**
+ * A config.yml list entry as text, as upstream reads every entry: 100, true or an unquoted date
+ * (which js-yaml reads as a Date) is text too. Anything else (null, a map) is ''.
+ */
+export function configText(entry: unknown): string {
+  if (typeof entry === 'string') return entry;
+  if (typeof entry === 'number' || typeof entry === 'boolean') return String(entry);
+  if (entry instanceof Date && !isNaN(entry.getTime())) return entry.toISOString().slice(0, 10);
+  return '';
+}
+
+/**
  * The configured statuses, trimmed, or upstream's defaults when config.yml configures none
  * (upstream's buildKanbanStatusGroups trims them too).
  */
@@ -17,16 +28,7 @@ export function effectiveStatuses(
   statuses: readonly unknown[] | undefined | null
 ): readonly string[] {
   const configured = Array.isArray(statuses)
-    ? statuses
-        // Upstream reads every list entry as text: 100, true or an unquoted date is a status too
-        .map((s) =>
-          typeof s === 'string' || typeof s === 'number' || typeof s === 'boolean'
-            ? String(s).trim()
-            : s instanceof Date && !isNaN(s.getTime())
-              ? s.toISOString().slice(0, 10)
-              : ''
-        )
-        .filter(Boolean)
+    ? statuses.map((s) => configText(s).trim()).filter(Boolean)
     : [];
   if (configured.length === 0) return DEFAULT_STATUSES;
   // A status listed twice (in any letter case) keeps its last place, so the final status stays

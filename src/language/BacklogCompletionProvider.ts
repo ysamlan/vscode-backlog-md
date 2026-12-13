@@ -163,8 +163,9 @@ function scalarValueRange(
   if (colon === -1) return undefined;
   const rest = text.slice(colon + 1);
   const start = colon + 1 + (rest.length - rest.trimStart().length);
-  // A YAML anchor, alias or tag (&level, *level, !tag) is not a value to replace
-  if (/[&*!]/.test(text[start] ?? '')) return position.character >= start ? 'unsafe' : undefined;
+  // A YAML anchor, alias or tag (&level, *level, !tag) is not a value to replace, and a
+  // block scalar (| or >) continues on the lines below
+  if (/[&*!|>]/.test(text[start] ?? '')) return position.character >= start ? 'unsafe' : undefined;
   const quote = text[start] === "'" || text[start] === '"' ? text[start] : '';
   let end = -1;
   if (quote) {

@@ -121,6 +121,10 @@ describe('statuses config does not list', () => {
     expect(effectiveStatuses(['  '])).toEqual(['To Do', 'In Progress', 'Done']);
     expect(effectiveStatuses(['Open', ' Open ', 'Released'])).toEqual(['Open', 'Released']);
     expect(effectiveStatuses(['Open', 100])).toEqual(['Open', '100']);
+    expect(getPriorityOptions([new Date('2026-01-01T00:00:00Z'), 'Later'])).toEqual([
+      { label: '2026-01-01', value: '2026-01-01' },
+      { label: 'Later', value: 'later' },
+    ]);
     expect(effectiveStatuses(['Open', true])).toEqual(['Open', 'true']);
     expect(effectiveStatuses(['Open', new Date('2026-01-01T00:00:00Z')])).toEqual([
       'Open',
@@ -199,6 +203,24 @@ describe('parser and writer with configured priorities and statuses', () => {
     writeTask(2, ['status: ● Open']);
     expect((await parse(1)).task.status).toBe('● Released');
     expect((await parse(2)).task.status).toBe('Open');
+  });
+
+  it('re-reads tasks parsed before config.yml was first loaded', async () => {
+    writeConfig(['project_name: Test', "statuses: [Open, '● Released']"]);
+    writeTask(1, ["status: '● Released'"]);
+    const parser = new BacklogParser(backlog);
+    await parser.getTasks(); // no config loaded yet
+    await parser.getConfig();
+    const tasks = await parser.getTasks();
+    expect(tasks.find((t) => t.id === 'TASK-1')!.status).toBe('● Released');
+  });
+
+  it('keeps a priority or status of 0', async () => {
+    writeConfig(['project_name: Test', 'statuses: [Open, 0]', 'priorities: [0, 1]']);
+    writeTask(1, ['status: 0', 'priority: 0']);
+    const { task } = await parse(1);
+    expect(task.status).toBe('0');
+    expect(task.priority).toBe('0');
   });
 
   it('re-reads task statuses when config.yml is emptied', async () => {

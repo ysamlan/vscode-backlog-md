@@ -157,6 +157,14 @@ describe('BacklogCompletionProvider', () => {
         mockContext
       );
       expect(anchored?.items ?? []).toHaveLength(0);
+      // Nor on a block scalar header
+      const block = await provider.provideCompletionItems(
+        createMockTextDocument('---\npriority: >-\n  very high\n---\n') as never,
+        new Position(1, 12),
+        mockToken,
+        mockContext
+      );
+      expect(block?.items ?? []).toHaveLength(0);
     });
 
     it('keeps a comment that directly follows an empty value', async () => {

@@ -1,3 +1,4 @@
+import { configText } from './types';
 /**
  * Task priorities, as upstream Backlog.md v1.57.4 (`src/utils/priority-config.ts`): config.yml
  * `priorities` lists them highest first, in any words; a task stores the lowercased value.
@@ -34,9 +35,7 @@ export function getPriorityOptions(configured?: unknown): PriorityOption[] {
   const options: PriorityOption[] = [];
   const seen = new Set<string>();
   for (const entry of Array.isArray(configured) ? configured : []) {
-    const label = String(entry ?? '')
-      .trim()
-      .replace(/\s+/g, ' ');
+    const label = configText(entry).trim().replace(/\s+/g, ' ');
     const value = normalizePriorityValue(label);
     if (!value || seen.has(value)) continue;
     seen.add(value);

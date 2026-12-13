@@ -422,8 +422,9 @@ export class BacklogParser {
       const raw = yaml.load(content) as Record<string, unknown> | null;
       // An empty config is a config too: the defaults apply, and tasks are re-read under them
       const config = raw ? this.normalizeConfigKeys(raw) : {};
-      // Parsed tasks take their status spelling from config, so a changed config re-parses them
-      if (this.cachedConfig) this.taskCache.clear();
+      // Parsed tasks take their status spelling from config, so loading it (first time too, as
+      // tasks may have been parsed before it) re-parses them
+      this.taskCache.clear();
       this.cachedConfig = config;
       this.cachedConfigMtime = mtime;
       return config;
@@ -726,10 +727,11 @@ export class BacklogParser {
     if (fm.title) {
       task.title = String(fm.title);
     }
-    if (fm.status) {
+    // 0 or false can be a configured status or priority: only a missing value is skipped
+    if (fm.status !== undefined && fm.status !== null && String(fm.status).trim() !== '') {
       task.status = this.parseStatus(String(fm.status));
     }
-    if (fm.priority) {
+    if (fm.priority !== undefined && fm.priority !== null) {
       task.priority = normalizePriorityValue(fm.priority);
     }
     if (fm.milestone) {
