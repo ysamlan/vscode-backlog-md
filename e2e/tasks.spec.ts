@@ -4,7 +4,7 @@
  * Tests the Tasks Svelte component including Kanban board, List view,
  * and drag-drop functionality.
  */
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import {
   installVsCodeMock,
   postMessageToWebview,
@@ -818,6 +818,86 @@ test.describe('Tasks View', () => {
       const messages = await getPostedMessages(page);
       expect(messages.some((message) => message.type === 'reorderTasks')).toBe(false);
       expect(messages.some((message) => message.type === 'updateTaskStatus')).toBe(false);
+    });
+  });
+
+  test.describe('Kanban Done Column Ordering', () => {
+    const doneTask = (id: string, extra: Partial<Task>): Task => ({
+      id,
+      title: `Done ${id}`,
+      status: 'Done',
+      labels: [],
+      assignee: [],
+      dependencies: [],
+      acceptanceCriteria: [],
+      definitionOfDone: [],
+      filePath: `/test/tasks/${id.toLowerCase()}.md`,
+      ...extra,
+    });
+
+    async function showDoneTasks(page: Page, tasks: Task[]) {
+      await postMessageToWebview(page, { type: 'tasksUpdated', tasks });
+      await page.waitForTimeout(100);
+    }
+
+    function doneColumnIds(page: Page) {
+      return page
+        .locator('[data-testid="column-Done"] .task-card')
+        .evaluateAll((cards) => cards.map((card) => (card as HTMLElement).dataset.taskId));
+    }
+
+    test.beforeEach(async ({ page }) => {
+      await installVsCodeMock(page);
+      await page.goto('/tasks.html');
+      await page.waitForTimeout(100);
+      await postMessageToWebview(page, { type: 'viewModeChanged', viewMode: 'kanban' });
+      await postMessageToWebview(page, {
+        type: 'statusesUpdated',
+        statuses: ['To Do', 'In Progress', 'Done'],
+      });
+      await postMessageToWebview(page, { type: 'milestonesUpdated', milestones: [] });
+    });
+
+    test('orders by ordinal first, then most recently changed (created date when never edited)', async ({
+      page,
+    }) => {
+      await showDoneTasks(page, [
+        doneTask('TASK-1', { updatedAt: '2026-03-01T00:00:00Z' }),
+        doneTask('TASK-2', { createdAt: '2026-04-01T00:00:00Z' }),
+        doneTask('TASK-3', { ordinal: 1000, updatedAt: '2026-01-01T00:00:00Z' }),
+      ]);
+      expect(await doneColumnIds(page)).toEqual(['TASK-3', 'TASK-2', 'TASK-1']);
+    });
+
+    test('a drag within the Done column sends new ordinals and the new order sticks', async ({
+      page,
+    }) => {
+      const tasks = [
+        doneTask('TASK-1', { ordinal: 1000, updatedAt: '2026-03-01T00:00:00Z' }),
+        doneTask('TASK-2', { ordinal: 2000, updatedAt: '2026-01-01T00:00:00Z' }),
+      ];
+      await showDoneTasks(page, tasks);
+      expect(await doneColumnIds(page)).toEqual(['TASK-1', 'TASK-2']);
+      await clearPostedMessages(page);
+
+      const source = page.locator('[data-testid="task-TASK-2"]');
+      const target = page.locator('[data-testid="task-TASK-1"]');
+      await source.dragTo(target, { targetPosition: { x: 10, y: 2 } });
+      await page.waitForTimeout(100);
+
+      const message = await getLastPostedMessage(page);
+      expect(message?.type).toBe('reorderTasks');
+      const updates = message!.updates as Array<{ taskId: string; ordinal: number }>;
+      const ordinals = new Map(tasks.map((t) => [t.id, t.ordinal!]));
+      for (const update of updates) ordinals.set(update.taskId, update.ordinal);
+      expect(ordinals.get('TASK-2')!).toBeLessThan(ordinals.get('TASK-1')!);
+
+      // The extension keeps updated_date on an ordinal-only reorder; the refreshed order holds
+      await showDoneTasks(
+        page,
+        tasks.map((t) => ({ ...t, ordinal: ordinals.get(t.id) }))
+      );
+      expect(await doneColumnIds(page)).toEqual(['TASK-2', 'TASK-1']);
     });
   });
 

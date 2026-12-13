@@ -746,8 +746,7 @@ export class BacklogWriter {
     task: Task,
     updates: Partial<Task>,
     parser: BacklogParser,
-    expectedHash?: string,
-    transformBody?: (body: string) => string
+    expectedHash?: string
   ): Promise<void> {
     const { rawContent, frontmatter, body, hasCRLF } = this.readFrontmatterForRewrite(task);
 
@@ -848,9 +847,6 @@ export class BacklogWriter {
         updates.finalSummary
       );
     }
-    if (transformBody) {
-      updatedBody = transformBody(updatedBody);
-    }
 
     // As upstream (v1.48+), updated_date marks real edits: a reorder that only moves the
     // ordinal, or an edit that changes nothing, keeps the stored value (or its absence).
@@ -877,7 +873,10 @@ export class BacklogWriter {
     const canonical = this.canonicalFrontmatter(frontmatter, 'task');
     const owned = BacklogWriter.FORMAT.task.order
       .filter((key) => key !== 'ordinal' && key !== 'updated_date')
-      .map((key) => [key, canonical[key]]);
+      .map((key) => [
+        key,
+        canonical[key] ?? (BacklogWriter.TASK_LIST_FIELDS.has(key) ? [] : undefined),
+      ]);
     return JSON.stringify([owned, body]);
   }
 
@@ -1430,6 +1429,10 @@ export class BacklogWriter {
   ): Promise<void> {
     const task = await this.getEditableTask(taskId, parser);
 
+    const rawContent = fs.readFileSync(task.filePath, 'utf-8');
+    const hasCRLF = detectCRLF(rawContent);
+    const content = normalizeToLF(rawContent);
+
     // Find and toggle the specific checklist item by its #id.
     // This is in the markdown body, not YAML, so regex is appropriate here.
     const regex = new RegExp(`^(- \\[)([ xX])(\\]\\s*#${itemId}\\s+.*)$`, 'gm');
@@ -1438,13 +1441,50 @@ export class BacklogWriter {
 
     // Scope the replace to the targeted section so that, e.g., toggling Acceptance
     // Criteria #1 never flips Definition of Done #1 (both lists number from #1).
-    // Written through the normal update path, so the change sets updated_date.
-    await this.writeTaskUpdates(task, {}, parser, undefined, (body) => {
-      const range = this.findChecklistSectionRange(body, listType);
-      if (!range) return body.replace(regex, toggle);
-      const section = body.slice(range.start, range.end);
-      return body.slice(0, range.start) + section.replace(regex, toggle) + body.slice(range.end);
-    });
+    const range = this.findChecklistSectionRange(content, listType);
+    const toggled = range
+      ? content.slice(0, range.start) +
+        content.slice(range.start, range.end).replace(regex, toggle) +
+        content.slice(range.end)
+      : content.replace(regex, toggle);
+    if (toggled === content) return;
+
+    // Only the checkbox and the timestamps change: the rest of the file stays as written
+    fs.writeFileSync(
+      task.filePath,
+      restoreLineEndings(this.stampUpdatedDate(toggled), hasCRLF),
+      'utf-8'
+    );
+    parser.invalidateTaskCache(task.filePath);
+  }
+
+  /**
+   * Set `updated_date` to now (and rewrite a legacy `created_date` as UTC) by editing just
+   * those frontmatter lines, like upstream's upsertTaskUpdatedDate does for a raw save. Other
+   * YAML, including comments and values the serializer would rewrite, is kept as written.
+   */
+  private stampUpdatedDate(content: string): string {
+    const header = content.match(/^---\n([\s\S]*?\n)?---(?:\n|$)/);
+    if (!header) return content;
+    let fields = header[1] ?? '';
+    const created = fields.match(/^created_date:[ \t]*(.*)$/m);
+    if (created) {
+      const written = created[1].trim().replace(/^(['"])(.*)\1$/, '$2');
+      const normalized = normalizeStoredTimestamp(written);
+      if (normalized !== written) {
+        fields = fields.replace(created[0], `created_date: '${normalized}'`);
+      }
+    }
+    const stamp = `updated_date: '${nowTimestamp()}'`;
+    if (/^updated_date:.*$/m.test(fields)) {
+      fields = fields.replace(/^updated_date:.*$/m, stamp);
+    } else if (created) {
+      fields = fields.replace(/^(created_date:.*)$/m, `$1\n${stamp}`);
+    } else {
+      fields += `${stamp}\n`;
+    }
+    const closing = header[0].endsWith('\n') ? '---\n' : '---';
+    return `---\n${fields}${closing}${content.slice(header[0].length)}`;
   }
 
   /**
@@ -1603,6 +1643,17 @@ export class BacklogWriter {
       blankLine: false,
     },
   };
+
+  /** Task fields that hold a list; a missing one means an empty list, as the parser reads it. */
+  private static readonly TASK_LIST_FIELDS: ReadonlySet<string> = new Set([
+    'assignee',
+    'labels',
+    'dependencies',
+    'references',
+    'documentation',
+    'modified_files',
+    'subtasks',
+  ]);
 
   /** Fields whose empty-array/empty-string value should be omitted entirely. */
   private static readonly FRONTMATTER_OMIT_IF_EMPTY: ReadonlySet<string> = new Set([

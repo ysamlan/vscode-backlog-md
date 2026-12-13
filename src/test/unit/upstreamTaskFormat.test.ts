@@ -13,7 +13,7 @@ import { BacklogWriter } from '../../core/BacklogWriter';
 import { BacklogParser } from '../../core/BacklogParser';
 import {
   compareUpdatedDesc,
-  sortByUpdatedDesc,
+  sortCompletedTasks,
   formatUtcTimestamp,
   normalizeDueDate,
   normalizeStoredTimestamp,
@@ -194,7 +194,7 @@ describe('UTC timestamps (upstream utc-timestamp.ts)', () => {
       'TASK-5',
       'TASK-4',
     ]);
-    expect(sortByUpdatedDesc(tasks).map((t) => t.id)).toEqual(
+    expect(sortCompletedTasks(tasks).map((t) => t.id)).toEqual(
       [...tasks].sort(compareUpdatedDesc).map((t) => t.id)
     );
     expect(storedDateTime('nonsense')).toBe(0);
@@ -453,7 +453,7 @@ describe('local Codex review follow-ups', () => {
       { id: 'TASK-1', updatedAt: '2026-01-10T00:00:00Z', createdAt: '2026-01-01T00:00:00Z' },
       { id: 'TASK-2', createdAt: '2026-02-01T00:00:00Z' },
     ];
-    expect(sortByUpdatedDesc(tasks).map((t) => t.id)).toEqual(['TASK-2', 'TASK-1']);
+    expect(sortCompletedTasks(tasks).map((t) => t.id)).toEqual(['TASK-2', 'TASK-1']);
     expect([...tasks].sort(compareUpdatedDesc).map((t) => t.id)).toEqual(['TASK-2', 'TASK-1']);
   });
 
@@ -488,5 +488,62 @@ describe('local Codex review follow-ups', () => {
     const written = fs.readFileSync(filePath, 'utf-8');
     expect(frontmatterLine(written, 'ordinal')).toBe('2');
     expect(frontmatterLine(written, 'updated_date')).toBe("'2026-01-16T09:00:00Z'");
+  });
+});
+
+describe('local Codex review follow-ups, round 2', () => {
+  it('sorts a completed column by ordinal first, so a drag within it sticks', () => {
+    const tasks = [
+      { id: 'TASK-1', ordinal: 2000, updatedAt: '2026-03-01T00:00:00Z' },
+      { id: 'TASK-2', ordinal: 1000, updatedAt: '2026-01-01T00:00:00Z' },
+      { id: 'TASK-3', updatedAt: '2026-04-01T00:00:00Z' },
+      { id: 'TASK-4', updatedAt: '2026-05-01T00:00:00Z' },
+    ];
+    expect(sortCompletedTasks(tasks).map((t) => t.id)).toEqual([
+      'TASK-2',
+      'TASK-1',
+      'TASK-4',
+      'TASK-3',
+    ]);
+  });
+
+  it('keeps YAML comments and other metadata as written when toggling a checklist item', async () => {
+    const header =
+      "---\nid: TASK-1\ntitle: Checklist # keep me\nstatus: To Do\nexternal_id: null\ncreated_date: '2026-01-15T09:00:00Z'\nupdated_date: '2026-01-16T09:00:00Z'\nlabels: [a, b]\n---\n";
+    const filePath = writeFile(
+      'tasks/task-1 - Checklist.md',
+      `${header}\n## Acceptance Criteria\n<!-- AC:BEGIN -->\n- [ ] #1 First\n<!-- AC:END -->\n`
+    );
+    await writer.toggleChecklistItem('TASK-1', 'acceptanceCriteria', 1, parser);
+    const written = fs.readFileSync(filePath, 'utf-8');
+    const stamped = frontmatterLine(written, 'updated_date')!;
+    expect(stamped).toMatch(ISO_UTC);
+    expect(written).toBe(
+      `${header.replace("'2026-01-16T09:00:00Z'", stamped)}\n## Acceptance Criteria\n<!-- AC:BEGIN -->\n- [x] #1 First\n<!-- AC:END -->\n`
+    );
+  });
+
+  it('leaves the file alone when a checklist toggle matches no item', async () => {
+    const content =
+      '---\nid: TASK-1\ntitle: Checklist\nstatus: To Do\n---\n\n## Acceptance Criteria\n- [ ] #1 First\n';
+    const filePath = writeFile('tasks/task-1 - Checklist.md', content);
+    await writer.toggleChecklistItem('TASK-1', 'acceptanceCriteria', 9, parser);
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(content);
+  });
+
+  it('treats a missing list as empty, so saving an empty list is not an edit', async () => {
+    const filePath = writeFile(
+      'tasks/task-1 - Lists.md',
+      "---\nid: TASK-1\ntitle: Lists\nstatus: To Do\ncreated_date: '2026-01-15T09:00:00Z'\nupdated_date: '2026-01-16T09:00:00Z'\n---\n"
+    );
+    await writer.updateTask('TASK-1', { labels: [], assignee: [], dependencies: [] }, parser);
+    expect(frontmatterLine(fs.readFileSync(filePath, 'utf-8'), 'updated_date')).toBe(
+      "'2026-01-16T09:00:00Z'"
+    );
+  });
+
+  it('accepts due dates in years 0000-0099', () => {
+    expect(normalizeDueDate('0099-08-10')).toBe('0099-08-10');
+    expect(() => normalizeDueDate('0099-02-29')).toThrow(/YYYY-MM-DD/);
   });
 });

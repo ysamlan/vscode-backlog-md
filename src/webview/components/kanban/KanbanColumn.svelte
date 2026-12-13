@@ -2,7 +2,7 @@
   import { isReadOnlyTask, type Task, type TaskIdDisplayMode } from '../../lib/types';
   import TaskCard from '../shared/TaskCard.svelte';
   import { sortCardsByOrdinal, type CardData } from '../../../core/ordinalUtils';
-  import { sortByUpdatedDesc } from '../../../core/utcTimestamp';
+  import { sortCompletedTasks } from '../../../core/utcTimestamp';
 
   type TaskWithBlocks = Task & { blocksTaskIds?: string[] };
 
@@ -43,10 +43,10 @@
   // Detect "done"/"complete" columns for special sorting
   let isDoneColumn = $derived(/done|complete/i.test(status));
 
-  // Sort tasks: done/complete columns by updatedAt DESC, others by ordinal
+  // Sort tasks by ordinal; in done/complete columns, tasks without one go newest first
   let sortedTasks = $derived.by(() => {
     if (isDoneColumn) {
-      return sortByUpdatedDesc(tasks);
+      return sortCompletedTasks(tasks);
     }
     const cardData: CardData[] = tasks.map((t) => ({
       taskId: t.id,

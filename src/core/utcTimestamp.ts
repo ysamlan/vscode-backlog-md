@@ -91,11 +91,24 @@ export function compareUpdatedDesc(a: DatedTask, b: DatedTask): number {
   return compareTimesDesc(a.id, lastChanged(a), b.id, lastChanged(b));
 }
 
-/** A copy of `tasks` in compareUpdatedDesc order, parsing each date once. */
-export function sortByUpdatedDesc<T extends DatedTask>(tasks: T[]): T[] {
+/**
+ * A completed-status column, as upstream's sortTasksForStatus orders it: tasks with an ordinal
+ * first, by ordinal, so a drag within the column sticks; then by compareUpdatedDesc. Parses
+ * each date once.
+ */
+export function sortCompletedTasks<T extends DatedTask & { ordinal?: number }>(tasks: T[]): T[] {
   return tasks
     .map((task) => ({ task, time: lastChanged(task) }))
-    .sort((a, b) => compareTimesDesc(a.task.id, a.time, b.task.id, b.time))
+    .sort((a, b) => {
+      const aOrdinal = a.task.ordinal;
+      const bOrdinal = b.task.ordinal;
+      if (aOrdinal !== undefined && bOrdinal === undefined) return -1;
+      if (aOrdinal === undefined && bOrdinal !== undefined) return 1;
+      if (aOrdinal !== undefined && bOrdinal !== undefined && aOrdinal !== bOrdinal) {
+        return aOrdinal - bOrdinal;
+      }
+      return compareTimesDesc(a.task.id, a.time, b.task.id, b.time);
+    })
     .map(({ task }) => task);
 }
 
@@ -120,7 +133,9 @@ export function normalizeDueDate(value: unknown): string | undefined {
     new Error('Due date must be a date in YYYY-MM-DD format (for example, 2026-08-10).');
   if (!match) throw invalid();
   const [, year, month, day] = match;
-  const check = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
+  // setUTCFullYear, not Date.UTC, which reads years 0-99 as 1900-1999
+  const check = new Date(0);
+  check.setUTCFullYear(Number(year), Number(month) - 1, Number(day));
   if (
     check.getUTCFullYear() !== Number(year) ||
     check.getUTCMonth() !== Number(month) - 1 ||
