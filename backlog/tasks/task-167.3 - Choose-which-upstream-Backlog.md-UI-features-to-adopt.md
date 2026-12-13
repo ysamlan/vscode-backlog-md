@@ -1,10 +1,10 @@
 ---
 id: TASK-167.3
 title: Choose which upstream Backlog.md UI features to adopt
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-13T00:49:00Z'
-updated_date: '2026-12-13T03:33:00Z'
+updated_date: '2026-12-13T15:56:00Z'
 labels: []
 dependencies:
   - TASK-167.2
@@ -56,7 +56,52 @@ Candidates from the Dec 2026 review (upstream version and commit; S/M/L effort e
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The user has reviewed the candidate list and decided adopt, defer, or skip for each item
-- [ ] #2 Each adopted feature has its own subtask under TASK-167 with context and testable acceptance criteria, sized to one PR
-- [ ] #3 Deferred and skipped items are recorded in this task's notes with the reason
+- [x] #1 The user has reviewed the candidate list and decided adopt, defer, or skip for each item
+- [x] #2 Each adopted feature has its own subtask under TASK-167 with context and testable acceptance criteria, sized to one PR
+- [x] #3 Deferred and skipped items are recorded in this task's notes with the reason
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Decisions (user, 2026-12-13).
+
+Adopt, each a subtask of TASK-167, sized to one PR, and each pointing at upstream's v1.57.4 sources:
+- TASK-167.6 Kanban filters (assignee, labels, priority, milestone)
+- TASK-167.7 per-column sort menu (priority, created, due date)
+- TASK-167.8 acceptance-criteria progress ring on cards
+- TASK-167.9 show and add task comments
+- TASK-167.10 due dates on tasks and milestones
+- TASK-167.11 task IDs in rendered markdown become links
+- TASK-167.12 field search tokens (status:, priority:, label:, ...)
+- TASK-167.13 docs grouped by folder
+- TASK-167.14 archive and copy-ID shortcuts
+- TASK-167.15 recheck agent integration setup against upstream's CLI-first init
+- TASK-167.16 modified-files list in task detail (was "maybe")
+- TASK-167.17 hide empty columns, config hide_empty_columns (was "maybe")
+- TASK-167.18 tiny-markdown-editor clickable checklist markers, then unpin (was "maybe")
+
+Deferred, each a standalone low-priority follow-up task:
+- TASK-168 multi-select cards and move them together. Deferred because it complicates drag-and-drop and its tests.
+- TASK-169 transitive dependency graph and "ready" filter.
+- TASK-170 cleanup dialog that archives finished tasks.
+- TASK-171 rename and remove milestones.
+- TASK-172 archive and edit documents and decisions.
+- TASK-173 duplicate task ID warning.
+
+Skipped, not picked from the "maybe" list:
+- Task type badge and editing: crowds cards and the preview for little gain. The parser already reads `type`.
+- Project badge: only helps repos that configure `projects`, and adds conditional layout.
+- Last-modified date on cards: visual noise on every card.
+- Multi-status and exclude-status filters: a new multi-select control that overlaps with the adopted `status:` search token (TASK-167.12).
+
+Skipped, already "probably skip": static site export, phone layout, URL deep links, TUI-only composer fixes, label suggestions (labels already autocomplete).
+
+These can be revived as new tasks if the need changes.
+<!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+The user reviewed every candidate upstream UI feature. 13 were adopted as TASK-167 subtasks (TASK-167.6 to 167.18) and 6 deferred as standalone low-priority follow-ups (TASK-168 to 173). Each task cites the upstream commits and the v1.57.4 source files to research first, per the behavior alignment policy. The skipped items and their reasons are recorded in the notes.
+<!-- SECTION:FINAL_SUMMARY:END -->
