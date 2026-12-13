@@ -4,7 +4,7 @@ title: Share one section scanner between the task parser and writer
 status: Done
 assignee: []
 created_date: '2026-12-13T16:33:00Z'
-updated_date: '2026-12-13T20:46:00Z'
+updated_date: '2026-12-13T20:53:00Z'
 labels: []
 dependencies:
   - TASK-167.5
@@ -105,6 +105,13 @@ Local Codex pass 4: 4 findings fixed.
 - P2: the toggle finds the body from the `---` delimiters (`bodyStart`), not from the rewrite-schema YAML parse, which returned the whole file for readable but non-rewritable YAML and so scanned the YAML.
 - Scaling check: 2000 mixed markers scan in under 3 ms.
 - Unit tests: 1176 passed; lint and typecheck clean.
+
+Local Codex pass 5: 3 findings fixed.
+- P2: markers in code examples were still paired, so a fenced AC:BEGIN in Description and a fenced AC:END in Notes let the Description block run past its END, and an edit deleted Notes. `markerPairs` now follows fences: a fenced marker is text. The one exception is an END whose family has an open unfenced BEGIN, as before and as upstream.
+- P2: an autolink or inline HTML line (`<https://…>`) counts as paragraph text again; only an HTML block ends a paragraph.
+- P2: `containedPair` was cubic on crossing pairs. Old code: 0.6 s at 800 markers, 39 s at 3200. Each pair's crossing families are now computed once per scan: 34 ms at 800, 0.47 s at 3200.
+- `foreignBlockRanges` uses the fence-aware pairs instead of its own tracker.
+- The new tests (one round-trip edit, one autolink, one crossing-pairs timing) all fail on the old code. sectionScanner.test now has 47 tests; unit total 1180 passed; lint and typecheck clean.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

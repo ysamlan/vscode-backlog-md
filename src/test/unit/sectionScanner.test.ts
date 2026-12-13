@@ -202,6 +202,32 @@ describe('scanSections', () => {
     expect(foreignBlockRanges(text, 'acceptanceCriteria')).toEqual([]);
   });
 
+  it('scans crossing marker pairs quickly', () => {
+    const lines = [
+      ...Array.from({ length: 800 }, () => '<!-- AC:BEGIN -->'),
+      ...Array.from({ length: 800 }, () => '<!-- DOD:BEGIN -->'),
+      '<!-- SECTION:NOTES:BEGIN -->',
+      ...Array.from({ length: 800 }, () => '<!-- DOD:END -->'),
+      '<!-- SECTION:NOTES:END -->',
+    ];
+    const started = Date.now();
+    scanSections(`## Description\n\n${lines.join('\n')}\n\n## Final Summary\n`);
+    expect(Date.now() - started).toBeLessThan(250);
+  });
+
+  it('never pairs foreign markers quoted in code examples in two sections', () => {
+    const body =
+      '## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\n```\n<!-- AC:BEGIN -->\n```\n<!-- SECTION:DESCRIPTION:END -->\n\n## Implementation Notes\n\n```\n<!-- AC:END -->\n<!-- SECTION:DESCRIPTION:END -->\n```\n';
+    expect(scanSections(body).map((s) => s.key)).toEqual(['description', 'implementationNotes']);
+    expect(sectionText(body, 'description')).toBe('```\n<!-- AC:BEGIN -->\n```\n');
+  });
+
+  it('lets an autolink line be paragraph text that a numbered line continues', () => {
+    const body =
+      '## Context\n\n<https://example.com>\n2. another note\n\n   ## Decision\n\nKept.\n';
+    expect(scanSections(body).map((s) => s.key)).toEqual(['context', 'decision']);
+  });
+
   it('hides markers and headings inside another block, such as a comment', () => {
     const body =
       '## Comments\n\n<!-- COMMENTS:BEGIN -->\n<!-- AC:BEGIN -->\n## Acceptance Criteria\n<!-- AC:END -->\n<!-- COMMENTS:END -->\n';
@@ -421,6 +447,22 @@ describe('the parser and writer read the same sections', () => {
     await writer.toggleChecklistItem('TASK-9', 'acceptanceCriteria', 1, parser);
 
     expect(fs.readFileSync(filePath, 'utf-8')).toContain('- [x] #1 One');
+  });
+
+  it('keeps a later section when a description edit has marker examples in both', async () => {
+    const filePath = writeFile(
+      'tasks/task-9 - Sections.md',
+      `${FRONTMATTER}\n## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\n\`\`\`\n<!-- AC:BEGIN -->\n\`\`\`\n<!-- SECTION:DESCRIPTION:END -->\n\n## Implementation Notes\n\n\`\`\`\n<!-- AC:END -->\n<!-- SECTION:DESCRIPTION:END -->\n\`\`\`\n`
+    );
+
+    await writer.updateTask('TASK-9', { description: 'Replaced.' }, parser);
+
+    expect(fs.readFileSync(filePath, 'utf-8')).toContain(
+      '<!-- SECTION:DESCRIPTION:BEGIN -->\nReplaced.\n<!-- SECTION:DESCRIPTION:END -->\n\n## Implementation Notes\n\n```\n<!-- AC:END -->\n<!-- SECTION:DESCRIPTION:END -->\n```\n'
+    );
+    expect((await parser.getTask('TASK-9'))?.implementationNotes).toBe(
+      '```\n<!-- AC:END -->\n<!-- SECTION:DESCRIPTION:END -->\n```'
+    );
   });
 
   it('reads a CRLF legacy section without a leading blank line', async () => {

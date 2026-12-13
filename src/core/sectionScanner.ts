@@ -186,11 +186,12 @@ function createFenceTracker(): FenceTracker {
       ((/^\d/.test(item[2]) && Number.parseInt(item[2], 10) !== 1) || line.trim() === item[2]);
     if (continuesParagraph) item = null;
     emptyItem = item !== null && line.trim() === item[2];
-    paragraph =
+    const paragraphText =
       !item &&
       containers.length === 0 &&
       !THEMATIC_BREAK.test(line) &&
-      !/^ {0,3}(?:#{1,6}(?:[\t ]|$)|<|`{3}|~{3})/.test(line);
+      !/^ {0,3}#{1,6}(?:[\t ]|$)/.test(line);
+    paragraph = false;
     if (item) {
       const column = listContentColumn(item);
       containers.push(column);
@@ -203,6 +204,8 @@ function createFenceTracker(): FenceTracker {
     if (fence) return true;
     // Raw HTML never opens or closes a fence: a ``` line inside <pre> is text
     htmlBlock = htmlBlockStart(line, containers);
+    // An autolink or inline HTML (`<https://…>`) is paragraph text; only an HTML block is not
+    paragraph = paragraphText && htmlBlock === undefined;
     return htmlBlock !== undefined;
   }) as FenceTracker;
   track.reset = () => {
@@ -309,54 +312,68 @@ export interface BodySection {
 /**
  * Pairs a body's marker lines, built once per scan so every lookup costs one bounded walk.
  * `rawEnd` maps each BEGIN line to the END of its family at depth zero counting only that
- * family (upstream's findSentinelBlocks), or -1 when none closes it.
+ * family (upstream's findSentinelBlocks), or -1 when none closes it; `rawBegin` is the reverse.
+ *
+ * A marker in a code example is text (`markers` holds null for it), so examples in two places
+ * never pair. The exception is an END whose family has a BEGIN open outside any example: a
+ * fence left unclosed inside a block ends with the block, as the scan after it starts afresh.
  */
-function markerPairs(lines: readonly string[]): {
+interface MarkerPairs {
   markers: Array<RegExpMatchArray | null>;
   rawEnd: Map<number, number>;
   rawBegin: Map<number, number>;
-} {
-  const markers = lines.map((line) => line.trimEnd().match(BLOCK_MARKER_PATTERN));
+  /** Per pair, by BEGIN line: the families of markers inside it whose partner is outside it */
+  crossing: Map<number, Set<string>>;
+}
+
+function markerPairs(lines: readonly string[]): MarkerPairs {
+  const inFence = createFenceTracker();
   const rawEnd = new Map<number, number>();
   const rawBegin = new Map<number, number>();
   const open = new Map<string, number[]>();
-  markers.forEach((marker, i) => {
-    if (!marker) return;
+  const markers = lines.map((line, i) => {
+    const fenced = inFence(line);
+    const marker = line.trimEnd().match(BLOCK_MARKER_PATTERN);
+    if (!marker) return null;
     const stack = open.get(marker[1]) ?? [];
     open.set(marker[1], stack);
     if (marker[2] === 'BEGIN') {
+      if (fenced) return null;
       stack.push(i);
       rawEnd.set(i, -1);
-    } else if (stack.length > 0) {
-      const begin = stack.pop() ?? -1;
-      rawEnd.set(begin, i);
-      rawBegin.set(i, begin);
+      return marker;
     }
+    const begin = stack.pop();
+    if (begin === undefined) return fenced ? null : marker;
+    rawEnd.set(begin, i);
+    rawBegin.set(i, begin);
+    inFence.reset();
+    return marker;
   });
-  return { markers, rawEnd, rawBegin };
+  return { markers, rawEnd, rawBegin, crossing: new Map() };
 }
 
 /**
  * Whether the foreign pair from line `begin` to `end` is a block of its own inside a block of
  * `family`: every marker of a third family in it pairs inside it too. A pair that crosses
  * another block (an example quoting PLAN:BEGIN in a description and one quoting PLAN:END in a
- * later comment) is two quotes, not a block.
+ * later comment) is two quotes, not a block. Each pair is walked once per scan.
  */
-function containedPair(
-  pairs: ReturnType<typeof markerPairs>,
-  begin: number,
-  end: number,
-  family: string
-): boolean {
-  const own = pairs.markers[begin]?.[1];
-  for (let i = begin + 1; i < end; i++) {
-    const marker = pairs.markers[i];
-    if (!marker || marker[1] === own || marker[1] === family) continue;
-    const partner =
-      marker[2] === 'BEGIN' ? (pairs.rawEnd.get(i) ?? -1) : (pairs.rawBegin.get(i) ?? -1);
-    if (partner !== -1 && (partner < begin || partner > end)) return false;
+function containedPair(pairs: MarkerPairs, begin: number, end: number, family: string): boolean {
+  let crossing = pairs.crossing.get(begin);
+  if (!crossing) {
+    crossing = new Set();
+    for (let i = begin + 1; i < end; i++) {
+      const marker = pairs.markers[i];
+      if (!marker) continue;
+      const partner =
+        marker[2] === 'BEGIN' ? (pairs.rawEnd.get(i) ?? -1) : (pairs.rawBegin.get(i) ?? -1);
+      if (partner !== -1 && (partner < begin || partner > end)) crossing.add(marker[1]);
+    }
+    pairs.crossing.set(begin, crossing);
   }
-  return true;
+  const own = pairs.markers[begin]?.[1];
+  return [...crossing].every((crossed) => crossed === own || crossed === family);
 }
 
 /**
@@ -368,7 +385,7 @@ function containedPair(
  * inner BEGIN was itself quoted text (a comment quoting `<!-- AC:BEGIN -->`), and only this
  * family's markers count.
  */
-function blockEnd(pairs: ReturnType<typeof markerPairs>, from: number): number {
+function blockEnd(pairs: MarkerPairs, from: number): number {
   const { markers, rawEnd } = pairs;
   const family = markers[from]?.[1] ?? '';
   let depth = 1;
@@ -489,13 +506,12 @@ export function foreignBlockRanges(
 ): Array<{ start: number; end: number }> {
   const { family } = SECTION_DEFINITIONS[key];
   const lines = text.split('\n');
+  // A marker in a code example is text (markerPairs), as in scanBody
   const pairs = markerPairs(lines);
-  // A marker in a code example is text, as in scanBody
-  const inFence = createFenceTracker();
   const ranges: Array<{ start: number; end: number }> = [];
   let offset = 0;
   for (let i = 0; i < lines.length; i++) {
-    const marker = inFence(lines[i]) ? null : pairs.markers[i];
+    const marker = pairs.markers[i];
     const endLine = marker?.[2] === 'BEGIN' && marker[1] !== family ? blockEnd(pairs, i) : -1;
     if (endLine === -1) {
       offset += lines[i].length + 1;
@@ -504,7 +520,6 @@ export function foreignBlockRanges(
     const start = offset;
     for (; i <= endLine; i++) offset += lines[i].length + 1;
     i = endLine;
-    inFence.reset();
     ranges.push({ start, end: offset });
   }
   return ranges;
