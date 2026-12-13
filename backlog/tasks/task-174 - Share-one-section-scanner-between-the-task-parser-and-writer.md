@@ -4,7 +4,7 @@ title: Share one section scanner between the task parser and writer
 status: Done
 assignee: []
 created_date: '2026-12-13T16:33:00Z'
-updated_date: '2026-12-13T21:15:00Z'
+updated_date: '2026-12-13T21:21:00Z'
 labels: []
 dependencies:
   - TASK-167.5
@@ -114,6 +114,11 @@ Local Codex pass 9: 3 findings fixed.
 - `withoutForeignBlocks` joins the kept slices in one pass: 8,000 masked blocks take 7 ms (Codex measured 280 ms before).
 - Fuzz against mdast: 14 differences per 20,000 random bodies, 5 per 50,000 without blockquotes.
 - sectionScanner.test has 68 tests; unit 1201 passed; lint and typecheck clean.
+
+Local Codex pass 10: 4 findings, 1 fixed so far.
+- Fixed (P2): a checklist edit, including adding the first checklist, is refused when the body's checklist markers are ambiguous. Before, adding AC beside a stray fenced `<!-- AC:END -->` wrote a block that reads as unmarked, so the next edit failed. This matches upstream's assertUnambiguousChecklistSentinels, with its messages. `scanBody` now reports `malformed` checklist keys.
+- Open: 3 findings in the line tracker's approximation of CommonMark: an HTML block in a list item that outlives the item, HTML on a list marker line, and indented code before a `2.` line. These are the same class as the 17-per-20,000 fuzz differences.
+- Unit 1202 passed; lint and typecheck clean.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

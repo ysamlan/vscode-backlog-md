@@ -535,7 +535,7 @@ describe('the parser and writer read the same sections', () => {
 
     await expect(
       writer.updateTask('TASK-9', { acceptanceCriteria: '- [x] #1 One' } as never, parser)
-    ).rejects.toThrow('reserved marker line "<!-- AC:END -->"');
+    ).rejects.toThrow('Malformed Acceptance Criteria markers: found <!-- AC:END --> without');
     expect(fs.readFileSync(filePath, 'utf-8')).toBe(content);
   });
 
@@ -610,9 +610,21 @@ describe('the parser and writer read the same sections', () => {
 
     await expect(
       writer.updateTask('TASK-9', { acceptanceCriteria: '- [x] #1 One' } as never, parser)
-    ).rejects.toThrow('reserved marker line');
+    ).rejects.toThrow('Malformed Acceptance Criteria markers: found a second <!-- AC:BEGIN -->');
     await writer.toggleChecklistItem('TASK-9', 'acceptanceCriteria', 1, parser);
     expect(fs.readFileSync(filePath, 'utf-8')).toContain('- [ ] #1 Note');
+  });
+
+  it('refuses to add the first checklist while a stray checklist marker is in the body', async () => {
+    const content = `${FRONTMATTER}\n## Description\n\nExample:\n\n\`\`\`\n<!-- AC:END -->\n\`\`\`\n`;
+    const filePath = writeFile('tasks/task-9 - Sections.md', content);
+
+    await expect(
+      writer.updateTask('TASK-9', { acceptanceCriteria: '- [ ] #1 One' } as never, parser)
+    ).rejects.toThrow(
+      'Malformed Acceptance Criteria markers: found <!-- AC:END --> without a preceding <!-- AC:BEGIN -->.'
+    );
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(content);
   });
 
   it('reads a CRLF legacy section without a leading blank line', async () => {

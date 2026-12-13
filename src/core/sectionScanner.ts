@@ -436,7 +436,9 @@ const CHECKLIST_FAMILIES = ['AC', 'DOD'];
 function blockEnds(lines: readonly string[]): {
   markers: Array<RegExpMatchArray | null>;
   ends: Map<number, number>;
+  malformed: Map<string, ChecklistIssue>;
 } {
+  const malformed = new Map<string, ChecklistIssue>();
   const markers = lines.map((line) => line.trimEnd().match(BLOCK_MARKER_PATTERN));
   const pairs = familyPairs(markers);
   const ends = new Map(pairs);
@@ -449,10 +451,15 @@ function blockEnds(lines: readonly string[]): {
       return marker?.[1] === family && !hidden ? marker : null;
     });
     for (const [begin] of pairs) if (markers[begin]?.[1] === family) ends.delete(begin);
-    for (const [begin, end] of checklistPairs(own)) ends.set(begin, end);
+    const { pairs: ownPairs, issue } = checklistPairs(own);
+    for (const [begin, end] of ownPairs) ends.set(begin, end);
+    if (issue) malformed.set(family, issue);
   }
-  return { markers, ends };
+  return { markers, ends, malformed };
 }
+
+/** Why a checklist family's markers are ambiguous, in upstream's terms. */
+export type ChecklistIssue = 'unexpected-end' | 'repeated-begin' | 'unclosed-begin';
 
 /**
  * A checklist family's BEGIN/END pairs as upstream's resolveChecklistSentinels takes them:
@@ -460,22 +467,25 @@ function blockEnds(lines: readonly string[]): {
  * open makes every one of them ambiguous, and none pairs: the section reads as unmarked, and
  * an edit that would keep its stray markers is refused (replaceSectionText).
  */
-function checklistPairs(markers: ReadonlyArray<RegExpMatchArray | null>): Map<number, number> {
+function checklistPairs(markers: ReadonlyArray<RegExpMatchArray | null>): {
+  pairs: Map<number, number>;
+  issue?: ChecklistIssue;
+} {
   const pairs = new Map<number, number>();
   let open: number | undefined;
   for (let i = 0; i < markers.length; i++) {
     const kind = markers[i]?.[2];
     if (kind === undefined) continue;
     if (kind === 'BEGIN') {
-      if (open !== undefined) return new Map();
+      if (open !== undefined) return { pairs: new Map(), issue: 'repeated-begin' };
       open = i;
     } else {
-      if (open === undefined) return new Map();
+      if (open === undefined) return { pairs: new Map(), issue: 'unexpected-end' };
       pairs.set(open, i);
       open = undefined;
     }
   }
-  return open === undefined ? pairs : new Map();
+  return open === undefined ? { pairs } : { pairs: new Map(), issue: 'unclosed-begin' };
 }
 
 /** Checklist sections, whose editor shows only the items: see scanBody. */
@@ -491,6 +501,8 @@ export interface BodyScan {
    * trimmed: a task's or decision's title when its frontmatter has none.
    */
   titleHeading?: string;
+  /** The checklist sections whose markers are ambiguous, and why: they read as unmarked */
+  malformed: Map<SectionKey, ChecklistIssue>;
 }
 
 /**
@@ -505,7 +517,7 @@ export function scanBody(body: string): BodyScan {
   const sections: BodySection[] = [];
   let titleHeading: string | undefined;
   const lines = body.split('\n');
-  const { markers, ends } = blockEnds(lines);
+  const { markers, ends, malformed: malformedFamilies } = blockEnds(lines);
   const inFence = createFenceTracker();
   // The section whose heading was the last non-blank line: its BEGIN marker may follow
   let awaitingMarker: BodySection | undefined;
@@ -566,7 +578,12 @@ export function scanBody(body: string): BodyScan {
     }
     offset += line.length + 1;
   }
-  return { sections, titleHeading };
+  const malformed = new Map<SectionKey, ChecklistIssue>();
+  for (const key of CHECKLIST_KEYS) {
+    const issue = malformedFamilies.get(SECTION_DEFINITIONS[key].family);
+    if (issue) malformed.set(key, issue);
+  }
+  return { sections, titleHeading, malformed };
 }
 
 /** Scan a body into its `## ` sections: scanBody's sections. */

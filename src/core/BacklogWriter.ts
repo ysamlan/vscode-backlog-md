@@ -20,6 +20,7 @@ import { FRONTMATTER_SCHEMA, REWRITE_SCHEMA, untagOwnedTimestamps } from './fron
 import { isDeepStrictEqual } from 'util';
 import {
   bodyStart,
+  scanBody,
   CHECKLIST_KEYS,
   findSection,
   foreignBlockRanges,
@@ -1404,6 +1405,18 @@ export class BacklogWriter {
     create: (markedText: string) => string
   ): string {
     const { begin, end } = sectionMarkers(key);
+    // As upstream's assertUnambiguousChecklistSentinels: with stray checklist markers anywhere
+    // in the body, a checklist written now would not read back as written
+    const issue = scanBody(body).malformed.get(key);
+    if (issue) {
+      const detail =
+        issue === 'unexpected-end'
+          ? `found ${end} without a preceding ${begin}`
+          : issue === 'repeated-begin'
+            ? `found a second ${begin} before the matching ${end}`
+            : `found ${begin} without a following ${end}`;
+      throw new Error(`Malformed ${sectionHeading(key)} markers: ${detail}.`);
+    }
     // As upstream's assertSectionInputHasNoMarkerLines: the section's own marker as a whole
     // line would close or nest its block on the next read. Upstream checks every line of the
     // text sections; a checklist keeps the other families' blocks it already holds (an
