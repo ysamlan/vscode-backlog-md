@@ -10,7 +10,13 @@ import * as os from 'os';
 import * as path from 'path';
 import { BacklogWriter } from '../../core/BacklogWriter';
 import { BacklogParser } from '../../core/BacklogParser';
-import { findSection, scanBody, scanSections, sectionText } from '../../core/sectionScanner';
+import {
+  findSection,
+  foreignBlockRanges,
+  scanBody,
+  scanSections,
+  sectionText,
+} from '../../core/sectionScanner';
 
 /** A section's text as the parser shows it: what sectionText finds, trimmed. */
 function shown(body: string, key: Parameters<typeof sectionText>[1]): string | undefined {
@@ -169,6 +175,31 @@ describe('scanSections', () => {
     const body =
       '## Description\n\nFirst sentence.\n2. second sentence\n\n   ## Implementation Notes\n\nNotes.\n';
     expect(scanSections(body).map((s) => s.key)).toEqual(['description', 'implementationNotes']);
+  });
+
+  it('does not let quoted foreign markers in two sections pair across the closing END', () => {
+    const body =
+      '## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\nExample:\n<!-- SECTION:PLAN:BEGIN -->\n<!-- SECTION:DESCRIPTION:END -->\n\n## Comments\n\n<!-- COMMENTS:BEGIN -->\nauthor: @a\ncreated: 2026-12-01T00:00:00Z\n\n---\n\nQuoting:\n<!-- SECTION:PLAN:END -->\n<!-- SECTION:DESCRIPTION:END -->\n\n---\n<!-- COMMENTS:END -->\n';
+    const sections = scanSections(body);
+    expect(sections.map((s) => s.key)).toEqual(['description', 'comments']);
+    expect(sectionText(body, 'description')).toBe('Example:\n<!-- SECTION:PLAN:BEGIN -->\n');
+    expect(sections[1].marked).toBeDefined();
+  });
+
+  it('ends an empty list item at a blank line, so an indented heading after it counts', () => {
+    const body = '## Context\n\n-\n\n  ## Decision\n\nKept.\n';
+    expect(scanSections(body).map((s) => s.key)).toEqual(['context', 'decision']);
+  });
+
+  it('keeps a multi-paragraph list item open across a blank line', () => {
+    const body = '## Context\n\n- item\n\n  ## Decision\n\nText.\n';
+    expect(scanSections(body).map((s) => s.key)).toEqual(['context']);
+  });
+
+  it('treats foreign markers in separate code examples as text when masking', () => {
+    const text =
+      '```\n<!-- SECTION:NOTES:BEGIN -->\n```\n\n- [ ] #1 One\n\n```\n<!-- SECTION:NOTES:END -->\n```\n';
+    expect(foreignBlockRanges(text, 'acceptanceCriteria')).toEqual([]);
   });
 
   it('hides markers and headings inside another block, such as a comment', () => {
@@ -376,6 +407,20 @@ describe('the parser and writer read the same sections', () => {
 
     expect(fs.readFileSync(filePath, 'utf-8')).toContain('\ntitle: Inner title\n');
     expect((await parser.getTask('TASK-9'))?.title).toBe('Inner title');
+  });
+
+  it('toggles a marked checklist when the YAML holds a fence-shaped line it cannot rewrite', async () => {
+    const filePath = writeFile(
+      'tasks/task-9 - Sections.md',
+      '---\nid: TASK-9\ntitle: Sections\nstatus: To Do\ncustom: !!set {a: null}\nnote: |\n  ~~~md\n  text\n---\n\n## Acceptance Criteria\n\n<!-- AC:BEGIN -->\n- [ ] #1 One\n<!-- AC:END -->\n'
+    );
+    expect((await parser.getTask('TASK-9'))?.acceptanceCriteria.map((i) => i.checked)).toEqual([
+      false,
+    ]);
+
+    await writer.toggleChecklistItem('TASK-9', 'acceptanceCriteria', 1, parser);
+
+    expect(fs.readFileSync(filePath, 'utf-8')).toContain('- [x] #1 One');
   });
 
   it('reads a CRLF legacy section without a leading blank line', async () => {

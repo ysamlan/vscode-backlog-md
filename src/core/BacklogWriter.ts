@@ -19,6 +19,7 @@ import { formatUtcTimestamp, normalizeDueDate, normalizeStoredTimestamp } from '
 import { FRONTMATTER_SCHEMA, REWRITE_SCHEMA, untagOwnedTimestamps } from './frontmatterSchema';
 import { isDeepStrictEqual } from 'util';
 import {
+  bodyStart,
   findSection,
   foreignBlockRanges,
   scanSections,
@@ -1581,12 +1582,12 @@ export class BacklogWriter {
 
     // Scope the replace to the targeted section so that, e.g., toggling Acceptance
     // Criteria #1 never flips Definition of Done #1 (both lists number from #1). The body is
-    // scanned alone, as the parser scans it; it is the end of the file.
-    const bodyStart = content.length - this.extractFrontmatter(content).body.length;
-    const bodyRange = this.findChecklistSectionRange(content.slice(bodyStart), listType);
+    // scanned alone, from where the parser splits it, so YAML is never scanned.
+    const start = bodyStart(content);
+    const bodyRange = this.findChecklistSectionRange(content.slice(start), listType);
     const range = bodyRange && {
-      start: bodyStart + bodyRange.start,
-      end: bodyStart + bodyRange.end,
+      start: start + bodyRange.start,
+      end: start + bodyRange.end,
     };
     // No such checklist: nothing the UI showed to toggle
     if (!range) return;

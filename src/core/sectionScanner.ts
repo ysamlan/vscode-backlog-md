@@ -138,6 +138,8 @@ function createFenceTracker(): FenceTracker {
   // Whether the last line was top-level paragraph text, which an ordered list item numbered
   // other than 1, or an empty item, cannot interrupt (CommonMark)
   let paragraph = false;
+  // Whether the innermost list item has no content yet (`-` alone on its line)
+  let emptyItem = false;
   const withinContainer = (indent: number) =>
     indent <= 3 || containers.some((base) => indent - base >= 0 && indent - base <= 3);
 
@@ -168,6 +170,9 @@ function createFenceTracker(): FenceTracker {
     }
     if (line.trim() === '') {
       paragraph = false;
+      // An empty list item ends at a blank line: it can't start with one (CommonMark)
+      if (emptyItem) containers.pop();
+      emptyItem = false;
       return false;
     }
     const indent = leadingSpaces(line);
@@ -180,6 +185,7 @@ function createFenceTracker(): FenceTracker {
       containers.length === 0 &&
       ((/^\d/.test(item[2]) && Number.parseInt(item[2], 10) !== 1) || line.trim() === item[2]);
     if (continuesParagraph) item = null;
+    emptyItem = item !== null && line.trim() === item[2];
     paragraph =
       !item &&
       containers.length === 0 &&
@@ -204,6 +210,7 @@ function createFenceTracker(): FenceTracker {
     htmlBlock = undefined;
     containers.length = 0;
     paragraph = false;
+    emptyItem = false;
   };
   track.listColumn = () => containers[containers.length - 1] ?? 0;
   return track;
@@ -307,9 +314,11 @@ export interface BodySection {
 function markerPairs(lines: readonly string[]): {
   markers: Array<RegExpMatchArray | null>;
   rawEnd: Map<number, number>;
+  rawBegin: Map<number, number>;
 } {
   const markers = lines.map((line) => line.trimEnd().match(BLOCK_MARKER_PATTERN));
   const rawEnd = new Map<number, number>();
+  const rawBegin = new Map<number, number>();
   const open = new Map<string, number[]>();
   markers.forEach((marker, i) => {
     if (!marker) return;
@@ -319,30 +328,56 @@ function markerPairs(lines: readonly string[]): {
       stack.push(i);
       rawEnd.set(i, -1);
     } else if (stack.length > 0) {
-      rawEnd.set(stack.pop()!, i);
+      const begin = stack.pop() ?? -1;
+      rawEnd.set(begin, i);
+      rawBegin.set(i, begin);
     }
   });
-  return { markers, rawEnd };
+  return { markers, rawEnd, rawBegin };
+}
+
+/**
+ * Whether the foreign pair from line `begin` to `end` is a block of its own inside a block of
+ * `family`: every marker of a third family in it pairs inside it too. A pair that crosses
+ * another block (an example quoting PLAN:BEGIN in a description and one quoting PLAN:END in a
+ * later comment) is two quotes, not a block.
+ */
+function containedPair(
+  pairs: ReturnType<typeof markerPairs>,
+  begin: number,
+  end: number,
+  family: string
+): boolean {
+  const own = pairs.markers[begin]?.[1];
+  for (let i = begin + 1; i < end; i++) {
+    const marker = pairs.markers[i];
+    if (!marker || marker[1] === own || marker[1] === family) continue;
+    const partner =
+      marker[2] === 'BEGIN' ? (pairs.rawEnd.get(i) ?? -1) : (pairs.rawBegin.get(i) ?? -1);
+    if (partner !== -1 && (partner < begin || partner > end)) return false;
+  }
+  return true;
 }
 
 /**
  * The line where the block a BEGIN marker at `from` opens is closed, or -1 when nothing closes
  * it (it is text then, and hides nothing after it). Nested BEGIN/END pairs of its family are
  * depth-counted. Another family's block inside is skipped whole, so an END quoted in it (an
- * example) is its text, as upstream's resolveChecklistSentinels masks foreign blocks; but when
- * skipping would leave this block unclosed, that inner BEGIN was itself quoted text (a comment
- * quoting `<!-- AC:BEGIN -->`), and only this family's markers count.
+ * example) is its text, as upstream's resolveChecklistSentinels masks foreign blocks, when that
+ * block crosses no other (containedPair). When skipping would leave this block unclosed, that
+ * inner BEGIN was itself quoted text (a comment quoting `<!-- AC:BEGIN -->`), and only this
+ * family's markers count.
  */
 function blockEnd(pairs: ReturnType<typeof markerPairs>, from: number): number {
   const { markers, rawEnd } = pairs;
-  const family = markers[from]![1];
+  const family = markers[from]?.[1] ?? '';
   let depth = 1;
   for (let i = from + 1; i < markers.length; i++) {
     const marker = markers[i];
     if (!marker) continue;
     if (marker[1] !== family) {
       const end = marker[2] === 'BEGIN' ? (rawEnd.get(i) ?? -1) : -1;
-      if (end !== -1) i = end;
+      if (end !== -1 && containedPair(pairs, i, end, family)) i = end;
       continue;
     }
     depth += marker[2] === 'BEGIN' ? 1 : -1;
@@ -455,10 +490,12 @@ export function foreignBlockRanges(
   const { family } = SECTION_DEFINITIONS[key];
   const lines = text.split('\n');
   const pairs = markerPairs(lines);
+  // A marker in a code example is text, as in scanBody
+  const inFence = createFenceTracker();
   const ranges: Array<{ start: number; end: number }> = [];
   let offset = 0;
   for (let i = 0; i < lines.length; i++) {
-    const marker = pairs.markers[i];
+    const marker = inFence(lines[i]) ? null : pairs.markers[i];
     const endLine = marker?.[2] === 'BEGIN' && marker[1] !== family ? blockEnd(pairs, i) : -1;
     if (endLine === -1) {
       offset += lines[i].length + 1;
@@ -467,6 +504,7 @@ export function foreignBlockRanges(
     const start = offset;
     for (; i <= endLine; i++) offset += lines[i].length + 1;
     i = endLine;
+    inFence.reset();
     ranges.push({ start, end: offset });
   }
   return ranges;
@@ -537,4 +575,20 @@ export function withoutForeignBlocks(text: string, key: SectionKey): string {
     result = result.slice(0, range.start) + result.slice(range.end);
   }
   return result;
+}
+
+/**
+ * Where a record's markdown body starts: after the line that closes its `---` frontmatter, as
+ * the parser splits it (the end of the file when nothing closes it; 0 with no frontmatter).
+ * Found from the delimiters alone, so it holds whatever the YAML in between is.
+ */
+export function bodyStart(content: string): number {
+  const lines = content.split('\n');
+  if (lines[0]?.trim() !== '---') return 0;
+  let offset = lines[0].length + 1;
+  for (let i = 1; i < lines.length; i++) {
+    offset += lines[i].length + 1;
+    if (lines[i].trim() === '---') return Math.min(offset, content.length);
+  }
+  return content.length;
 }

@@ -4,7 +4,7 @@ title: Share one section scanner between the task parser and writer
 status: Done
 assignee: []
 created_date: '2026-12-13T16:33:00Z'
-updated_date: '2026-12-13T20:40:00Z'
+updated_date: '2026-12-13T20:46:00Z'
 labels: []
 dependencies:
   - TASK-167.5
@@ -97,6 +97,14 @@ Local Codex pass 3: 6 findings fixed.
 - P2: when the frontmatter has no title and the body changes, the parsed title is written to the frontmatter, so a `# ` title that ends up inside new markers is kept.
 - P2: an ordered item numbered other than 1, or an empty item, no longer interrupts a top-level paragraph (CommonMark).
 - P3: CRLF leading blank lines are stripped from section text.
+
+Local Codex pass 4: 4 findings fixed.
+- P1: two foreign quotes in different sections (a PLAN:BEGIN quoted in Description, a PLAN:END quoted in a later comment) paired across the real DESCRIPTION:END, so a description edit deleted the Comments heading. A foreign pair is now skipped only when every third-family marker inside it also pairs inside it (`containedPair`).
+- P2: `foreignBlockRanges` follows code fences, as scanBody does, so a BEGIN and END in separate code examples no longer hide the checklist items between them.
+- P2: an empty list item (`-` alone) ends at the next blank line (CommonMark), so an indented `## ` heading after it is a section. A multi-paragraph item still stays open (test).
+- P2: the toggle finds the body from the `---` delimiters (`bodyStart`), not from the rewrite-schema YAML parse, which returned the whole file for readable but non-rewritable YAML and so scanned the YAML.
+- Scaling check: 2000 mixed markers scan in under 3 ms.
+- Unit tests: 1176 passed; lint and typecheck clean.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
