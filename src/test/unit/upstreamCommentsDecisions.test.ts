@@ -159,17 +159,19 @@ describe('task comments', () => {
     expect(task?.comments?.[0].body).toContain('## Notes');
   });
 
-  it('places a section by real headings, not ones in a code fence', async () => {
+  it('places a section by ## lines in a code fence too, as upstream does', async () => {
     const fenced =
       '\n## Description\n\nExample:\n\n```markdown\n## Comments\n```\n\n## Final Summary\n\nDone.\n';
     const filePath = writeFile('tasks/task-9 - With-comments.md', `${FRONTMATTER}${fenced}`);
     await writer.updateTask('TASK-9', { implementationNotes: 'Notes.' }, parser);
 
     const written = body(fs.readFileSync(filePath, 'utf-8'));
-    // No real Comments section: Notes go before the Final Summary, outside the fence
+    // Upstream v1.57.4 ignores code fences here (TASK-177): the fenced `## Comments` ends the
+    // Description and is where it puts Notes, inside the fence
     expect(written).toContain(
-      '```markdown\n## Comments\n```\n\n## Implementation Notes\n\n<!-- SECTION:NOTES:BEGIN -->\nNotes.\n<!-- SECTION:NOTES:END -->\n\n## Final Summary'
+      '```markdown\n\n## Implementation Notes\n\n<!-- SECTION:NOTES:BEGIN -->\nNotes.\n<!-- SECTION:NOTES:END -->\n\n## Comments\n```'
     );
+    expect((await parser.getTask('TASK-9'))?.description).toBe('Example:\n\n```markdown');
   });
 
   it('adds a description without touching a ## Description inside a comment', async () => {

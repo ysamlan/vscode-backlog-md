@@ -615,14 +615,16 @@ export class BacklogParser {
 
     // Sections, found by the scan the writer uses too, so an edit replaces what is shown
     const body = lines.slice(lineIndex).join('\n');
-    const { sections, titleHeading } = scanBody(body);
+    const { sections, titleHeading, malformed } = scanBody(body);
     // As the writer compares it: first-line indentation kept, so an indented marker example
     // stays an example when the editor saves it back (upstream trims it)
     const text = (key: SectionKey) =>
       sectionContent(sectionText(body, key, sections) ?? '') || undefined;
-    // Items in another family's block (an example NOTES block in the AC body) are text
+    // Items in another family's block (an example NOTES block in the AC body) are text. With
+    // ambiguous markers (a BEGIN never closed...) there are none, as upstream's parseChecklist
     const checklist = (key: SectionKey): ChecklistItem[] => {
       const items: ChecklistItem[] = [];
+      if (malformed.has(key)) return items;
       for (const line of withoutForeignBlocks(sectionText(body, key, sections) ?? '', key).split(
         '\n'
       )) {
@@ -1151,7 +1153,7 @@ export class BacklogParser {
     // Context, Decision, Consequences and Alternatives, found by the scan the writer uses.
     // Upstream v1.56+ wraps each body in `<!-- SECTION:CONTEXT:BEGIN -->` ... `:END -->`.
     const body = lines.slice(lineIndex).join('\n');
-    const { sections, titleHeading } = scanBody(body);
+    const { sections, titleHeading } = scanBody(body, 'decision');
     // Trimmed, as upstream's getDecisionSections reads them (the writer refuses marker lines)
     const decisionText = (key: SectionKey) => sectionText(body, key, sections)?.trim() || undefined;
     decision.context = decisionText('context');

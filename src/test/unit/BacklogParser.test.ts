@@ -1663,7 +1663,7 @@ type: feature
       expect(task?.type).toBe('feature');
     });
 
-    it('should parse ## Plan section content', () => {
+    it('should not read ## Plan as the implementation plan, as upstream does not', () => {
       const parser = new BacklogParser('/fake/path');
       const content = `---
 id: TASK-1
@@ -1682,7 +1682,9 @@ status: To Do
 - [ ] #1 Test
 `;
       const task = parser.parseTaskContent(content, '/fake/path/task-1.md');
-      expect(task?.implementationPlan).toBe('1. First step\n2. Second step\n3. Third step');
+      // Upstream v1.57.4 finds the plan under `## Implementation Plan` only (TASK-177)
+      expect(task?.implementationPlan).toBeUndefined();
+      expect(task?.acceptanceCriteria.map((item) => item.text)).toEqual(['Test']);
     });
 
     it('should parse ## Implementation Plan section as plan', () => {
@@ -1783,7 +1785,7 @@ documentation: docs/README.md
       expect(task?.documentation).toEqual(['docs/README.md']);
     });
 
-    it('should not confuse ## Plan with ## Implementation Notes', () => {
+    it('should read ## Implementation Notes after a ## Plan section that is not the plan', () => {
       const parser = new BacklogParser('/fake/path');
       const content = `---
 id: TASK-1
@@ -1800,7 +1802,7 @@ This is the plan content.
 These are implementation notes.
 `;
       const task = parser.parseTaskContent(content, '/fake/path/task-1.md');
-      expect(task?.implementationPlan).toBe('This is the plan content.');
+      expect(task?.implementationPlan).toBeUndefined();
       expect(task?.implementationNotes).toBe('These are implementation notes.');
     });
   });
