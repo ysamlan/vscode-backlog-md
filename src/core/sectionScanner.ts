@@ -571,6 +571,15 @@ export interface DecisionSectionRange {
  * it). A section can appear twice: the parser reads the first, the writer refuses.
  */
 export function decisionSectionRanges(body: string): DecisionSectionRange[] {
+  // mdast drops a leading byte order mark from its offsets; upstream never sees one (gray-matter
+  // strips it), so read the text after it, as upstream would, and shift the ranges past it
+  if (body.startsWith('\uFEFF')) {
+    return decisionSectionRanges(body.slice(1)).map((range) => ({
+      ...range,
+      bodyStart: range.bodyStart + 1,
+      bodyEnd: range.bodyEnd + 1,
+    }));
+  }
   const blocks = decisionBlocks(body);
   const headings: Array<{ start: number; end: number }> = [];
   // Upstream parses again after each heading; after a top-level heading the parser is back at
@@ -729,11 +738,18 @@ export function scanSections(body: string): BodySection[] {
  * parse, offsets kept, so a block owns its Markdown: an unfinished fence in it hides nothing.
  */
 export function titleHeading(body: string): string | undefined {
+  // mdast drops a leading byte order mark from its offsets
+  if (body.startsWith('\uFEFF')) return titleHeading(body.slice(1));
   if (!/^ {0,3}#[\t ]+\S/m.test(body)) return undefined;
   const lines = body.split('\n');
   const masked = [...lines];
-  for (const [begin, end] of blockEnds(lines).ends) {
+  // Outermost blocks only, as the task scan consumes them: a marker quoted in a block is its
+  // text, even when it pairs with one quoted in a later block
+  let maskedTo = -1;
+  for (const [begin, end] of [...blockEnds(lines).ends].sort(([a], [b]) => a - b)) {
+    if (begin <= maskedTo) continue;
     for (let i = begin; i <= end; i++) masked[i] = ' '.repeat(lines[i].length);
+    maskedTo = end;
   }
   for (const node of fromMarkdown(masked.join('\n')).children) {
     if (node.type !== 'heading' || node.depth !== 1 || !node.position) continue;

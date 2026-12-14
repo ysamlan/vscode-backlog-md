@@ -1154,11 +1154,11 @@ export class BacklogParser {
     // Context, Decision, Consequences and Alternatives, found by the scan the writer uses.
     // Upstream v1.56+ wraps each body in `<!-- SECTION:CONTEXT:BEGIN -->` ... `:END -->`.
     const body = lines.slice(lineIndex).join('\n');
-    // The first of each, trimmed, as upstream's getDecisionSections reads them (its writer
-    // refuses a decision with two, and marker lines in a body)
+    // The first of each, with LF line breaks, trimmed, as upstream's getDecisionSections reads
+    // them (its writer refuses a decision with two, and marker lines in a body)
     const texts: Partial<Record<DecisionKey, string>> = {};
     for (const range of decisionSectionRanges(body)) {
-      texts[range.key] ??= body.slice(range.bodyStart, range.bodyEnd).trim();
+      texts[range.key] ??= body.slice(range.bodyStart, range.bodyEnd).replace(/\r\n/g, '\n').trim();
     }
     for (const key of DECISION_KEY_LIST) decision[key] = texts[key] || undefined;
 

@@ -2446,7 +2446,14 @@ export class BacklogWriter {
   ): string {
     const ranges = decisionSectionRanges(body);
     const seen = new Set<DecisionKey>();
-    for (const { key } of ranges) {
+    for (const { key, bodyStart, bodyEnd } of ranges) {
+      // mdast ends a line at a bare CR, the body lookup only at LF: upstream's writer would
+      // write such an inverted range and corrupt the file
+      if (bodyEnd < bodyStart) {
+        throw new Error(
+          `Decision ${decisionId}'s "## ${sectionHeading(key)}" section cannot be found reliably: its file mixes line endings (a bare CR). Use LF or CRLF line endings and try again`
+        );
+      }
       // As upstream's assertUniqueDecisionSections: which of two sections is meant is unclear
       if (seen.has(key)) {
         throw new Error(

@@ -228,6 +228,24 @@ describe('scanSections', () => {
     expect(titleHeading(body)).toBe('# Architecture choice');
   });
 
+  it('masks only outermost blocks: a marker quoted in one block pairs with nothing', () => {
+    const body =
+      '## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\n<!-- SECTION:NOTES:BEGIN -->\n<!-- SECTION:DESCRIPTION:END -->\n\n# Architecture choice\n\n## Implementation Plan\n\n<!-- SECTION:PLAN:BEGIN -->\n<!-- SECTION:NOTES:END -->\n<!-- SECTION:PLAN:END -->\n';
+    expect(titleHeading(body)).toBe('# Architecture choice');
+  });
+
+  it('reads a body that starts with a byte order mark as upstream reads it without one', () => {
+    const body = '# Title\n\n## Context\nOne\n\n## Context\nTwo';
+    const shifted = decisionSectionRanges(body).map((range) => ({
+      ...range,
+      bodyStart: range.bodyStart + 1,
+      bodyEnd: range.bodyEnd + 1,
+    }));
+    expect(shifted).toHaveLength(2);
+    expect(decisionSectionRanges(`\uFEFF${body}`)).toEqual(shifted);
+    expect(titleHeading(`\uFEFF${body}`)).toBe('# Title');
+  });
+
   it('finds no title heading in a body without one', () => {
     expect(titleHeading('## Context\n\n#hashtag\n')).toBeUndefined();
   });

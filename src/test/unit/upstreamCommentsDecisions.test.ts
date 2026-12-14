@@ -449,6 +449,28 @@ describe('decision section markers', () => {
     expect(body(fs.readFileSync(filePath, 'utf-8'))).toBe(written);
   });
 
+  it('reads CRLF sections with LF line breaks, as upstream, so saving them back changes nothing', async () => {
+    const content = UPSTREAM_DECISION.replace(/\n/g, '\r\n');
+    const filePath = writeFile('decisions/decision-3 - Use-Svelte.md', content);
+    const decision = await parser.getDecision('DECISION-3');
+    expect(decision?.context).toBe('Ctx text.\n\n## Not a heading\n\nmore context.');
+
+    await writer.updateDecision('DECISION-3', { context: decision?.context }, parser);
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(content);
+  });
+
+  it('refuses an edit when a bare CR makes a section end before it starts', async () => {
+    // mdast ends lines at a bare CR, upstream's body lookup only at LF: upstream's writer
+    // would write the inverted range and corrupt the file
+    const content =
+      "---\nid: decision-1\ntitle: CR\ndate: '2026-11-20T10:00:00Z'\nstatus: proposed\n---\n## Context\rOld\r## Decision\nKept.\n";
+    const filePath = writeFile('decisions/decision-1 - CR.md', content);
+    await expect(
+      writer.updateDecision('DECISION-1', { status: 'accepted' }, parser)
+    ).rejects.toThrow(/line endings/);
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(content);
+  });
+
   it('migrates legacy sections on a status-only edit, and leaves a no-op edit alone', async () => {
     const content =
       "---\nid: decision-1\ntitle: Legacy\ndate: '2026-11-20T10:00:00Z'\nstatus: proposed\n---\n## Context\n\nCtx.\n";
