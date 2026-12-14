@@ -4,7 +4,7 @@ title: Read checklist item lines with upstream's pattern
 status: Done
 assignee: []
 created_date: '2026-12-14T13:14:00Z'
-updated_date: '2026-12-14T16:26:00Z'
+updated_date: '2026-12-14T16:29:00Z'
 labels:
   - upstream-parity
 dependencies:
@@ -68,6 +68,8 @@ Local Codex review, pass 4 (1 x P2, 1 x P3), both fixed: (1) the invalid-mark ch
 Local Codex review, pass 5 (1 x P2), fixed: an item renamed to text holding a pasted U+2028 was kept in the file as text, so it dropped out of the list shown; the read-back check could not see it, since it is no item on either side. The writer now refuses a checklist-editor save (item lines only) where a line would not read back as an item, before the unchanged-list comparison, which could otherwise skip it silently. This replaces the pass-2 merge-in-place test. Test sends a renamed item and an added one; both are refused with nothing written.
 
 Local Codex review, pass 6 (1 x P3), fixed: when the writer refused a checklist save (now also for an item that won't read back), the detail panel kept showing the refused edit and Checklist.svelte kept the rename it remembers for its next toggle, so the next click named text the file doesn't have and was ignored as stale. TaskDetailProvider now re-sends the task after a failed acceptanceCriteria/definitionOfDone save, which shows the file as it is and ends the remembered rename (the existing Playwright test 'a refresh ends the saved rename' covers the webview side). Text fields are left alone, so a refused description autosave keeps what the user typed. Provider unit test for both cases.
+
+Local Codex review, pass 7 (1 x P3), declined: editing an unmarked list that ends the body drops trailing whitespace from the body's last line even when that line is text (say the end of an indented code example), because checklistSection ends such a section where the body's text does. Upstream does the same: it trims the body before reading and writes the trimmed body back (updateChecklistInBody's stripped.trim()). The loss is trailing whitespace at the very end of the file only. Stopped the local review loop here: seven passes, each finding narrower edge cases.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
@@ -75,11 +77,11 @@ Local Codex review, pass 6 (1 x P3), fixed: when the writer refused a checklist 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
 The extension now reads checklist items with upstream v1.57.4's pattern, so the panel shows the same items as the Backlog CLI and web UI.
 
-- An item is an unindented `- [ ] ` or `- [x] ` line (lowercase x, one space). Indented lines, `[X]` and unspaced lines are text.
+- An item is an unindented `- [ ] ` or `- [x] ` line (lowercase x, one space). Indented lines, `[X]` and unspaced lines are text. As upstream trims the body before reading, the last line of a list that ends the body is read trimmed.
 - In a list without section markers, `#N ` is part of the item's text (`#1 Foo`), as upstream's legacy pattern reads it; saving such a list writes it in markers as `- [ ] #1 #1 Foo`, as upstream's save does, and reads back as shown. Sending back the items shown is an unchanged list.
-- A checklist with a `- [X]`-style row refuses toggles and saves with upstream's "Invalid … checkbox mark" error, rather than leave a row that looks checked as text.
-- Kept divergence: a save keeps lines the parser reads as text; upstream's writer drops an indented checkbox line.
-- AGENTS.md and the scanner header document the rule.
+- A checklist with a `- [X]`-style row refuses toggles and saves with upstream's "Invalid … checkbox mark" error. The check ports upstream's loop, including its code fence and raw HTML rules.
+- Saves keep what they don't own: lines the parser reads as text (upstream's writer drops an indented checkbox line), and an item's trailing spaces when a section is added after its list. An editor save whose item would not read back as one (a pasted U+2028) is refused, and the detail panel then shows the file as it is.
+- Kept divergences, documented in AGENTS.md and the scanner header: indented checkbox lines kept on save; an item is a whole LF line (a line holding U+2028 is text, where upstream splits it).
 
-Tests: new parser and writer tests for each case; older tests that pinned the wider rule were updated. bun run test (1270), lint and typecheck pass; the write comparison against upstream is unchanged.
+Tests: parser, writer and provider tests for each case; older tests that pinned the wider rule were updated. bun run test (1284), lint and typecheck pass; the write comparison against upstream is unchanged (0 bad).
 <!-- SECTION:FINAL_SUMMARY:END -->
