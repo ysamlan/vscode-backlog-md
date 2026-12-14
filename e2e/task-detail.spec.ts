@@ -980,6 +980,28 @@ test.describe('Task Detail', () => {
       });
     });
 
+    test('a refresh ends the saved rename, so later toggles name the text shown', async ({
+      page,
+    }) => {
+      await page.locator('[data-testid="acceptanceCriteria-item-2"] .checklist-text').click();
+      await page.locator('[data-testid="acceptanceCriteria-item-input-2"]').fill('Renamed');
+      await page.locator('[data-testid="acceptanceCriteria-item-input-2"]').press('Enter');
+      // The refresh shows the old text again (renamed back elsewhere)
+      await postMessageToWebview(page, { type: 'taskData', data: sampleTaskData });
+      await clearPostedMessages(page);
+
+      await page.locator('[data-testid="acceptanceCriteria-toggle-2"]').click();
+
+      const message = await getLastPostedMessage(page);
+      expect(message).toEqual({
+        type: 'toggleChecklistItem',
+        listType: 'acceptanceCriteria',
+        itemId: 2,
+        itemText: 'Second acceptance criterion',
+        itemChecked: false,
+      });
+    });
+
     test('drops an edit when same-text items swap on disk', async ({ page }) => {
       const verify = (firstChecked: boolean) => ({
         type: 'taskData',

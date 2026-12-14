@@ -4,7 +4,7 @@ title: 'Identify checklist items by position, as upstream does, not by their #N 
 status: Done
 assignee: []
 created_date: '2026-12-14T03:34:00Z'
-updated_date: '2026-12-14T13:47:00Z'
+updated_date: '2026-12-14T14:01:00Z'
 labels:
   - upstream-parity
 dependencies:
@@ -70,6 +70,8 @@ Second local Codex pass (4 x P2), all fixed: (1) an edit whose text named two it
 Third local Codex pass. Fixed (3 x P2): (1) an edit could resolve against another task that loaded with the same item text at another position, and the blur on the moved input saved the draft there (shared DoD defaults make that plausible): the edit now records its task and resolves to nothing in another; (2) clicking the edited item's checkbox, then pressing Enter, saved the list with the old state and undid the toggle: that click now saves the text and the new state in one updateField; (3) same-text items swapping on disk could keep the edit on the wrong one: the edit also records the item's checked state, and a non-unique text never relocates. Playwright tests for each; all three failed before the fix. Declined (P3): a refresh landing between pointer-down and click on a checkbox reuses the button for the item now at that position. The window is one click long, upstream's web UI has the same race with no guard, and the writer's text/state check already refuses a stale toggle in the more likely case.
 
 Fourth local Codex pass. Fixed (2 x P2, both from the previous round): clicking the edited item's checkbox with the text unchanged rewrote the whole list (renumbering, indentation): it now closes the editor and sends a plain toggle; a toggle right after saving a rename, before the view refreshed, named the old text and was refused: the view remembers the rename it saved and names that text until the refresh shows it. Playwright tests for both; each failed before the fix. Declined (P2): the detail view's toggle carries no task ID, so a click during a task switch can reach the incoming task. That race predates this branch and applies to every detail-view field edit; the new text/state check makes a wrong-task toggle rarer than the old #N lookup did, where any task with that #N matched. Worth its own task if it matters.
+
+Remote Codex review on PR #46 (1 x P2), fixed: the saved rename that a toggle names was never cleared, so after the text changed back elsewhere every click on that item was refused. It now holds only while the view shows the list it was saved against; a refresh brings a new list and ends it. Playwright test 'a refresh ends the saved rename...' failed before the fix.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

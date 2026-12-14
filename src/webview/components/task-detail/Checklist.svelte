@@ -49,9 +49,14 @@
     const matches = items.filter((item) => item.text === original);
     return matches.length === 1 ? matches[0].id : null;
   });
-  // The last rename saved, until the view refreshes with it: a toggle of that item names the
-  // text the file now holds
-  let savedRename: { taskId: string; id: number; from: string; to: string } | null = null;
+  // The last rename saved, until the view refreshes: a toggle of that item names the text the
+  // file now holds. A refresh brings a new items list, which ends it
+  let savedRename: {
+    shown: ChecklistItem[];
+    id: number;
+    from: string;
+    to: string;
+  } | null = null;
   let newItemText = $state('');
   let prevTaskId = '';
 
@@ -94,14 +99,14 @@
     const from = editing?.original;
     editing = null;
     if (id === null || from === undefined) return;
-    if (editingText !== from) savedRename = { taskId, id, from, to: editingText };
+    if (editingText !== from) savedRename = { shown: items, id, from, to: editingText };
     reconstructAndSave(items.map((item) => (item.id === id ? { ...item, text: editingText } : item)));
   }
 
   /** The item's text as the file holds it: a rename just saved, else what is shown */
   function fileText(item: ChecklistItem): string {
     const rename = savedRename;
-    return rename && rename.taskId === taskId && rename.id === item.id && rename.from === item.text
+    return rename && rename.shown === items && rename.id === item.id && rename.from === item.text
       ? rename.to
       : item.text;
   }
