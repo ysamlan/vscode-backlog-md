@@ -1660,8 +1660,6 @@ export class BacklogWriter {
     // Criteria #1 never flips Definition of Done #1 (both lists number from #1). The body is
     // scanned alone, from where the parser splits it, so YAML is never scanned.
     const start = bodyStart(content);
-    // With ambiguous markers the parser shows no items (upstream's parseChecklist): none toggles
-    if (scanBody(content.slice(start)).malformed.has(listType)) return;
     const bodyRange = this.findChecklistSectionRange(content.slice(start), listType);
     const range = bodyRange && {
       start: start + bodyRange.start,
@@ -1755,13 +1753,17 @@ export class BacklogWriter {
   /**
    * Locate the body range that holds a given checklist's items, so a toggle can be scoped to
    * that section: the section updateChecklistInBody replaces, between its markers or from its
-   * heading to the next; null when there is none (the caller falls back to the whole body).
+   * heading to the next; null when there is none, or when its markers are ambiguous.
    */
   private findChecklistSectionRange(
     content: string,
     listType: 'acceptanceCriteria' | 'definitionOfDone'
   ): { start: number; end: number } | null {
-    const section = findSection(scanSections(content), listType);
+    const { sections, malformed } = scanBody(content);
+    // With ambiguous markers the parser shows no items (upstream's parseChecklist): none
+    // to compare or toggle
+    if (malformed.has(listType)) return null;
+    const section = findSection(sections, listType);
     return section ? sectionBodyRange(content, section) : null;
   }
 

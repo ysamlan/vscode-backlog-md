@@ -613,6 +613,9 @@ describe('the parser and writer read the same sections', () => {
     expect((await parser.getTask('TASK-9'))?.acceptanceCriteria).toEqual([]);
     await writer.toggleChecklistItem('TASK-9', 'acceptanceCriteria', 1, parser);
     expect(fs.readFileSync(filePath, 'utf-8')).toBe(content);
+    // Saving the items shown (none) changes nothing, so it is not refused
+    await writer.updateTask('TASK-9', { acceptanceCriteria: '' } as never, parser);
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(content);
 
     await expect(
       writer.updateTask('TASK-9', { acceptanceCriteria: '- [x] #1 One' } as never, parser)

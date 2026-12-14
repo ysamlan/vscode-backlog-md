@@ -305,49 +305,20 @@ export type SectionKey =
   | 'consequences'
   | 'alternatives';
 
-/** Each section's written heading, the heading titles it is read from, and its marker family. */
-const SECTION_DEFINITIONS: Record<SectionKey, { heading: string; title: RegExp; family: string }> =
-  {
-    description: { heading: 'Description', title: /^description$/i, family: 'SECTION:DESCRIPTION' },
-    acceptanceCriteria: {
-      heading: 'Acceptance Criteria',
-      title: /^acceptance criteria$/i,
-      family: 'AC',
-    },
-    definitionOfDone: {
-      heading: 'Definition of Done',
-      title: /^definition of done$/i,
-      family: 'DOD',
-    },
-    implementationPlan: {
-      heading: 'Implementation Plan',
-      title: /^implementation plan$/i,
-      family: 'SECTION:PLAN',
-    },
-    implementationNotes: {
-      heading: 'Implementation Notes',
-      title: /^implementation notes$/i,
-      family: 'SECTION:NOTES',
-    },
-    finalSummary: {
-      heading: 'Final Summary',
-      title: /^final summary$/i,
-      family: 'SECTION:FINAL_SUMMARY',
-    },
-    comments: { heading: 'Comments', title: /^comments$/i, family: 'COMMENTS' },
-    context: { heading: 'Context', title: /^context$/i, family: 'SECTION:CONTEXT' },
-    decision: { heading: 'Decision', title: /^decision$/i, family: 'SECTION:DECISION' },
-    consequences: {
-      heading: 'Consequences',
-      title: /^consequences$/i,
-      family: 'SECTION:CONSEQUENCES',
-    },
-    alternatives: {
-      heading: 'Alternatives',
-      title: /^alternatives$/i,
-      family: 'SECTION:ALTERNATIVES',
-    },
-  };
+/** Each section's heading (written, and read in any letter case) and its marker family. */
+const SECTION_DEFINITIONS: Record<SectionKey, { heading: string; family: string }> = {
+  description: { heading: 'Description', family: 'SECTION:DESCRIPTION' },
+  acceptanceCriteria: { heading: 'Acceptance Criteria', family: 'AC' },
+  definitionOfDone: { heading: 'Definition of Done', family: 'DOD' },
+  implementationPlan: { heading: 'Implementation Plan', family: 'SECTION:PLAN' },
+  implementationNotes: { heading: 'Implementation Notes', family: 'SECTION:NOTES' },
+  finalSummary: { heading: 'Final Summary', family: 'SECTION:FINAL_SUMMARY' },
+  comments: { heading: 'Comments', family: 'COMMENTS' },
+  context: { heading: 'Context', family: 'SECTION:CONTEXT' },
+  decision: { heading: 'Decision', family: 'SECTION:DECISION' },
+  consequences: { heading: 'Consequences', family: 'SECTION:CONSEQUENCES' },
+  alternatives: { heading: 'Alternatives', family: 'SECTION:ALTERNATIVES' },
+};
 
 /** The heading title upstream writes for a section. */
 export function sectionHeading(key: SectionKey): string {
@@ -363,7 +334,10 @@ export function sectionMarkers(key: SectionKey): { begin: string; end: string } 
 }
 
 export interface BodySection {
-  /** Which known section the heading names, or undefined for any other `## ` heading */
+  /**
+   * Which known section the heading names. Decision rules list every `## ` heading, so
+   * there it is undefined for any other title; task rules list known sections only.
+   */
   key: SectionKey | undefined;
   /** The heading text after `## `, trimmed */
   title: string;
@@ -371,7 +345,11 @@ export interface BodySection {
   start: number;
   /** Offset just past the heading line's text (its newline, or the body's end) */
   headingEnd: number;
-  /** Offset of the next section's heading, or the body's end */
+  /**
+   * Where the section ends: the body's end, or the line that ends it (under decision rules
+   * the next heading; under task rules the line just after a marked section's END, or the
+   * next heading its rule ends at)
+   */
   end: number;
   /**
    * The section's marked body, when its own BEGIN marker follows the heading and blank lines
@@ -500,29 +478,37 @@ export const CHECKLIST_KEYS: ReadonlySet<SectionKey> = new Set([
   'definitionOfDone',
 ]);
 
+/** A task's sections, in upstream's order. */
+const TASK_KEYS = [
+  'description',
+  'acceptanceCriteria',
+  'definitionOfDone',
+  'implementationPlan',
+  'implementationNotes',
+  'comments',
+  'finalSummary',
+] as const;
+type TaskKey = (typeof TASK_KEYS)[number];
+
 /**
  * The text sections, which upstream finds without markers by `legacySectionRegex` and refuses
  * to rewrite over a real heading (`mustKeepLegacySection`).
  */
-export const TEXT_KEYS: ReadonlySet<SectionKey> = new Set([
+const TEXT_KEY_LIST: readonly TaskKey[] = [
   'description',
   'implementationPlan',
   'implementationNotes',
   'finalSummary',
-]);
+];
+export const TEXT_KEYS: ReadonlySet<SectionKey> = new Set(TEXT_KEY_LIST);
 
 /**
- * The titles upstream knows (section-titles.ts, with its variants, and "Acceptance Criteria
- * (Optional)"). An unmarked text section ends at a `## ` line naming any of them but its own.
+ * The titles upstream knows: the task sections' own, and the variants in section-titles.ts
+ * (with "Acceptance Criteria (Optional)"). An unmarked text section ends at a `## ` line naming
+ * any of them but its own.
  */
 const KNOWN_SECTION_TITLES = [
-  'Description',
-  'Acceptance Criteria',
-  'Definition of Done',
-  'Implementation Plan',
-  'Implementation Notes',
-  'Comments',
-  'Final Summary',
+  ...TASK_KEYS.map(sectionHeading),
   'Acceptance Criteria (Optional)',
   'Implementation Plan (Optional)',
   'Implementation Notes (Optional)',
@@ -535,7 +521,9 @@ const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$
 /**
  * How a task section is found, as upstream v1.57.4 finds it, code fences and lists ignored.
  * `heading` is tested against a line with trailing whitespace trimmed, `ends` against the
- * whole line: the first line after the heading it matches ends an unmarked section.
+ * whole line (`##` and two spaces is a checklist's end; for the other rules trimming changes
+ * nothing): the first line after the heading it matches ends an unmarked section. Every one
+ * of them starts `##`.
  * - A text section: `## Title`, one space, its own title only (`legacySectionRegex`,
  *   `findSentinelBlocks`); it ends at the next `## <known title>` line
  *   (`structuredSectionLookahead`), so an unknown `## ` heading is part of its text.
@@ -543,18 +531,8 @@ const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$
  *   `##` line of any title.
  * - Comments: `## Comments`; it ends at the next `##` line (`commentsLegacyRegex`).
  */
-const TASK_RULES = new Map<SectionKey, { heading: RegExp; ends: RegExp }>(
-  (
-    [
-      'description',
-      'acceptanceCriteria',
-      'definitionOfDone',
-      'implementationPlan',
-      'implementationNotes',
-      'comments',
-      'finalSummary',
-    ] as const
-  ).map((key) => {
+const TASK_RULES = Object.fromEntries(
+  TASK_KEYS.map((key) => {
     const title = SECTION_DEFINITIONS[key].heading;
     if (CHECKLIST_KEYS.has(key)) {
       return [
@@ -570,7 +548,25 @@ const TASK_RULES = new Map<SectionKey, { heading: RegExp; ends: RegExp }>(
       { heading, ends: new RegExp(`^## (?:${others.map(escapeRegex).join('|')})(?:\\s|$)`, 'i') },
     ];
   })
-);
+) as Record<TaskKey, { heading: RegExp; ends: RegExp }>;
+
+/** The task section a line (trailing whitespace trimmed) is the heading of, if any. */
+function taskHeading(text: string): TaskKey | undefined {
+  return text.startsWith('##')
+    ? TASK_KEYS.find((key) => TASK_RULES[key].heading.test(text))
+    : undefined;
+}
+
+/** A section from its heading line, running to the body's end until something ends it. */
+function headingSection(
+  key: SectionKey | undefined,
+  title: string,
+  offset: number,
+  lineLength: number,
+  bodyLength: number
+): BodySection {
+  return { key, title, start: offset, headingEnd: offset + lineLength, end: bodyLength };
+}
 
 export interface BodyScan {
   sections: BodySection[];
@@ -583,10 +579,23 @@ export interface BodyScan {
   malformed: Map<SectionKey, ChecklistIssue>;
 }
 
-/** A non-blank line outside blocks (`text`, trailing whitespace trimmed), or a block. */
+/**
+ * A non-blank line outside blocks (`text`, trailing whitespace trimmed; `heading`, the task
+ * section it is the heading of), or a block.
+ */
+type LineEntry = {
+  offset: number;
+  end: number;
+  text: string;
+  heading?: TaskKey;
+  family?: undefined;
+};
 type ScanEntry =
-  | { offset: number; end: number; text: string; family?: undefined }
+  | LineEntry
   | { offset: number; end: number; family: string; marked: NonNullable<BodySection['marked']> };
+
+const isLine = (entry: ScanEntry | undefined): entry is LineEntry =>
+  entry !== undefined && entry.family === undefined;
 
 /**
  * The text sections (Description, Plan, Notes, Final Summary) of a task, chosen as upstream
@@ -604,63 +613,61 @@ type ScanEntry =
  * A block owns its text: no line in it is a heading (upstream's regexes see through blocks).
  */
 function taskTextSections(entries: readonly ScanEntry[], length: number): BodySection[] {
-  type Candidate = BodySection & { key: SectionKey };
-  const marked = new Map<SectionKey, Candidate[]>();
-  const unmarked = new Map<SectionKey, Candidate[]>();
-  for (const key of TEXT_KEYS) {
-    const rule = TASK_RULES.get(key);
-    if (!rule) continue;
+  type Candidate = BodySection & { key: TaskKey };
+  const candidates = TEXT_KEY_LIST.map((key) => {
+    const { ends } = TASK_RULES[key];
     const { family } = SECTION_DEFINITIONS[key];
-    const heading = (entry: ScanEntry | undefined) =>
-      entry?.family === undefined && entry !== undefined && rule.heading.test(entry.text);
-    const candidate = (entry: ScanEntry & { text: string }): Candidate => ({
+    const isHeading = (entry: ScanEntry | undefined): entry is LineEntry =>
+      isLine(entry) && entry.heading === key;
+    const candidate = (entry: LineEntry): Candidate => ({
+      ...headingSection(
+        key,
+        entry.text.slice(2).trim(),
+        entry.offset,
+        entry.end - entry.offset,
+        length
+      ),
       key,
-      title: entry.text.slice(2).trim(),
-      start: entry.offset,
-      headingEnd: entry.end,
-      end: length,
     });
-    const own: Candidate[] = [];
+    const marked: Candidate[] = [];
+    const unmarked: Candidate[] = [];
     entries.forEach((entry, i) => {
       const block = entries[i + 1];
-      if (heading(entry) && entry.family === undefined && block?.family === family) {
-        own.push({ ...candidate(entry), end: block.end, marked: block.marked });
+      if (isHeading(entry) && block?.family === family) {
+        marked.push({ ...candidate(entry), end: block.end, marked: block.marked });
       }
     });
-    marked.set(key, own);
-    const legacy: Candidate[] = [];
     for (let i = 0; i < entries.length; i++) {
       const entry = entries[i];
-      if (!heading(entry) || entry.family !== undefined) continue;
+      if (!isHeading(entry)) continue;
       const found = candidate(entry);
       // Skip the first line after the heading, then stop at another known title
       let j = i + 2;
-      while (
-        j < entries.length &&
-        (entries[j].family !== undefined || !rule.ends.test((entries[j] as { text: string }).text))
-      ) {
+      while (j < entries.length) {
+        const next = entries[j];
+        if (isLine(next) && next.text.startsWith('##') && ends.test(next.text)) break;
         j++;
       }
       if (j < entries.length) found.end = entries[j].offset;
-      legacy.push(found);
+      unmarked.push(found);
       i = j - 1;
     }
-    unmarked.set(key, legacy);
-  }
+    return { key, marked, unmarked };
+  });
   const collected: Candidate[] = [];
   const overlaps = (a: BodySection, b: BodySection) => a.start < b.end && b.start < a.end;
-  for (const key of TEXT_KEYS) {
-    collected.push(...(marked.get(key) ?? []));
-    for (const candidate of unmarked.get(key) ?? []) {
+  for (const { marked, unmarked } of candidates) {
+    collected.push(...marked);
+    for (const candidate of unmarked) {
       if (!collected.some((range) => overlaps(range, candidate))) collected.push(candidate);
     }
   }
   const chosen: BodySection[] = [];
-  for (const key of TEXT_KEYS) {
+  for (const { key, marked, unmarked } of candidates) {
     const others = collected.filter((range) => range.key !== key);
     const free = (candidate: BodySection) =>
       !others.some((range) => candidate.start >= range.start && candidate.start < range.end);
-    const section = (marked.get(key) ?? []).find(free) ?? (unmarked.get(key) ?? []).find(free);
+    const section = marked.find(free) ?? unmarked.find(free);
     if (section) chosen.push(section);
   }
   return chosen;
@@ -723,7 +730,7 @@ export function scanBody(body: string, rules: SectionRules = 'task'): BodyScan {
         bodyStart: offset + line.length + 1,
         bodyEnd: endOffset,
       };
-      entries.push({ offset, end: afterEnd, family: marker[1], marked });
+      if (rules === 'task') entries.push({ offset, end: afterEnd, family: marker[1], marked });
       const owner = (rules === 'task' ? [awaitingMarker, openList] : [open]).find(
         (section) =>
           section?.key &&
@@ -746,7 +753,8 @@ export function scanBody(body: string, rules: SectionRules = 'task'): BodyScan {
       i = endLine;
       continue;
     }
-    entries.push({ offset, end: offset + line.length, text });
+    const heading = rules === 'task' ? taskHeading(text) : undefined;
+    if (rules === 'task') entries.push({ offset, end: offset + line.length, text, heading });
     // Whether this is the first line after the open section's heading
     const firstLine = open !== undefined && open === awaitingMarker;
     awaitingMarker = undefined;
@@ -757,40 +765,35 @@ export function scanBody(body: string, rules: SectionRules = 'task'): BodyScan {
     }
     let section: BodySection | undefined;
     if (rules === 'task') {
-      const whole = line.replace(/\r$/, '');
-      for (const current of [openList, firstLine ? undefined : open]) {
-        // As upstream's legacy regexes, the first line after a Comments heading never ends it
-        if (current && TASK_RULES.get(current.key as SectionKey)?.ends.test(whole)) {
-          current.end = offset;
-          if (current === open) open = undefined;
-          else openList = undefined;
+      if (text.startsWith('##')) {
+        const whole = line.replace(/\r$/, '');
+        for (const current of [openList, firstLine ? undefined : open]) {
+          // As upstream's legacy regexes, the first line after a Comments heading never ends it
+          if (current && TASK_RULES[current.key as TaskKey].ends.test(whole)) {
+            current.end = offset;
+            if (current === open) open = undefined;
+            else openList = undefined;
+          }
         }
       }
-      const named = [...TASK_RULES].find(([, r]) => r.heading.test(text))?.[0];
-      if (named && (CHECKLIST_KEYS.has(named) || (named === 'comments' && !open))) {
-        section = {
-          key: named,
-          title: text.slice(2).trim(),
-          start: offset,
-          headingEnd: offset + line.length,
-          end: body.length,
-        };
+      if (heading && CHECKLIST_KEYS.has(heading)) {
+        section = headingSection(heading, text.slice(2).trim(), offset, line.length, body.length);
+        openList = section;
+      } else if (heading === 'comments' && !open) {
+        section = headingSection(heading, text.slice(2).trim(), offset, line.length, body.length);
+        open = section;
       }
     } else if (outsideCode && /^ {0,3}## /.test(line)) {
       const title = text.trim().slice(3).trim();
       if (open) open.end = offset;
-      section = {
-        key: SECTION_KEYS.find((key) => SECTION_DEFINITIONS[key].title.test(title)),
-        title,
-        start: offset,
-        headingEnd: offset + line.length,
-        end: body.length,
-      };
+      const key = SECTION_KEYS.find(
+        (k) => SECTION_DEFINITIONS[k].heading.toLowerCase() === title.toLowerCase()
+      );
+      section = headingSection(key, title, offset, line.length, body.length);
+      open = section;
     }
     if (section) {
       sections.push(section);
-      if (rules === 'task' && CHECKLIST_KEYS.has(section.key as SectionKey)) openList = section;
-      else open = section;
       awaitingMarker = section;
     }
     offset += line.length + 1;
@@ -818,8 +821,9 @@ export function scanSections(body: string, rules: SectionRules = 'task'): BodySe
  * it. Upstream's writer drops such a section on every save; BacklogWriter marks it instead.
  */
 export function trailingEmptyTextSection(text: string): SectionKey | undefined {
-  const last = text.trimEnd().split('\n').pop()?.trimEnd() ?? '';
-  return [...TEXT_KEYS].find((key) => TASK_RULES.get(key)?.heading.test(last));
+  const trimmed = text.trimEnd();
+  const key = taskHeading(trimmed.slice(trimmed.lastIndexOf('\n') + 1));
+  return key && TEXT_KEYS.has(key) ? key : undefined;
 }
 
 /**
@@ -829,15 +833,18 @@ export function trailingEmptyTextSection(text: string): SectionKey | undefined {
  * its own. Self-closing raw-text tags (`<pre/>`) are masked first, as upstream does.
  */
 export function legacySectionHeading(text: string): string | undefined {
+  // A top-level level-2 heading needs an ATX `##` line or a setext `-` underline: without
+  // either, skip the parse
+  if (!/^ {0,3}(?:##(?:[\t ]|$)|-+[\t ]*$)/m.test(text)) return undefined;
   const markdown = text.replace(/^ {0,3}<(?:pre|script|style|textarea)\/>[\t ]*$/gim, (line) =>
     line.replace(/</g, 'x')
   );
   const heading = fromMarkdown(markdown).children.find(
     (node) => node.type === 'heading' && node.depth === 2
   );
-  if (!heading) return undefined;
-  const { start, end } = heading.position ?? {};
-  return text.slice(start?.offset, end?.offset).split('\n')[0].trimEnd();
+  if (!heading?.position) return undefined;
+  const { start, end } = heading.position;
+  return text.slice(start.offset, end.offset).split('\n')[0].trimEnd();
 }
 
 /**
