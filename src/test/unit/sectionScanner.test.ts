@@ -834,17 +834,25 @@ describe('the parser and writer read the same sections', () => {
 
   it("checks an editing session's saves against the text it started from, not its autosaves", async () => {
     // The editor autosaves while typing; every save carries the text the session started from
+    // and what the session last wrote
     const legacy =
       '\n## Description\n\nIntro.\n\n## Background\n\nHistory.\n\n## Final Summary\n\nDone.\n';
     const filePath = writeFile('tasks/task-9 - Sections.md', `${FRONTMATTER}${legacy}`);
     const base = (await parser.getTask('TASK-9'))?.description ?? '';
-    const save = (description: string) =>
-      writer.updateTask('TASK-9', { description }, parser, undefined, {
-        sectionBases: { description: base },
+    let written: string | undefined;
+    const save = async (description: string) => {
+      await writer.updateTask('TASK-9', { description }, parser, undefined, {
+        editSessions: { description: { base, written } },
       });
-    await save(`${base}\n\nMore.`);
+      written = description;
+    };
+    // The append ends in a newline: the kept text is trimmed, as upstream trims it
+    await save(`${base}\n\nMore.\n`);
+    expect(body(fs.readFileSync(filePath, 'utf-8'))).toBe(
+      legacy.replace('History.\n', 'History.\n\nMore.\n')
+    );
 
-    // Without the base, a save of shorter text drops text after the heading: refused
+    // Without the session, a save of shorter text drops text after the heading: refused
     await expect(
       writer.updateTask('TASK-9', { description: `${base}\n\nMore` }, parser)
     ).rejects.toThrow('Cannot replace Description without section markers');
@@ -860,23 +868,27 @@ describe('the parser and writer read the same sections', () => {
     expect(task?.finalSummary).toBe('Done.');
   });
 
-  it('refuses a session save that drops its base, or whose base the section no longer starts with', async () => {
+  it('checks a session save as upstream does once someone else changed the section', async () => {
     const legacy =
       '\n## Implementation Plan\n\nSteps.\n\n## Background\n\nHistory.\n\n## Final Summary\n\nDone.\n';
-    const filePath = writeFile('tasks/task-9 - Sections.md', `${FRONTMATTER}${legacy}`);
-    for (const [implementationPlan, base] of [
-      // The new text drops text after the heading in the base
-      ['Steps.', 'Steps.\n\n## Background\n\nHistory.'],
-      // The section on disk does not start with the base
-      ['Other.\n\n## Background', 'Other.\n\n## Background'],
+    const base = 'Steps.\n\n## Background\n\nHistory.';
+    // Another editor appended to the section after the session's last write
+    const appended = legacy.replace('History.\n', 'History.\n\n## External\n\nTheirs.\n');
+    const filePath = writeFile('tasks/task-9 - Sections.md', `${FRONTMATTER}${appended}`);
+    for (const [implementationPlan, written] of [
+      // Escape, or a save of the session's own text, would drop the append
+      [base, undefined],
+      [`${base}\n\nMine.`, `${base}\n\nMine`],
+      // A save that drops text from the session's base
+      ['Steps.', undefined],
     ]) {
       await expect(
         writer.updateTask('TASK-9', { implementationPlan }, parser, undefined, {
-          sectionBases: { implementationPlan: base },
+          editSessions: { implementationPlan: { base, written } },
         })
       ).rejects.toThrow('Cannot replace Implementation Plan without section markers');
     }
-    expect(fs.readFileSync(filePath, 'utf-8')).toBe(`${FRONTMATTER}${legacy}`);
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(`${FRONTMATTER}${appended}`);
   });
 
   it('marks an empty section before adding one after it, so the new one is not taken in', async () => {

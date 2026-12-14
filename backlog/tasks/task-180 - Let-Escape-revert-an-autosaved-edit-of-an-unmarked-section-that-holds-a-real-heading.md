@@ -6,7 +6,7 @@ title: >-
 status: Done
 assignee: []
 created_date: '2026-12-14T03:34:00Z'
-updated_date: '2026-12-14T18:26:00Z'
+updated_date: '2026-12-14T18:32:00Z'
 labels:
   - writer
 dependencies:
@@ -49,6 +49,10 @@ Final design: every save from a text editor carries `base`, the text its editing
 Found while writing the Playwright test: Escape called editor.setContent after clearing the debounce. setContent fires a change event, so the editor queued a save, and onDestroy flushed a second save after Escape's. Escape now restores the content before clearing the pending save.
 
 /simplify also: the provider makes one updateTask call (the first version branched), and handleConflict no longer has an unused default.
+
+Local Codex review, pass 1 (two findings, both fixed):
+- P1: the base check counted everything after the base as the session's own text. An append from another editor while the panel was open (the file watcher refreshes currentFileHash, so no conflict) would be dropped by the next autosave or Escape, even one adding a `##` heading. Fix: TaskDetailProvider remembers what each session (task file, field, base) last wrote successfully, and passes `{ editSessions: { [field]: { base, written } } }`. The writer checks against the base only while the section's text still equals `written` (or the base, before the first write); otherwise it checks against the file's text, as upstream does. Overwrite Anyway after a conflict passes no session.
+- P3: Escape after an autosaved append ending in a newline left an extra blank line, because the kept text was written untrimmed and its newline joined the separator. Fix: the unmarked keep path writes the text trimmed at the end, as upstream's updateStructuredSections trims a section's value.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
@@ -56,14 +60,16 @@ Found while writing the Playwright test: Escape called editor.setContent after c
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
 Escape, and a typo fix after an autosave, now work in an unmarked text section that holds a real `##` heading.
 
-- Every save from the task panel's text editor carries `base`, the text its editing session started from (updateField `base`, BacklogWriter.updateTask `{ sectionBases }`).
-- The heading safeguard checks such a save against the base, as upstream's one Save checks against the text it loaded: the new text must keep the base, and the section on disk must still start with it. Escape sends the base back, and the file returns to its original bytes. A save that drops text after the heading is still refused, as upstream's mustKeepLegacySection does. Saves without a base are checked against the file as before.
+- Every save from the task panel's text editor carries `base`, the text its editing session started from. TaskDetailProvider remembers what each session last wrote and passes `{ editSessions: { [field]: { base, written } } }` to BacklogWriter.updateTask.
+- While the section still holds what the session last wrote, the heading safeguard checks a save against the base, as upstream's one Save checks against the text it loaded. Once someone else changed the section, it checks against the file's text, as upstream does, so another editor's append isn't dropped. Escape sends the base back, and the file returns to its original bytes.
+- A save that drops text after the heading is still refused, as upstream's mustKeepLegacySection does.
+- Text kept unmarked is trimmed at the end, as upstream trims it, so an autosave ending in a newline adds no blank line.
 - Escape no longer queues a second save after its own: TinyMDE's setContent fired a change event after the debounce was cleared.
 - AGENTS.md documents the rule.
 
 Tests:
-- Writer: an autosave, then a typo fix, then Escape restores the file. The typo fix is refused without a base. A save that drops the base, or whose base the file no longer starts with, is refused.
-- Provider: the base is passed on to the writer.
+- Writer: an autosave ending in a newline, then a typo fix, then Escape restores the file. The typo fix is refused without a session. After another editor appended, a session's Escape, own-text save or base-dropping save is refused.
+- Provider: the session passed to the writer, including after a refused save and for a new session.
 - Playwright: each save carries the starting text, and Escape after an autosave posts one save of that text.
 
 1287 unit tests, lint, typecheck, and 310 Playwright tests pass.

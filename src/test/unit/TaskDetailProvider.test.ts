@@ -1429,7 +1429,7 @@ describe('TaskDetailProvider', () => {
       );
     });
 
-    it('passes the text an editing session started from on to the writer', async () => {
+    it("passes a text editor's session, with what it last wrote, on to the writer", async () => {
       const currentTask = {
         id: 'TASK-1',
         title: 'Current Task',
@@ -1439,7 +1439,7 @@ describe('TaskDetailProvider', () => {
         dependencies: [],
         acceptanceCriteria: [],
         definitionOfDone: [],
-        filePath: '/test/backlog/tasks/task-1.md',
+        filePath: '/test/backlog/tasks/task-1-session.md',
         folder: 'tasks',
       };
       (mockParser.getTask as Mock).mockResolvedValue(currentTask);
@@ -1448,21 +1448,27 @@ describe('TaskDetailProvider', () => {
       const provider = new TaskDetailProvider(extensionUri, mockParser);
       await provider.openTask('TASK-1');
       const messageHandler = (mockWebview.onDidReceiveMessage as Mock).mock.calls[0][0];
+      const save = async (value: string, base: string) => {
+        mockWriter.updateTask.mockClear();
+        await messageHandler({ type: 'updateField', field: 'implementationNotes', value, base });
+        return mockWriter.updateTask.mock.calls[0]?.[4];
+      };
 
-      mockWriter.updateTask.mockClear();
-      await messageHandler({
-        type: 'updateField',
-        field: 'implementationNotes',
-        value: 'Old. New',
-        base: 'Old.',
+      expect(await save('Old. New', 'Old.')).toEqual({
+        editSessions: { implementationNotes: { base: 'Old.', written: undefined } },
       });
-      expect(mockWriter.updateTask).toHaveBeenCalledWith(
-        'TASK-1',
-        { implementationNotes: 'Old. New' },
-        mockParser,
-        expect.any(String),
-        { sectionBases: { implementationNotes: 'Old.' } }
-      );
+      // A refused save is not what the session last wrote
+      mockWriter.updateTask.mockRejectedValueOnce(new Error('refused'));
+      expect(await save('Old. Newer', 'Old.')).toEqual({
+        editSessions: { implementationNotes: { base: 'Old.', written: 'Old. New' } },
+      });
+      expect(await save('Old.', 'Old.')).toEqual({
+        editSessions: { implementationNotes: { base: 'Old.', written: 'Old. New' } },
+      });
+      // Another session (another base) has written nothing yet
+      expect(await save('Other!', 'Other')).toEqual({
+        editSessions: { implementationNotes: { base: 'Other', written: undefined } },
+      });
     });
 
     it('shows the task as saved again after a refused checklist save', async () => {

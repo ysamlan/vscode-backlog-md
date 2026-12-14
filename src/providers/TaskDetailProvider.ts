@@ -8,7 +8,7 @@ import {
   computeContentHash,
   FileConflictError,
   shownChecklistItem,
-  type TaskUpdateOptions,
+  type SectionEditSession,
 } from '../core/BacklogWriter';
 import {
   isArchivedTask,
@@ -72,6 +72,8 @@ export class TaskDetailProvider {
   private static currentTaskRef: OpenTaskRequest | undefined;
   private static currentFileHash: string | undefined;
   private static currentFilePath: string | undefined;
+  /** What each text editor's session last wrote, by task file and field (TaskUpdateOptions). */
+  private static readonly editSessions = new Map<string, SectionEditSession>();
   private readonly writer = new BacklogWriter();
 
   /**
@@ -619,13 +621,32 @@ export class TaskDetailProvider {
               updates[message.field] = message.value;
             }
             const oldStatus = task.status;
+            // A text editor's save carries the text its session started from
+            const base = typeof message.base === 'string' ? message.base : undefined;
+            const sessionKey = `${task.filePath}\n${message.field}`;
+            const prior = TaskDetailProvider.editSessions.get(sessionKey);
             await this.writer.updateTask(
               TaskDetailProvider.currentTaskId,
               updates,
               this.parser,
               TaskDetailProvider.currentFileHash,
-              TaskDetailProvider.sectionWriteOptions(message.field, message.base)
+              base === undefined
+                ? {}
+                : {
+                    editSessions: {
+                      [message.field]: {
+                        base,
+                        written: prior?.base === base ? prior.written : undefined,
+                      },
+                    },
+                  }
             );
+            if (base !== undefined) {
+              TaskDetailProvider.editSessions.set(sessionKey, {
+                base,
+                written: String(message.value),
+              });
+            }
             // Run status change callback if status was updated
             if (message.field === 'status' && this.parser) {
               const config = await this.parser.getConfig();
@@ -652,7 +673,7 @@ export class TaskDetailProvider {
             );
           } catch (error) {
             if (error instanceof FileConflictError) {
-              await this.handleConflict(message.field, message.value, message.base);
+              await this.handleConflict(message.field, message.value);
             } else {
               vscode.window.showErrorMessage(`Failed to update task: ${error}`);
               // The checklist editor drew the refused edit (and remembers a rename for its next
@@ -1018,12 +1039,7 @@ export class TaskDetailProvider {
   /**
    * Handle file conflict when saving changes
    */
-  /** A text editor's save carries the text its session started from (TaskUpdateOptions). */
-  private static sectionWriteOptions(field: string, base: unknown): TaskUpdateOptions {
-    return typeof base === 'string' ? { sectionBases: { [field]: base } } : {};
-  }
-
-  private async handleConflict(field: string, value: unknown, base?: string): Promise<void> {
+  private async handleConflict(field: string, value: unknown): Promise<void> {
     const choice = await vscode.window.showWarningMessage(
       'This file has been modified externally since you opened it.',
       { modal: true },
@@ -1046,13 +1062,7 @@ export class TaskDetailProvider {
         try {
           const updates: Record<string, unknown> = {};
           updates[field] = value;
-          await this.writer.updateTask(
-            taskId,
-            updates,
-            this.parser,
-            undefined,
-            TaskDetailProvider.sectionWriteOptions(field, base)
-          );
+          await this.writer.updateTask(taskId, updates, this.parser);
           if (task?.filePath && fs.existsSync(task.filePath)) {
             const newContent = fs.readFileSync(task.filePath, 'utf-8');
             TaskDetailProvider.currentFileHash = computeContentHash(newContent);

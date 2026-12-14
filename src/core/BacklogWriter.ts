@@ -268,15 +268,24 @@ export interface CreateTaskOptions {
   assignee?: string[];
 }
 
+/** A text editor's session on one section: the editor autosaves while it is open. */
+export interface SectionEditSession {
+  /** The text the session started from. */
+  base: string;
+  /** The text the session last wrote to the section, if it wrote any. */
+  written?: string;
+}
+
 /** Options for updateTask. */
 export interface TaskUpdateOptions {
   /**
-   * For a text section in the update (by field: description, implementationPlan, ...), the
-   * text its editing session started from. The editor autosaves, so the heading safeguard
-   * checks a save against this text, as upstream's one Save checks against the text it
-   * loaded, not against the session's last autosave.
+   * By field (description, implementationPlan, ...), the editing session a text section's
+   * save comes from. While the section still holds what the session last wrote, the heading
+   * safeguard checks the save against the session's base, as upstream's one Save checks
+   * against the text it loaded; otherwise (the file changed under the editor) against the
+   * file's text, as upstream does.
    */
-  sectionBases?: Readonly<Record<string, string>>;
+  editSessions?: Readonly<Record<string, SectionEditSession>>;
 }
 
 /**
@@ -920,7 +929,7 @@ export class BacklogWriter {
     updates: Partial<Task>,
     parser: BacklogParser,
     expectedHash?: string,
-    { sectionBases = {} }: TaskUpdateOptions = {}
+    { editSessions = {} }: TaskUpdateOptions = {}
   ): Promise<void> {
     const { rawContent, frontmatter, body, hasCRLF } = this.readFrontmatterForRewrite(task);
 
@@ -994,7 +1003,7 @@ export class BacklogWriter {
         updatedBody = this.updateDescriptionInBody(
           updatedBody,
           description,
-          BacklogWriter.sectionBase(sectionBases, 'description')
+          BacklogWriter.editSession(editSessions, 'description')
         );
       }
     }
@@ -1020,7 +1029,7 @@ export class BacklogWriter {
         updatedBody,
         sectionKey,
         content,
-        BacklogWriter.sectionBase(sectionBases, sectionKey)
+        BacklogWriter.editSession(editSessions, sectionKey)
       );
     }
 
@@ -1531,19 +1540,24 @@ export class BacklogWriter {
     return sectionContent(sectionText(body, sectionKey) ?? '');
   }
 
-  /** A text section's editing-session base, LF like the body (TaskUpdateOptions). */
-  private static sectionBase(
-    bases: Readonly<Record<string, string>>,
+  /** A text section's editing session, LF like the body (TaskUpdateOptions). */
+  private static editSession(
+    sessions: Readonly<Record<string, SectionEditSession>>,
     field: string
-  ): string | undefined {
-    return Object.hasOwn(bases, field) ? normalizeToLF(bases[field]) : undefined;
+  ): SectionEditSession | undefined {
+    if (!Object.hasOwn(sessions, field)) return undefined;
+    const { base, written } = sessions[field];
+    return {
+      base: normalizeToLF(base),
+      written: written === undefined ? undefined : normalizeToLF(written),
+    };
   }
 
   /**
    * Put new text in the section the parser reads for `key` (the same scan finds it): between
    * its markers when it has them; in place of a legacy section's text, adding markers (after
    * `legacyGap`); or, with no such section, a new one made by `create` from the marked text.
-   * `base`: the text the section's editing session started from (TaskUpdateOptions).
+   * `session`: the editing session the text comes from (TaskUpdateOptions).
    */
   private static replaceSectionText(
     body: string,
@@ -1551,7 +1565,7 @@ export class BacklogWriter {
     text: string,
     legacyGap: string,
     create: (markedText: string) => string,
-    base?: string
+    session?: SectionEditSession
   ): string {
     const { begin, end } = sectionMarkers(key);
     // As upstream's assertUnambiguousChecklistSentinels: with stray checklist markers anywhere
@@ -1592,21 +1606,22 @@ export class BacklogWriter {
       const heading = TEXT_KEYS.has(key) ? legacySectionHeading(old) : undefined;
       if (heading !== undefined) {
         const title = sectionHeading(key);
-        // An editing session's saves are checked against the text it started from, as upstream's
-        // one Save is: its autosaves (which kept that text) are not a new baseline, so a typo
-        // fix or an Escape back to the start is not refused
-        const kept =
-          base === undefined
-            ? keepsLegacyText(text, old)
-            : keepsLegacyText(text, base) && keepsLegacyText(old, base);
-        if (!kept) {
+        // While the section holds what an editing session last wrote, the session's saves are
+        // checked against the text it started from, as upstream's one Save is: its autosaves
+        // are not a new baseline, so a typo fix or an Escape back to the start is not refused.
+        // Text someone else wrote is checked as upstream checks it
+        const own =
+          session !== undefined &&
+          sectionContent(old) === sectionContent(session.written ?? session.base);
+        if (!keepsLegacyText(text, own ? session.base : old)) {
           throw new Error(
             `Cannot replace ${title} without section markers: "${heading}" may be a separate section. ` +
               `Ask the user to put ${begin} after "## ${title}" and ${end} after the intended body in the Markdown file, then retry.`
           );
         }
-        // The new text keeps the old: it stays unmarked
-        return `${body.slice(0, section.headingEnd)}${legacyGap}${text}${rest}`;
+        // The new text keeps the old: it stays unmarked, its end trimmed as upstream trims a
+        // section's text (the blank lines before the next section are `rest`)
+        return `${body.slice(0, section.headingEnd)}${legacyGap}${text.trimEnd()}${rest}`;
       }
       return `${body.slice(0, section.headingEnd)}${legacyGap}${begin}\n${text}\n${end}${rest}`;
     }
@@ -1614,14 +1629,18 @@ export class BacklogWriter {
   }
 
   /** Update description content in the markdown body; a new section goes first. */
-  private updateDescriptionInBody(body: string, newDescription: string, base?: string): string {
+  private updateDescriptionInBody(
+    body: string,
+    newDescription: string,
+    session?: SectionEditSession
+  ): string {
     return BacklogWriter.replaceSectionText(
       body,
       'description',
       newDescription,
       '\n\n',
       (marked) => `\n## Description\n\n${marked}\n${body}`,
-      base
+      session
     );
   }
 
@@ -1742,7 +1761,7 @@ export class BacklogWriter {
     body: string,
     sectionKey: 'implementationPlan' | 'implementationNotes' | 'finalSummary',
     newContent: string,
-    base?: string
+    session?: SectionEditSession
   ): string {
     const config = BacklogWriter.STRUCTURED_SECTIONS[sectionKey];
     return BacklogWriter.replaceSectionText(
@@ -1752,7 +1771,7 @@ export class BacklogWriter {
       '\n\n',
       (marked) =>
         BacklogWriter.insertSection(body, config.placement, `## ${config.title}\n\n${marked}`),
-      base
+      session
     );
   }
 
