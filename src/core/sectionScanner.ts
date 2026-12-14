@@ -42,6 +42,8 @@
  * - A checklist save keeps every line the parser reads as text. Upstream's composeChecklistBody
  *   matches item lines trimmed, so it takes an indented `  - [ ] x` (text to its parser) for
  *   an item and drops it when the list has no item left to put there.
+ * - A checklist item is a whole LF line: a line holding a Unicode line separator is text, where
+ *   upstream's /gm item match reads the separator as a line break.
  */
 import { fromMarkdown } from 'mdast-util-from-markdown';
 
@@ -990,11 +992,13 @@ export function sectionContent(text: string): string {
  * A checklist item line, as upstream v1.57.4's parseChecklistBody reads one: unindented,
  * `- [ ] ` or `- [x] ` (lowercase x, one space each side). In a marked section a leading `#N `
  * is dropped from the text; in an unmarked (legacy) one it is part of the text. Groups: the
- * check mark and the text, untrimmed. Any other line is text. Multiline, as upstream matches
- * them (/gm): `$` matches before a CR or a Unicode line separator, `^` after one.
+ * check mark and the text, untrimmed. Any other line is text. Kept divergence: upstream
+ * matches with /gm, reading a Unicode line separator (U+2028, U+2029) as a line break; here an
+ * item is a whole LF line (a line holding one is text), so an edit only ever replaces whole
+ * lines.
  */
-const MARKED_ITEM = /^- \[([ x])\] (?:#\d+ )?(.+)$/m;
-const LEGACY_ITEM = /^- \[([ x])\] (.+)$/m;
+const MARKED_ITEM = /^- \[([ x])\] (?:#\d+ )?(.+)$/;
+const LEGACY_ITEM = /^- \[([ x])\] (.+)$/;
 /** A row in item form with any check mark, as upstream's assertValidChecklistMarks reads it. */
 const ANY_MARK_ROW = /^- \[([^\]\n])\] (.+)$/;
 
@@ -1030,16 +1034,20 @@ export function checklistSection(
   return { start: range.start, end, marked: !!section.marked };
 }
 
-/**
- * A line's check mark and text when it is a checklist item in a marked or unmarked list, and
- * where in the line the item starts (after a Unicode line separator, upstream reads a new line).
- */
+/** A line's check mark and text when it is a checklist item in a marked or unmarked list. */
 export function parseChecklistLine(
   line: string,
   marked: boolean
-): { checked: boolean; text: string; at: number } | undefined {
-  const match = (marked ? MARKED_ITEM : LEGACY_ITEM).exec(line);
-  return match ? { checked: match[1] === 'x', text: match[2], at: match.index } : undefined;
+): { checked: boolean; text: string } | undefined {
+  const match = line.replace(/\r$/, '').match(marked ? MARKED_ITEM : LEGACY_ITEM);
+  return match ? { checked: match[1] === 'x', text: match[2] } : undefined;
+}
+
+/**
+ * Whether a line starts like a checklist item (`- [ ] `, `- [x] `), whether or not it reads as
+ * one: a line the editor sends for an item it shows. */
+export function hasChecklistItemForm(line: string): boolean {
+  return /^- \[[ x]\] /.test(line);
 }
 
 /** A checklist item in a section's text: its line's offset and its check mark's. */
@@ -1069,9 +1077,8 @@ export function checklistItemLines(
     offset += line.length + 1;
     if (withinRanges(masked, start)) continue;
     const item = parseChecklistLine(line, marked);
-    // The check mark is the item's fourth character: `- [x]`
-    if (item)
-      items.push({ start, checkAt: start + item.at + 3, checked: item.checked, text: item.text });
+    // The check mark is the fourth character: `- [x]`
+    if (item) items.push({ start, checkAt: start + 3, ...item });
   }
   return items;
 }
@@ -1102,7 +1109,8 @@ export function invalidChecklistMark(
     offset += rawLine.length + 1;
     if (start >= section.end) break;
     if (withinRanges(masked, start)) continue;
-    const line = rawLine.replace(/\r$/, '');
+    // Only the section's text: a list that ends the body ends where its text does
+    const line = rawLine.slice(0, section.end - start).replace(/\r$/, '');
     const indent = leadingSpaces(line);
     if (fence) {
       const rest = line.slice(indent);

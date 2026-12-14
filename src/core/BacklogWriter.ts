@@ -32,6 +32,7 @@ import {
   milestoneDescription,
   milestoneDescriptionRange,
   milestoneHeadingLine,
+  hasChecklistItemForm,
   invalidChecklistMark,
   parseChecklistLine,
   scanSections,
@@ -1598,13 +1599,14 @@ export class BacklogWriter {
       listType,
       section?.marked ?? false
     );
-    return BacklogWriter.replaceSectionText(
-      body,
-      listType,
-      merged,
-      '\n',
-      (marked) => `${BacklogWriter.closeEmptySection(body)}\n${heading}\n${marked}\n`
-    );
+    return BacklogWriter.replaceSectionText(body, listType, merged, '\n', (marked) => {
+      // A list that ends the body is read trimmed (checklistSection): its last line keeps
+      // its text only without the trailing spaces
+      const text = BacklogWriter.closeEmptySection(body);
+      const kept = text.trimEnd();
+      const breaks = text.slice(kept.length).replace(/[^\n]/g, '');
+      return `${kept}${breaks}\n${heading}\n${marked}\n`;
+    });
   }
 
   /**
@@ -1622,7 +1624,9 @@ export class BacklogWriter {
     key: SectionKey,
     marked: boolean
   ): string {
-    const isItem = (line: string) => submittedChecklistLine(line) !== undefined;
+    // Lines the editor sends for items, by their start: one it can't read back as an item (a
+    // pasted line separator) still takes an item's place rather than replace the section
+    const isItem = hasChecklistItemForm;
     const submittedLines = submitted.split('\n').filter((line) => line.trim() !== '');
     if (!submittedLines.every(isItem)) return submitted;
     const itemStarts = new Set(checklistItemLines(existing, key, marked).map((item) => item.start));

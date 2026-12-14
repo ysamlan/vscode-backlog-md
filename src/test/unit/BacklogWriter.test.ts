@@ -1225,6 +1225,28 @@ example
       expect(writtenContent).toContain('- [x] #1 Valid');
     });
 
+    it('does not check a row past the end of a list that ends the body trimmed', async () => {
+      // Upstream trims the body first: `- [X]` with only spaces after it is no row there
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Acceptance Criteria
+
+- [ ] #1 Valid
+- [X]  
+`;
+      vi.mocked(fs.readFileSync).mockReturnValue(content);
+      mockReaddirSync(['task-1.md']);
+
+      await writer.toggleChecklistItem('TASK-1', 'acceptanceCriteria', 1, mockParser);
+
+      const writtenContent = vi.mocked(fs.writeFileSync).mock.calls[0][1] as string;
+      expect(writtenContent).toContain('- [x] #1 Valid');
+    });
+
     it('does not count items in another family block of the section', async () => {
       const content = `---
 id: TASK-1
@@ -3122,6 +3144,54 @@ Some prose.
 
       const written = vi.mocked(fs.writeFileSync).mock.calls[0][1] as string;
       expect(written).toContain('Some prose.\n\n- [ ] #1 Foo\u2028\n- [x] #2 Bar\n');
+    });
+
+    it('keeps a line holding a Unicode line separator when the list is saved', async () => {
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 First\u2028- [ ] #2 Second
+- [ ] #3 Third
+<!-- AC:END -->
+`;
+      vi.mocked(fs.readFileSync).mockReturnValue(content);
+      mockReaddirSync(['task-1.md']);
+
+      await writer.updateTask(
+        'TASK-1',
+        { acceptanceCriteria: '- [ ] #1 Third\n- [ ] #2 New' } as never,
+        mockParser
+      );
+
+      const written = vi.mocked(fs.writeFileSync).mock.calls[0][1] as string;
+      expect(written).toContain(
+        '- [ ] #1 First\u2028- [ ] #2 Second\n- [ ] #1 Third\n- [ ] #2 New\n<!-- AC:END -->'
+      );
+    });
+
+    it('adds a missing checklist after a list that ends the body, which upstream reads trimmed', async () => {
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Acceptance Criteria
+
+- [ ] A  
+`;
+      vi.mocked(fs.readFileSync).mockReturnValue(content);
+      mockReaddirSync(['task-1.md']);
+
+      await writer.updateTask('TASK-1', { definitionOfDone: '- [ ] #1 Done' } as never, mockParser);
+
+      const written = vi.mocked(fs.writeFileSync).mock.calls[0][1] as string;
+      expect(written).toContain('\n- [ ] A\n\n## Definition of Done\n');
     });
 
     it('leaves an unmarked numbered list alone when the editor sends back the items shown', async () => {

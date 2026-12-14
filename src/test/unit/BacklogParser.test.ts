@@ -1463,7 +1463,9 @@ status: To Do
       expect(blankLast?.acceptanceCriteria.map((item) => item.text)).toEqual(['Kept  ']);
     });
 
-    it("reads an item ending in a Unicode line separator, as upstream's multiline match does", () => {
+    it('reads a line holding a Unicode line separator as text (upstream splits it)', () => {
+      // Kept divergence: upstream's /gm match reads U+2028 as a line break; only whole LF lines
+      // are items here, so an edit never replaces part of a line
       const parser = new BacklogParser('/fake/path');
       const content = `---
 id: TASK-1
@@ -1473,11 +1475,12 @@ status: To Do
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Foo\u2028
+- [ ] #1 First\u2028- [ ] #2 Second
+- [ ] #3 Third
 <!-- AC:END -->
 `;
       const task = parser.parseTaskContent(content, '/fake/path/task-1.md');
-      expect(task?.acceptanceCriteria.map((item) => item.text)).toEqual(['Foo']);
+      expect(task?.acceptanceCriteria.map((item) => item.text)).toEqual(['Third']);
     });
 
     it('reads checklist items in a CRLF file without the carriage return', () => {
