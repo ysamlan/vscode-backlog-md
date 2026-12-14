@@ -72,8 +72,14 @@ export class TaskDetailProvider {
   private static currentTaskRef: OpenTaskRequest | undefined;
   private static currentFileHash: string | undefined;
   private static currentFilePath: string | undefined;
-  /** What each text editor's session last wrote, by task file and field (TaskUpdateOptions). */
-  private static readonly editSessions = new Map<string, SectionEditSession>();
+  /**
+   * What the latest text editor session on each field last wrote, and in which task file
+   * (TaskUpdateOptions). One per field: only the open panel's editors save.
+   */
+  private static readonly editSessions = new Map<
+    string,
+    SectionEditSession & { filePath: string }
+  >();
   private readonly writer = new BacklogWriter();
 
   /**
@@ -623,8 +629,8 @@ export class TaskDetailProvider {
             const oldStatus = task.status;
             // A text editor's save carries the text its session started from
             const base = typeof message.base === 'string' ? message.base : undefined;
-            const sessionKey = `${task.filePath}\n${message.field}`;
-            const prior = TaskDetailProvider.editSessions.get(sessionKey);
+            const prior = TaskDetailProvider.editSessions.get(message.field);
+            const sameSession = prior?.filePath === task.filePath && prior.base === base;
             await this.writer.updateTask(
               TaskDetailProvider.currentTaskId,
               updates,
@@ -636,13 +642,14 @@ export class TaskDetailProvider {
                     editSessions: {
                       [message.field]: {
                         base,
-                        written: prior?.base === base ? prior.written : undefined,
+                        written: sameSession ? prior.written : undefined,
                       },
                     },
                   }
             );
             if (base !== undefined) {
-              TaskDetailProvider.editSessions.set(sessionKey, {
+              TaskDetailProvider.editSessions.set(message.field, {
+                filePath: task.filePath,
                 base,
                 written: String(message.value),
               });

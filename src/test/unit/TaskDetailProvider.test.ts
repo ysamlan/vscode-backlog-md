@@ -1469,6 +1469,11 @@ describe('TaskDetailProvider', () => {
       expect(await save('Other!', 'Other')).toEqual({
         editSessions: { implementationNotes: { base: 'Other', written: undefined } },
       });
+      // Nor has one on another task file with the same base
+      currentTask.filePath = '/test/backlog/tasks/task-1-other.md';
+      expect(await save('Other!!', 'Other')).toEqual({
+        editSessions: { implementationNotes: { base: 'Other', written: undefined } },
+      });
     });
 
     it('shows the task as saved again after a refused checklist save', async () => {

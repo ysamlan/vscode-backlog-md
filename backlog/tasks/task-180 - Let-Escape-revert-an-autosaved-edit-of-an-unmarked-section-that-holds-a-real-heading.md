@@ -6,7 +6,7 @@ title: >-
 status: Done
 assignee: []
 created_date: '2026-12-14T03:34:00Z'
-updated_date: '2026-12-14T18:32:00Z'
+updated_date: '2026-12-14T18:34:00Z'
 labels:
   - writer
 dependencies:
@@ -53,6 +53,10 @@ Found while writing the Playwright test: Escape called editor.setContent after c
 Local Codex review, pass 1 (two findings, both fixed):
 - P1: the base check counted everything after the base as the session's own text. An append from another editor while the panel was open (the file watcher refreshes currentFileHash, so no conflict) would be dropped by the next autosave or Escape, even one adding a `##` heading. Fix: TaskDetailProvider remembers what each session (task file, field, base) last wrote successfully, and passes `{ editSessions: { [field]: { base, written } } }`. The writer checks against the base only while the section's text still equals `written` (or the base, before the first write); otherwise it checks against the file's text, as upstream does. Overwrite Anyway after a conflict passes no session.
 - P3: Escape after an autosaved append ending in a newline left an extra blank line, because the kept text was written untrimmed and its newline joined the separator. Fix: the unmarked keep path writes the text trimmed at the end, as upstream's updateStructuredSections trims a section's value.
+
+Local Codex review, pass 2 (two findings, one part fixed, the rest declined):
+- P2 memory part, fixed: session records were kept per task file and field for the extension host's lifetime. Now there is one record per field (with its task file), so at most four exist; a session on another file starts with nothing written.
+- P1 (a save that merges another editor's text is recorded as the session's own) and P2 (an outside undo, then redo, of exactly a session's text across two sessions): declined. The open editor never loads outside changes mid-session (MarkdownEditor ignores content updates after mount), so its save can only contain another editor's text if the user retypes it. The undo/redo case is equally contrived. Protection against concurrent outside edits goes beyond what any section has today: a marked section's autosave already overwrites outside edits made while it is being edited, because the file watcher refreshes the conflict hash. The heading safeguard is upstream's guard against swallowing a heading, not a concurrency lock, and upstream has no autosave. Pass 1's plausible case (an outside append, then Escape) stays fixed. Local review stopped after pass 2.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
