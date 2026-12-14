@@ -948,7 +948,8 @@ describe('the parser and writer read the same sections', () => {
     await expect(
       writer.updateTask(
         'TASK-9',
-        { implementationPlan: 'Plan.', acceptanceCriteria: '- [ ] #1 One' } as never,
+        // The editor numbers the item shown as `#1 One` (unmarked: the #N is text)
+        { implementationPlan: 'Plan.', acceptanceCriteria: '- [ ] #1 #1 One' } as never,
         parser
       )
     ).rejects.toThrow('Cannot save: Description would read back differently.');

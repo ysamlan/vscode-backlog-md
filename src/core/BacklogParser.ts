@@ -619,11 +619,11 @@ export class BacklogParser {
     const checklist = (key: SectionKey): ChecklistItem[] =>
       malformed.has(key)
         ? []
-        : checklistItemLines(sectionText(body, key, sections) ?? '', key).map((item, i) => ({
-            id: i + 1,
-            checked: item.checked,
-            text: item.text,
-          }));
+        : checklistItemLines(
+            sectionText(body, key, sections) ?? '',
+            key,
+            !!findSection(sections, key)?.marked
+          ).map((item, i) => ({ id: i + 1, checked: item.checked, text: item.text }));
 
     // Title from the first `# ` heading, when frontmatter has none
     if (!task.title) {

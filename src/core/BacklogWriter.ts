@@ -30,6 +30,7 @@ import {
   milestoneDescription,
   milestoneDescriptionRange,
   milestoneHeadingLine,
+  invalidChecklistMark,
   parseChecklistLine,
   scanSections,
   sectionContent,
@@ -187,14 +188,14 @@ export function shownChecklistItem(message: {
 }
 
 /**
- * Submitted checklist text's items as the parser would read them (upstream's model, which
- * checklistItemsEqual compares): whether checked, and the text, in order. An item's number is
- * its position, so a save that only renumbers a list (the editor numbers by position) leaves it
- * as written.
+ * Submitted checklist text's items as the parser would read them once written (upstream's
+ * model, which checklistItemsEqual compares): whether checked, and the text, in order. A saved
+ * checklist is always marked, so a leading `#N ` is not text. An item's number is its position,
+ * so a save that only renumbers a list (the editor numbers by position) leaves it as written.
  */
 function checklistItems(text: string): Array<[boolean, string]> {
   return text.split('\n').flatMap((line) => {
-    const item = parseChecklistLine(line);
+    const item = parseChecklistLine(line, true);
     return item ? [[item.checked, item.text] as [boolean, string]] : [];
   });
 }
@@ -980,6 +981,7 @@ export class BacklogWriter {
       if (isDeepStrictEqual(checklistItems(content), this.checklistShown(updatedBody, listType))) {
         continue;
       }
+      BacklogWriter.assertValidChecklistMarks(updatedBody, listType);
       updatedBody = this.updateChecklistInBody(updatedBody, listType, content);
     }
     for (const sectionKey of [
@@ -1583,10 +1585,17 @@ export class BacklogWriter {
     newContent: string
   ): string {
     const heading = `## ${sectionHeading(listType)}`;
+    const sections = scanSections(body);
+    const merged = BacklogWriter.mergeChecklist(
+      sectionText(body, listType, sections) ?? '',
+      newContent,
+      listType,
+      !!findSection(sections, listType)?.marked
+    );
     return BacklogWriter.replaceSectionText(
       body,
       listType,
-      BacklogWriter.mergeChecklist(sectionText(body, listType) ?? '', newContent, listType),
+      merged,
       '\n',
       (marked) => `${BacklogWriter.closeEmptySection(body)}\n${heading}\n${marked}\n`
     );
@@ -1596,13 +1605,21 @@ export class BacklogWriter {
    * A checklist's new text, as upstream's composeChecklistBody makes it: the submitted items
    * replace the existing ones in order, extra items go at the end, and every other line of the
    * section (prose, an example block) stays. The checklist editor sends only items; text with
-   * anything else in it is the caller's whole section and replaces it as given.
+   * anything else in it is the caller's whole section and replaces it as given. `marked`:
+   * whether the existing section has its markers (the merged text is written with them).
+   * Unlike upstream, a line its parser reads as text but its composer as an item (an indented
+   * `  - [ ] x`) is kept: upstream's save drops it when the list has no item left for it.
    */
-  private static mergeChecklist(existing: string, submitted: string, key: SectionKey): string {
-    const isItem = (line: string) => parseChecklistLine(line) !== undefined;
+  private static mergeChecklist(
+    existing: string,
+    submitted: string,
+    key: SectionKey,
+    marked: boolean
+  ): string {
+    const isItem = (line: string) => parseChecklistLine(line, true) !== undefined;
     const submittedLines = submitted.split('\n').filter((line) => line.trim() !== '');
     if (!submittedLines.every(isItem)) return submitted;
-    const itemStarts = new Set(checklistItemLines(existing, key).map((item) => item.start));
+    const itemStarts = new Set(checklistItemLines(existing, key, marked).map((item) => item.start));
     const lines: string[] = [];
     let offset = 0;
     for (const line of existing.split('\n')) {
@@ -1752,11 +1769,12 @@ export class BacklogWriter {
     const bodyRange = this.findChecklistSectionRange(content.slice(start), listType);
     // No such checklist: nothing the UI showed to toggle
     if (!bodyRange) return;
+    BacklogWriter.assertValidChecklistMarks(content.slice(start), listType);
     const sectionStart = start + bodyRange.start;
     const section = content.slice(sectionStart, start + bodyRange.end);
     // The item at that position, as the parser shows it (upstream numbers items by position,
     // whatever #N they carry)
-    const item = checklistItemLines(section, listType)[itemId - 1];
+    const item = checklistItemLines(section, listType, bodyRange.marked)[itemId - 1];
     if (!item) return;
     if (shown && (item.text !== shown.text || item.checked !== shown.checked)) return;
     const at = sectionStart + item.checkAt;
@@ -1832,10 +1850,21 @@ export class BacklogWriter {
   }
 
   /**
-   * Locate the body range that holds a given checklist's items, so a toggle can be scoped to
-   * that section: the section updateChecklistInBody replaces, between its markers or from its
-   * heading to the next; null when there is none, or when its markers are ambiguous.
+   * Refuse an edit of a checklist holding a row with an invalid check mark (`- [X] `), as
+   * upstream's assertValidChecklistMarks does, with its message.
    */
+  private static assertValidChecklistMarks(
+    body: string,
+    listType: 'acceptanceCriteria' | 'definitionOfDone'
+  ): void {
+    const row = invalidChecklistMark(body, listType);
+    if (row !== undefined) {
+      throw new Error(
+        `Invalid ${sectionHeading(listType)} checkbox mark in row "${row}". Use [ ] or [x].`
+      );
+    }
+  }
+
   /** The items the parser shows for a checklist in `body`, as checklistItems gives them. */
   private checklistShown(
     body: string,
@@ -1843,22 +1872,29 @@ export class BacklogWriter {
   ): Array<[boolean, string]> {
     const range = this.findChecklistSectionRange(body, listType);
     if (!range) return [];
-    return checklistItemLines(body.slice(range.start, range.end), listType).map((item) => [
+    const text = body.slice(range.start, range.end);
+    return checklistItemLines(text, listType, range.marked).map((item) => [
       item.checked,
       item.text,
     ]);
   }
 
+  /**
+   * Locate the body range that holds a given checklist's items, so a toggle can be scoped to
+   * that section: the section updateChecklistInBody replaces, between its markers or from its
+   * heading to the next, and whether it is marked; null when there is none, or when its
+   * markers are ambiguous.
+   */
   private findChecklistSectionRange(
     content: string,
     listType: 'acceptanceCriteria' | 'definitionOfDone'
-  ): { start: number; end: number } | null {
+  ): { start: number; end: number; marked: boolean } | null {
     const { sections, malformed } = scanBody(content);
     // With ambiguous markers the parser shows no items (upstream's parseChecklist): none
     // to compare or toggle
     if (malformed.has(listType)) return null;
     const section = findSection(sections, listType);
-    return section ? sectionBodyRange(content, section) : null;
+    return section ? { ...sectionBodyRange(content, section), marked: !!section.marked } : null;
   }
 
   /**

@@ -39,6 +39,9 @@
  * - Whether new text keeps an unmarked section's old text (so the section stays unmarked)
  *   collapses blank-line runs in code fences too (keepsLegacyText); upstream keeps them there.
  * - A decision's BEGIN inside a code fence (outside any block) opens no block (the tracker).
+ * - A checklist save keeps every line the parser reads as text. Upstream's composeChecklistBody
+ *   matches item lines trimmed, so it takes an indented `  - [ ] x` (text to its parser) for
+ *   an item and drops it when the list has no item left to put there.
  */
 import { fromMarkdown } from 'mdast-util-from-markdown';
 
@@ -986,15 +989,21 @@ export function sectionContent(text: string): string {
 }
 
 /**
- * A checklist item line, once trimmed: "- [ ] #1 Item text" or "- [x] Item text". Groups: the
- * check mark and the text; a leading `#N` is not part of the text.
+ * A checklist item line, as upstream v1.57.4's parseChecklistBody reads one: unindented,
+ * `- [ ] ` or `- [x] ` (lowercase x, one space each side). In a marked section a leading `#N `
+ * is dropped from the text; in an unmarked (legacy) one it is part of the text. Groups: the
+ * check mark and the text, untrimmed. Any other line is text.
  */
-export const CHECKLIST_ITEM_PATTERN = /^-\s*\[([ xX])\]\s*(?:#\d+\s+)?(.+)$/;
+const MARKED_ITEM = /^- \[([ x])\] (?:#\d+ )?(.+)$/;
+const LEGACY_ITEM = /^- \[([ x])\] (.+)$/;
 
-/** A line's check mark and text when it is a checklist item. */
-export function parseChecklistLine(line: string): { checked: boolean; text: string } | undefined {
-  const match = line.trim().match(CHECKLIST_ITEM_PATTERN);
-  return match ? { checked: match[1] !== ' ', text: match[2].trim() } : undefined;
+/** A line's check mark and text when it is a checklist item in a marked or unmarked list. */
+export function parseChecklistLine(
+  line: string,
+  marked: boolean
+): { checked: boolean; text: string } | undefined {
+  const match = line.replace(/\r$/, '').match(marked ? MARKED_ITEM : LEGACY_ITEM);
+  return match ? { checked: match[1] === 'x', text: match[2] } : undefined;
 }
 
 /** A checklist item in a section's text: its line's offset and its check mark's. */
@@ -1009,9 +1018,13 @@ export interface ChecklistLine {
  * A checklist section's items in order, as the parser shows them and the writer edits them.
  * An item is identified by its position in this list, as upstream numbers items
  * (parseAllCriteria): the `#N` written is not its ID. A line in another family's block (an
- * example) is text. Offsets are in `text`.
+ * example) is text. `marked`: whether the section has its markers. Offsets are in `text`.
  */
-export function checklistItemLines(text: string, key: SectionKey): ChecklistLine[] {
+export function checklistItemLines(
+  text: string,
+  key: SectionKey,
+  marked: boolean
+): ChecklistLine[] {
   const masked = foreignBlockRanges(text, key);
   const items: ChecklistLine[] = [];
   let offset = 0;
@@ -1019,10 +1032,36 @@ export function checklistItemLines(text: string, key: SectionKey): ChecklistLine
     const start = offset;
     offset += line.length + 1;
     if (masked.some((range) => start >= range.start && start < range.end)) continue;
-    const item = parseChecklistLine(line);
-    if (item) items.push({ start, checkAt: start + line.indexOf('[') + 1, ...item });
+    const item = parseChecklistLine(line, marked);
+    // The check mark is the fourth character: `- [x]`
+    if (item) items.push({ start, checkAt: start + 3, ...item });
   }
   return items;
+}
+
+/**
+ * The first row of a checklist section with a check mark other than a space or `x` (`- [X] `,
+ * `- [-] `), or undefined. Upstream's assertValidChecklistMarks refuses an edit of a checklist
+ * holding one, so a row that looks checked is never rewritten as text. Code fences, raw HTML
+ * and other families' blocks are text and skipped, as upstream skips them.
+ */
+export function invalidChecklistMark(body: string, key: SectionKey): string | undefined {
+  const { sections, malformed } = scanBody(body);
+  const section = malformed.has(key) ? undefined : findSection(sections, key);
+  if (!section) return undefined;
+  const range = sectionBodyRange(body, section);
+  const masked = foreignBlockRanges(body, key);
+  const inFence = createFenceTracker();
+  let offset = 0;
+  for (const line of body.split('\n')) {
+    const start = offset;
+    offset += line.length + 1;
+    if (masked.some((block) => start >= block.start && start < block.end)) continue;
+    if (inFence(line) || start < range.start || start >= range.end) continue;
+    const mark = /^- \[([^\]\r\n])\] (.+)$/.exec(line.replace(/\r$/, ''))?.[1];
+    if (mark !== undefined && mark !== ' ' && mark !== 'x') return line.replace(/\r$/, '');
+  }
+  return undefined;
 }
 
 /** A section's text without other families' blocks in it (see foreignBlockRanges). */

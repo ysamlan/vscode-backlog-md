@@ -1384,7 +1384,37 @@ Test regex chars: $100.00 ^start end$ *bold* [link](url) {braces} (parens) \\bac
   });
 
   describe('Edge Cases: Checklist Parsing', () => {
-    it('should handle malformed checklist item without space after bracket', () => {
+    it("reads only lines in upstream's item form (lowercase x, one space, unindented)", () => {
+      // Upstream v1.57.4's parseChecklistBody: /^- \[([ x])\] (?:#\d+ )?(.+)$/ in a marked
+      // section. Other lines are text: the CLI and web UI don't see them as items either
+      const parser = new BacklogParser('/fake/path');
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Valid item
+- [x]#2 Missing space after bracket
+- [ ]No id item
+-[ ] #3 No space after the dash
+- [ ]  #4 Two spaces
+  - [ ] #5 Indented
+- [X] #6 Uppercase X
+- [x] #7 Lowercase x
+<!-- AC:END -->
+`;
+      const task = parser.parseTaskContent(content, '/fake/path/task-1.md');
+      expect(task?.acceptanceCriteria.map((item) => [item.id, item.checked, item.text])).toEqual([
+        [1, false, 'Valid item'],
+        [2, false, ' #4 Two spaces'],
+        [3, true, 'Lowercase x'],
+      ]);
+    });
+
+    it("keeps #N in the text of an unmarked checklist, as upstream's legacy pattern does", () => {
       const parser = new BacklogParser('/fake/path');
       const content = `---
 id: TASK-1
@@ -1394,14 +1424,31 @@ status: To Do
 
 ## Acceptance Criteria
 
-- [ ] #1 Valid item
-- [x]#2 Missing space after bracket
-- [ ]No id item
+- [ ] #1 Numbered
+- [x] Not numbered
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [ ] #1 Marked drops the number
+<!-- DOD:END -->
 `;
       const task = parser.parseTaskContent(content, '/fake/path/task-1.md');
-      // Should at least parse the valid item
-      expect(task?.acceptanceCriteria.length).toBeGreaterThanOrEqual(1);
-      expect(task?.acceptanceCriteria[0].text).toBe('Valid item');
+      expect(task?.acceptanceCriteria.map((item) => item.text)).toEqual([
+        '#1 Numbered',
+        'Not numbered',
+      ]);
+      expect(task?.definitionOfDone.map((item) => item.text)).toEqual(['Marked drops the number']);
+    });
+
+    it('reads checklist items in a CRLF file without the carriage return', () => {
+      const parser = new BacklogParser('/fake/path');
+      const content =
+        '---\r\nid: TASK-1\r\ntitle: Test\r\nstatus: To Do\r\n---\r\n\r\n## Acceptance Criteria\r\n<!-- AC:BEGIN -->\r\n- [ ] #1 First\r\n- [x] #2 Second\r\n<!-- AC:END -->\r\n';
+      const task = parser.parseTaskContent(content, '/fake/path/task-1.md');
+      expect(task?.acceptanceCriteria.map((item) => [item.checked, item.text])).toEqual([
+        [false, 'First'],
+        [true, 'Second'],
+      ]);
     });
 
     it('should parse checklist item with special characters in text', () => {
@@ -1419,7 +1466,10 @@ status: To Do
 `;
       const task = parser.parseTaskContent(content, '/fake/path/task-1.md');
       expect(task?.acceptanceCriteria).toHaveLength(2);
-      expect(task?.acceptanceCriteria[0].text).toBe('Fix: bug #123 (urgent!) [link](url) @mention');
+      // Unmarked: upstream's legacy pattern keeps `#1 ` in the text
+      expect(task?.acceptanceCriteria[0].text).toBe(
+        '#1 Fix: bug #123 (urgent!) [link](url) @mention'
+      );
       expect(task?.acceptanceCriteria[1].text).toContain('code');
     });
 
@@ -1437,7 +1487,7 @@ status: To Do
 - [ ] #1 ${longText}
 `;
       const task = parser.parseTaskContent(content, '/fake/path/task-1.md');
-      expect(task?.acceptanceCriteria[0].text).toBe(longText);
+      expect(task?.acceptanceCriteria[0].text).toBe(`#1 ${longText}`);
     });
 
     it('numbers checklist items by position, as upstream does, whatever #N they carry', () => {
@@ -1449,11 +1499,12 @@ status: To Do
 ---
 
 ## Acceptance Criteria
-
+<!-- AC:BEGIN -->
 - [ ] #3 Third written first
 - [x] #1 Duplicate one
 - [ ] #1 Duplicate two
 - [ ] No number
+<!-- AC:END -->
 `;
       const task = parser.parseTaskContent(content, '/fake/path/task-1.md');
       expect(task?.acceptanceCriteria.map((item) => [item.id, item.text])).toEqual([
@@ -1483,24 +1534,6 @@ status: To Do
       expect(task?.acceptanceCriteria[1].checked).toBe(true);
     });
 
-    it('should handle uppercase X in checkbox', () => {
-      const parser = new BacklogParser('/fake/path');
-      const content = `---
-id: TASK-1
-title: Test
-status: To Do
----
-
-## Acceptance Criteria
-
-- [X] #1 Uppercase X checked
-- [x] #2 Lowercase x checked
-`;
-      const task = parser.parseTaskContent(content, '/fake/path/task-1.md');
-      expect(task?.acceptanceCriteria[0].checked).toBe(true);
-      expect(task?.acceptanceCriteria[1].checked).toBe(true);
-    });
-
     it('should parse mixed acceptance criteria and definition of done', () => {
       const parser = new BacklogParser('/fake/path');
       const content = `---
@@ -1522,8 +1555,8 @@ status: To Do
       const task = parser.parseTaskContent(content, '/fake/path/task-1.md');
       expect(task?.acceptanceCriteria).toHaveLength(2);
       expect(task?.definitionOfDone).toHaveLength(2);
-      expect(task?.acceptanceCriteria[0].text).toBe('AC item 1');
-      expect(task?.definitionOfDone[0].text).toBe('DoD item 1');
+      expect(task?.acceptanceCriteria[0].text).toBe('#1 AC item 1');
+      expect(task?.definitionOfDone[0].text).toBe('#1 DoD item 1');
     });
   });
 
@@ -1708,7 +1741,7 @@ status: To Do
       const task = parser.parseTaskContent(content, '/fake/path/task-1.md');
       // Upstream v1.57.4 finds the plan under `## Implementation Plan` only (TASK-177)
       expect(task?.implementationPlan).toBeUndefined();
-      expect(task?.acceptanceCriteria.map((item) => item.text)).toEqual(['Test']);
+      expect(task?.acceptanceCriteria.map((item) => item.text)).toEqual(['#1 Test']);
     });
 
     it('should parse ## Implementation Plan section as plan', () => {

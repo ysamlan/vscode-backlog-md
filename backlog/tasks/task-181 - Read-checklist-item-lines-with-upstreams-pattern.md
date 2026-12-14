@@ -1,9 +1,10 @@
 ---
 id: TASK-181
 title: Read checklist item lines with upstream's pattern
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-14T13:14:00Z'
+updated_date: '2026-12-14T15:00:00Z'
 labels:
   - upstream-parity
 dependencies:
@@ -24,7 +25,49 @@ Decide with the user whether to match upstream's pattern. It would hide lines us
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Upstream's item pattern (marked and unmarked) is compared line by line with the extension's, and the differences are listed in the task notes
-- [ ] #2 The user decides whether the extension reads items with upstream's pattern
-- [ ] #3 If it does: the parser, the writer's checklist comparison and the toggle share that pattern, with tests for indented, uppercase-X and unspaced lines
+- [x] #1 Upstream's item pattern (marked and unmarked) is compared line by line with the extension's, and the differences are listed in the task notes
+- [x] #2 The user decides whether the extension reads items with upstream's pattern
+- [x] #3 If it does: the parser, the writer's checklist comparison and the toggle share that pattern, with tests for indented, uppercase-X and unspaced lines
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Line-by-line comparison with upstream v1.57.4 (src/markdown/structured-sections.ts), checked by running upstream's own AcceptanceCriteriaManager:
+
+| Line | Before (extension) | Upstream parseChecklistBody |
+|---|---|---|
+| `- [ ] #1 Foo`, marked | item `Foo` | item `Foo` |
+| `- [ ] #1 Foo`, unmarked | item `Foo` | item `#1 Foo` (legacy pattern keeps #N) |
+| `  - [ ] Foo` (indented) | item | text |
+| `- [X] Foo` | item, checked | text; any AC/DoD edit is refused: Invalid ... checkbox mark in row "- [X] Foo". Use [ ] or [x]. (assertValidChecklistMarks) |
+| `-[ ] Foo`, `- [ ]Foo`, `- [x]#2 Foo` | item | text |
+| `- [ ]  #4 Foo` (two spaces), marked | item `Foo` | item ` #4 Foo` |
+| `- [ ] Foo  ` | item `Foo` (trimmed) | item `Foo  ` (untrimmed) |
+
+Upstream's save of an unmarked `- [ ] #1 Foo` list writes `- [x] #1 #1 Foo` inside markers, which reads back as `#1 Foo`. Its composeChecklistBody matches item lines trimmed, so it treats an indented `  - [ ] x` as an item slot and drops it when no item is left for it.
+
+Decision (user, 2026-12-14): match upstream's item pattern, per the standing "match upstream, not more accurate" guidance, including keeping #N in unmarked lists' text.
+
+Change: sectionScanner.parseChecklistLine / checklistItemLines use upstream's two patterns (marked, legacy), selected by whether the section has its markers; text is untrimmed (a CR is dropped, as upstream reads LF). The parser, the toggle, mergeChecklist and both writer comparisons pass the section's marked state; submitted text is read as marked, since a saved checklist always gets markers. So the editor sending `- [ ] #1 #1 Foo` for a shown `#1 Foo` is an unchanged list, and a changed one is written as upstream writes it.
+
+Added upstream's invalid-mark guard: sectionScanner.invalidChecklistMark finds a `- [?] ` row with another mark in the checklist section (code fences, raw HTML and other families' blocks skipped, as upstream skips them); toggleChecklistItem and a changed AC/DoD save throw upstream's message. Divergences: upstream doesn't check a DoD set, and checks an AC set even when unchanged; here every changed checklist save is checked and an unchanged one is a no-op.
+
+Kept divergence: a save keeps every line the parser reads as text, including an indented checkbox line that upstream's composer drops. Documented in the scanner header and AGENTS.md.
+
+Tests: parser (upstream item form, legacy #N text, CRLF); writer (indented line not counted, invalid-mark refusal for toggle and save, marks in a fence or another family's block skipped, unmarked numbered list saved as upstream and left alone when unchanged). Updated tests that pinned the old rule (uppercase X item, unmarked texts without #N, indented legacy item deletion). The write comparison against upstream is unchanged (seeds 5 and 17: 0 bad; refusals equal to main's).
+<!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+The extension now reads checklist items with upstream v1.57.4's pattern, so the panel shows the same items as the Backlog CLI and web UI.
+
+- An item is an unindented `- [ ] ` or `- [x] ` line (lowercase x, one space). Indented lines, `[X]` and unspaced lines are text.
+- In a list without section markers, `#N ` is part of the item's text (`#1 Foo`), as upstream's legacy pattern reads it; saving such a list writes it in markers as `- [ ] #1 #1 Foo`, as upstream's save does, and reads back as shown. Sending back the items shown is an unchanged list.
+- A checklist with a `- [X]`-style row refuses toggles and saves with upstream's "Invalid … checkbox mark" error, rather than leave a row that looks checked as text.
+- Kept divergence: a save keeps lines the parser reads as text; upstream's writer drops an indented checkbox line.
+- AGENTS.md and the scanner header document the rule.
+
+Tests: new parser and writer tests for each case; older tests that pinned the wider rule were updated. bun run test (1270), lint and typecheck pass; the write comparison against upstream is unchanged.
+<!-- SECTION:FINAL_SUMMARY:END -->
