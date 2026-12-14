@@ -301,32 +301,29 @@ interface FrontmatterData {
 /**
  * A milestone body with its description replaced: only the range the parser reads
  * (`milestoneDescriptionRange`, upstream's rule), so the text around it stays byte-for-byte.
- * With no Description section, one is added before the first `## ` line, or at the end.
- * Returns the body unchanged when the description already reads as `description`.
+ * With no Description section, one is appended (a `## ` line earlier in the body may be in a
+ * code example). Returns the body unchanged when the description already reads as
+ * `description`.
  */
 function withMilestoneDescription(body: string, description: string): string {
   const text = normalizeToLF(description)
     .replace(/^(?:[\t ]*\n)+/, '')
     .trimEnd();
+  const range = milestoneDescriptionRange(body);
+  if (range && milestoneDescription(body) === text.trim()) {
+    return body;
+  }
   if (milestoneHeadingLine(text) !== -1) {
     throw new Error(
       'A milestone description cannot contain a line starting with "## ": it would read back as a new section'
     );
   }
-  const range = milestoneDescriptionRange(body);
+  const content = text ? `\n${text}\n` : '';
   if (range) {
-    if (milestoneDescription(body) === text.trim()) {
-      return body;
-    }
-    return `${body.slice(0, range.start)}\n${text ? `\n${text}\n` : ''}${body.slice(range.end)}`;
-  }
-  const section = `## Description\n${text ? `\n${text}\n` : ''}`;
-  const at = milestoneHeadingLine(body);
-  if (at !== -1) {
-    return `${body.slice(0, at)}${section}\n${body.slice(at)}`;
+    return `${body.slice(0, range.start)}\n${content}${body.slice(range.end)}`;
   }
   const before = body.trimEnd();
-  return `${before ? `${before}\n` : ''}\n${section}`;
+  return `${before ? `${before}\n` : ''}\n## Description\n${content}`;
 }
 
 /**

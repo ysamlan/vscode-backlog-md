@@ -720,18 +720,21 @@ export function milestoneHeadingLine(body: string, from = 0): number {
 }
 
 /**
- * A milestone's description, found as upstream v1.57.4's parseMilestone finds it
- * (`extractSection(rawContent, "Description")`): the first `## Description` line (any letter
- * case, trailing blanks allowed), up to the next `milestoneHeadingLine` or the end of the body.
- * Milestones have no section markers. `start` is just after the heading line and `end` is the
- * newline before the next heading (or the body's length). Expects LF line endings.
+ * A milestone's description, found as upstream v1.57.4's parseMilestone finds it: in the
+ * trimmed body (`parseMarkdown` trims it), `extractSection(rawContent, "Description")` takes
+ * the first `## Description` line (any letter case, trailing blanks allowed) up to the next
+ * `milestoneHeadingLine` or the end. Milestones have no section markers. Offsets are into
+ * `body`: `start` is just after the heading line and `end` is the newline before the next
+ * heading (or the body's length). Expects LF line endings.
  */
 export function milestoneDescriptionRange(
   body: string
 ): { start: number; end: number } | undefined {
-  const heading = /(?:^|\n)## Description[\t ]*(?=\n|$)/i.exec(body);
+  const lead = body.length - body.trimStart().length;
+  const trimmed = body.slice(lead, body.trimEnd().length);
+  const heading = /(?:^|\n)## Description[\t ]*(?=\n|$)/i.exec(trimmed);
   if (!heading) return undefined;
-  const start = heading.index + heading[0].length;
+  const start = lead + heading.index + heading[0].length;
   const next = milestoneHeadingLine(body, start);
   return { start, end: next === -1 ? body.length : next - 1 };
 }

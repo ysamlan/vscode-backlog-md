@@ -57,7 +57,9 @@ describe('milestoneDescriptionRange', () => {
     expect(text('## description  \n\nLower\n')).toBe('Lower');
     expect(text('## Project description\n\nNo\n')).toBeUndefined();
     expect(text('## Descriptions\n\nNo\n')).toBeUndefined();
-    expect(text(' ## Description\n\nNo\n')).toBeUndefined();
+    expect(text('Intro\n ## Description\n\nNo\n')).toBeUndefined();
+    // upstream trims the body first, so an indented heading at its start still counts
+    expect(text('  ## Description\n\nYes\n')).toBe('Yes');
   });
 
   it('ends at any ## line, in a code fence too, but not at ### or an indented ##', () => {
@@ -130,15 +132,44 @@ describe('milestone description edits', () => {
     );
   });
 
-  it('adds a Description section without losing a body that has none', async () => {
+  it('appends a Description section without losing a body that has none', async () => {
     const filePath = writeMilestone(
       '---\nid: m-1\ntitle: Launch\n---\n\n# Launch\n\nIntro text\n\n## Goals\n\nGoal text\n'
     );
     await writer.updateMilestone('m-1', { description: 'Added' }, new BacklogParser(backlog));
     expect(fs.readFileSync(filePath, 'utf-8')).toBe(
-      '---\nid: m-1\ntitle: Launch\n---\n\n# Launch\n\nIntro text\n\n## Description\n\nAdded\n\n## Goals\n\nGoal text\n'
+      '---\nid: m-1\ntitle: Launch\n---\n\n# Launch\n\nIntro text\n\n## Goals\n\nGoal text\n\n## Description\n\nAdded\n'
     );
     expect(await readDescription()).toBe('Added');
+  });
+
+  it('appends a missing Description section after a fenced ## line, not inside the fence', async () => {
+    const filePath = writeMilestone(
+      '---\nid: m-1\ntitle: Launch\n---\n\nExample:\n```md\n## Heading\n```\n'
+    );
+    await writer.updateMilestone('m-1', { description: 'Added' }, new BacklogParser(backlog));
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(
+      '---\nid: m-1\ntitle: Launch\n---\n\nExample:\n```md\n## Heading\n```\n\n## Description\n\nAdded\n'
+    );
+  });
+
+  it('finds an indented Description heading at the start of the body, as upstream trims the body', async () => {
+    const filePath = writeMilestone(
+      '---\nid: m-1\ntitle: Launch\n---\n\n  ## Description\n\nExisting\n\n## Goals\n'
+    );
+    expect(await readDescription()).toBe('Existing');
+    await writer.updateMilestone('m-1', { description: 'New' }, new BacklogParser(backlog));
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(
+      '---\nid: m-1\ntitle: Launch\n---\n\n  ## Description\n\nNew\n\n## Goals\n'
+    );
+  });
+
+  it('saves back an unchanged description that reads as a ## line', async () => {
+    const content = '---\nid: m-1\ntitle: Launch\n---\n\n## Description\n\n  ## Example\n';
+    const filePath = writeMilestone(content);
+    expect(await readDescription()).toBe('## Example');
+    await writer.updateMilestone('m-1', { description: '## Example' }, new BacklogParser(backlog));
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(content);
   });
 
   it('appends a Description section to a body with no ## heading', async () => {
