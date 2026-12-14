@@ -4,7 +4,7 @@ title: Read checklist item lines with upstream's pattern
 status: Done
 assignee: []
 created_date: '2026-12-14T13:14:00Z'
-updated_date: '2026-12-14T16:22:00Z'
+updated_date: '2026-12-14T16:26:00Z'
 labels:
   - upstream-parity
 dependencies:
@@ -66,6 +66,8 @@ Local Codex review, pass 3 (2 x P2, 1 x P3), all fixed: (1) the pass-2 multiline
 Local Codex review, pass 4 (1 x P2, 1 x P3), both fixed: (1) the invalid-mark check closed a `<pre>`-style raw HTML block on any of the four end tags (CommonMark, htmlBlockStart), so `<pre>`, `<script>x</script>`, `</pre>`, `- [X] row` let the row through; upstream's matchHtmlBlockStart needs the opening tag's own end tag, and htmlBlockStart now takes that rule for the mark check (this was the small difference noted after pass 1); (2) when a repeated empty heading followed a list, dropping it (closeEmptySection) and the missing-checklist append trimmed the last item's spaces, though the list did not end the body: one helper, textBeforeAdded, now serves insertSection and the append, and trims the last line only when it really ends the body; closeEmptySection drops blank lines only. Tests for each (the insert case already passed and stays as a guard).
 
 Local Codex review, pass 5 (1 x P2), fixed: an item renamed to text holding a pasted U+2028 was kept in the file as text, so it dropped out of the list shown; the read-back check could not see it, since it is no item on either side. The writer now refuses a checklist-editor save (item lines only) where a line would not read back as an item, before the unchanged-list comparison, which could otherwise skip it silently. This replaces the pass-2 merge-in-place test. Test sends a renamed item and an added one; both are refused with nothing written.
+
+Local Codex review, pass 6 (1 x P3), fixed: when the writer refused a checklist save (now also for an item that won't read back), the detail panel kept showing the refused edit and Checklist.svelte kept the rename it remembers for its next toggle, so the next click named text the file doesn't have and was ignored as stale. TaskDetailProvider now re-sends the task after a failed acceptanceCriteria/definitionOfDone save, which shows the file as it is and ends the remembered rename (the existing Playwright test 'a refresh ends the saved rename' covers the webview side). Text fields are left alone, so a refused description autosave keeps what the user typed. Provider unit test for both cases.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

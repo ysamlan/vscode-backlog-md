@@ -1428,6 +1428,44 @@ describe('TaskDetailProvider', () => {
       );
     });
 
+    it('shows the task as saved again after a refused checklist save', async () => {
+      // The checklist editor drew the edit (and remembers a rename for its next toggle) before
+      // the save; when the writer refuses, the file is unchanged, so the panel shows it again
+      const currentTask = {
+        id: 'TASK-1',
+        title: 'Current Task',
+        status: 'In Progress',
+        labels: [],
+        assignee: [],
+        dependencies: [],
+        acceptanceCriteria: [{ id: 1, checked: false, text: 'Old' }],
+        definitionOfDone: [],
+        filePath: '/test/backlog/tasks/task-1.md',
+        folder: 'tasks',
+      };
+      (mockParser.getTask as Mock).mockResolvedValue(currentTask);
+      (mockParser.getTasks as Mock).mockResolvedValue([currentTask]);
+
+      const provider = new TaskDetailProvider(extensionUri, mockParser);
+      await provider.openTask('TASK-1');
+      const messageHandler = (mockWebview.onDidReceiveMessage as Mock).mock.calls[0][0];
+
+      for (const [field, resent] of [
+        ['acceptanceCriteria', true],
+        ['description', false],
+      ] as const) {
+        mockWriter.updateTask.mockRejectedValueOnce(new Error('refused'));
+        (mockWebview.postMessage as Mock).mockClear();
+        await messageHandler({ type: 'updateField', field, value: 'New' });
+        const sent = (mockWebview.postMessage as Mock).mock.calls.map(([m]) => m.type);
+        // A refused description autosave leaves the editor as typed
+        expect(sent.includes('taskData')).toBe(resent);
+        expect(vscode.window.showErrorMessage).toHaveBeenCalledWith(
+          'Failed to update task: Error: refused'
+        );
+      }
+    });
+
     it('adds blocked-by link by updating current task dependencies', async () => {
       const currentTask = {
         id: 'TASK-1',

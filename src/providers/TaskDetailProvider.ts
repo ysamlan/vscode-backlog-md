@@ -652,6 +652,13 @@ export class TaskDetailProvider {
               await this.handleConflict(message.field, message.value);
             } else {
               vscode.window.showErrorMessage(`Failed to update task: ${error}`);
+              // The checklist editor drew the refused edit (and remembers a rename for its next
+              // toggle): show the file as it is. A text editor keeps what the user typed
+              const checklist =
+                message.field === 'acceptanceCriteria' || message.field === 'definitionOfDone';
+              if (checklist && TaskDetailProvider.currentPanel) {
+                await this.sendTaskData(TaskDetailProvider.currentPanel.webview, task);
+              }
             }
           }
         }
