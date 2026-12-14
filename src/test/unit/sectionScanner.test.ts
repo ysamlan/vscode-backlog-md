@@ -14,9 +14,9 @@ import {
   findSection,
   foreignBlockRanges,
   legacySectionHeading,
-  scanBody,
   scanSections,
   sectionText,
+  titleHeading,
 } from '../../core/sectionScanner';
 
 /** A section's text as the parser shows it: what sectionText finds, trimmed. */
@@ -208,9 +208,24 @@ describe('scanSections', () => {
     expect(scanSections(body, 'decision').map((s) => s.key)).toEqual(['context', 'decision']);
   });
 
-  it('takes the first # heading outside code fences as the title heading', () => {
-    const body = '```sh\n# install dependencies\n```\n\n## Context\n\nx\n\n# Architecture choice\n';
-    expect(scanBody(body).titleHeading).toBe('# Architecture choice');
+  it.each([
+    [
+      'code fences',
+      '```sh\n# install dependencies\n```\n\n## Context\n\nx\n\n# Architecture choice\n',
+    ],
+    ['list items', '- # Item heading\n\n# Architecture choice\n'],
+    ['blockquotes', '> # Quoted\n\n# Architecture choice\n'],
+    [
+      'marked blocks',
+      '## Context\n\n<!-- SECTION:CONTEXT:BEGIN -->\n# Example\n<!-- SECTION:CONTEXT:END -->\n\n# Architecture choice\n',
+    ],
+    ['setext headings', 'Underlined\n===\n\n#\n\n# Architecture choice\n'],
+  ])('takes the first top-level # heading as the title heading, past %s', (_name, body) => {
+    expect(titleHeading(body)).toBe('# Architecture choice');
+  });
+
+  it('finds no title heading in a body without one', () => {
+    expect(titleHeading('## Context\n\n#hashtag\n')).toBeUndefined();
   });
 
   it("takes a checklist's own block after other text as its marked body", () => {

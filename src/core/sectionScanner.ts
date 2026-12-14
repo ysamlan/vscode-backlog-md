@@ -18,9 +18,8 @@
  *   section at the next `##` line, and an empty text section takes in the heading after it.
  *   Before rewriting an unmarked text section that holds a real `##` heading (mdast), the
  *   writer refuses, as upstream's mustKeepLegacySection (legacySectionHeading).
- * - Decision sections still follow CommonMark headings with a line tracker (code fences, raw
- *   HTML, list items), checked against mdast-util-from-markdown by differential fuzzing; upstream
- *   parses them with mdast (`decisionSectionRanges`). TASK-178 replaces the tracker.
+ * - Decision sections are upstream's `decisionSectionRanges`: mdast-util-from-markdown's
+ *   top-level depth-2 headings, parsing resumed after each marked body (scanDecision).
  * - Titles match whole, case-insensitively.
  *
  * Divergences from upstream, kept on purpose:
@@ -38,7 +37,6 @@
  *   it, which can turn an indented marker example into a real marker when it is saved back.
  * - Whether new text keeps an unmarked section's old text (so the section stays unmarked)
  *   collapses blank-line runs in code fences too (keepsLegacyText); upstream keeps them there.
- * - A decision's BEGIN inside a code fence (outside any block) opens no block (the tracker).
  * - A checklist save keeps every line the parser reads as text. Upstream's composeChecklistBody
  *   matches item lines trimmed, so it takes an indented `  - [ ] x` (text to its parser) for
  *   an item and drops it when the list has no item left to put there.
@@ -57,22 +55,6 @@ const BLOCK_MARKER_PATTERN =
 
 const FENCE_OPENING = /^(`{3,}|~{3,})(.*)$/;
 const LIST_ITEM_MARKER = /^( *)([-+*]|\d{1,9}[.)])(?:[\t ]+|$)/;
-const THEMATIC_BREAK = /^ {0,3}([-*_])(?:[\t ]*\1){2,}[\t ]*$/;
-
-/**
- * The column a list item's content starts at, as CommonMark counts it: a tab advances to the
- * next multiple of four, and five or more columns after the marker (indented code) or none
- * (an empty item) put the content one column past the marker.
- */
-function listContentColumn(item: RegExpExecArray): number {
-  const advance = (column: number, text: string) => {
-    for (const char of text) column = char === '\t' ? column + 4 - (column % 4) : column + 1;
-    return column;
-  };
-  const markerEnd = advance(0, item[1]) + item[2].length;
-  const padding = advance(markerEnd, item[0].slice(item[1].length + item[2].length)) - markerEnd;
-  return padding === 0 || padding > 4 ? markerEnd + 1 : markerEnd + padding;
-}
 
 function leadingSpaces(line: string): number {
   let count = 0;
@@ -102,29 +84,16 @@ interface HtmlBlock {
   endsOnBlankLine: boolean;
 }
 
-/** A raw HTML block that starts on this line and does not end on it (upstream v1.57.4). */
-/** An HTML block opening of CommonMark types 1-5, which may close on the same line. */
-const HTML_BLOCK_OPENING =
-  /^ {0,3}<(?:(?:script|pre|style|textarea)(?=[\t />]|$)|!--|\?|!\[CDATA\[|![a-zA-Z])/i;
-
 /**
- * The HTML block a line opens, or undefined. After paragraph text (`afterParagraph`), a lone
- * complete tag (type 7) is more of the paragraph: it cannot interrupt one (CommonMark).
+ * The raw HTML block a line opens and does not close on it, or undefined, as upstream's
+ * matchHtmlBlockStart finds one: only a `<pre>`-style block's own end tag closes it.
  */
-function htmlBlockStart(
-  line: string,
-  containers: readonly number[],
-  afterParagraph = false,
-  /** 'same': only the opening tag's own end tag closes a `<pre>`-style block, as upstream's
-   *  matchHtmlBlockStart has it; 'any': any of the four, as CommonMark has it */
-  rawEnd: 'any' | 'same' = 'any'
-): HtmlBlock | undefined {
+function htmlBlockStart(line: string, containers: readonly number[]): HtmlBlock | undefined {
   const base = containers[containers.length - 1] ?? 0;
   const text = base > 0 && leadingSpaces(line) >= base ? line.slice(base) : line;
   const type1 = /^ {0,3}<(script|pre|style|textarea)(?=[\t />]|$)/i.exec(text);
   if (type1) {
-    const endRegex =
-      rawEnd === 'same' ? new RegExp(`</${type1[1]}>`, 'i') : /<\/(?:script|pre|style|textarea)>/i;
+    const endRegex = new RegExp(`</${type1[1]}>`, 'i');
     return endRegex.test(text) ? undefined : { endRegex, endsOnBlankLine: false };
   }
   const unterminated = (opening: RegExp, end: RegExp): HtmlBlock | undefined | false =>
@@ -142,161 +111,10 @@ function htmlBlockStart(
     const block = unterminated(opening, end);
     if (block !== false) return block;
   }
-  if (HTML_BLOCK_TAG_OPENING.test(text) || (!afterParagraph && HTML_COMPLETE_TAG_LINE.test(text))) {
+  if (HTML_BLOCK_TAG_OPENING.test(text) || HTML_COMPLETE_TAG_LINE.test(text)) {
     return { endsOnBlankLine: true };
   }
   return undefined;
-}
-
-interface FenceTracker {
-  /**
-   * True for a line of a code fence or raw HTML block: text, so a heading or marker on it is
-   * not structure.
-   */
-  (line: string): boolean;
-  /** Forget any open fence and list, as at a section boundary. */
-  reset(): void;
-  /** The content column of the innermost open list item after the last line, or 0. */
-  listColumn(): number;
-}
-
-/**
- * Follows fenced code blocks line by line, as upstream v1.57.4's structured-sections does
- * (CommonMark): an opener is indented at most three spaces past the content column of any
- * enclosing list item, and may start a list item itself (`- ```js`); a fence closes only on
- * the character that opened it, at least as many times, with nothing after it.
- */
-function createFenceTracker(): FenceTracker {
-  // container: the content column of the list item the fence opened in; the fence ends with it
-  let fence: { character: string; minLength: number; container: number } | undefined;
-  let htmlBlock: HtmlBlock | undefined;
-  const containers: number[] = [];
-  // Whether the last line was top-level paragraph text, which an ordered list item numbered
-  // other than 1, or an empty item, cannot interrupt (CommonMark)
-  let paragraph = false;
-  // Whether the innermost list item has no content yet (`-` alone on its line)
-  let emptyItem = false;
-  // Whether the last line was paragraph text in a list item, which a less indented line of
-  // plain text continues lazily (CommonMark) without ending the item
-  let itemText = false;
-  const withinContainer = (indent: number) =>
-    indent <= 3 || containers.some((base) => indent - base >= 0 && indent - base <= 3);
-
-  const track = ((rawLine: string) => {
-    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
-    if (fence) {
-      const indent = leadingSpaces(line);
-      const itemEnded = fence.container > 0 && line.trim() !== '' && indent < fence.container;
-      if (!itemEnded) {
-        if (withinContainer(indent)) {
-          const rest = line.slice(indent);
-          let run = 0;
-          while (rest.charAt(run) === fence.character) run += 1;
-          if (run >= fence.minLength && /^[\t ]*$/.test(rest.slice(run))) fence = undefined;
-        }
-        return true; // inside the fence, or its closing line
-      }
-      // The list item holding the fence has ended, and the fence with it: read this line afresh
-      fence = undefined;
-    }
-    if (htmlBlock) {
-      if (line.trim() === '') {
-        if (htmlBlock.endsOnBlankLine) htmlBlock = undefined;
-        return false;
-      }
-      if (htmlBlock.endRegex?.test(line)) htmlBlock = undefined;
-      return true;
-    }
-    if (line.trim() === '') {
-      paragraph = false;
-      itemText = false;
-      // An empty list item ends at a blank line: it can't start with one (CommonMark)
-      if (emptyItem) containers.pop();
-      emptyItem = false;
-      return false;
-    }
-    const indent = leadingSpaces(line);
-    // Whether this line follows paragraph text in the same container
-    const afterParagraph =
-      paragraph || (itemText && indent >= (containers[containers.length - 1] ?? 0));
-    // A setext underline (`===`, `---`, `-`) after paragraph text makes it a heading, which ends it
-    if (afterParagraph && /^ {0,3}(?:=+|-+)[\t ]*$/.test(line)) {
-      paragraph = false;
-      itemText = false;
-      return false;
-    }
-    const lazy =
-      itemText &&
-      indent < (containers[containers.length - 1] ?? 0) &&
-      !LIST_ITEM_MARKER.test(line) &&
-      !THEMATIC_BREAK.test(line) &&
-      !/^ {0,3}(?:#{1,6}(?:[\t ]|$)|`{3}|~{3}|>)/.test(line) &&
-      !HTML_BLOCK_OPENING.test(line) &&
-      !HTML_BLOCK_TAG_OPENING.test(line);
-    if (lazy) return false;
-    itemText = false;
-    while ((containers[containers.length - 1] ?? 0) > indent) containers.pop();
-    // `- - -` and `* * *` are thematic breaks, not list items (CommonMark)
-    let item = THEMATIC_BREAK.test(line) ? null : LIST_ITEM_MARKER.exec(line);
-    const continuesParagraph =
-      item &&
-      paragraph &&
-      containers.length === 0 &&
-      ((/^\d/.test(item[2]) && Number.parseInt(item[2], 10) !== 1) || line.trim() === item[2]);
-    if (continuesParagraph) item = null;
-    emptyItem = item !== null && line.trim() === item[2];
-    // A blockquote line is a container of its own: what follows it is no top-level paragraph
-    const paragraphText =
-      !item &&
-      containers.length === 0 &&
-      !THEMATIC_BREAK.test(line) &&
-      !/^ {0,3}(?:#{1,6}(?:[\t ]|$)|>)/.test(line) &&
-      // Indented code, unless it continues a paragraph (it cannot interrupt one)
-      (afterParagraph || !/^(?: {4}| {0,3}\t)/.test(line));
-    paragraph = false;
-    if (item) {
-      const column = listContentColumn(item);
-      containers.push(column);
-      const opener = fenceOpener(line.slice(item[0].length));
-      fence = opener && { ...opener, container: column };
-    } else if (withinContainer(indent)) {
-      const opener = fenceOpener(line.slice(indent));
-      fence = opener && { ...opener, container: containers[containers.length - 1] ?? 0 };
-    }
-    if (fence) return true;
-    // Raw HTML never opens or closes a fence: a ``` line inside <pre> is text
-    htmlBlock = htmlBlockStart(line, containers, afterParagraph && !item);
-    // An autolink or inline HTML (`<https://…>`) is paragraph text; an HTML block is not, even
-    // one closed on its own line (`<!-- note -->`)
-    paragraph = paragraphText && htmlBlock === undefined && !HTML_BLOCK_OPENING.test(line);
-    // Paragraph text only: an item's indented code (`-     code`, or four spaces past its
-    // column), heading or HTML is not continued lazily
-    const content = item
-      ? line.slice(item[0].length)
-      : line.slice(Math.min(indent, containers[containers.length - 1] ?? 0));
-    const indentedCode = item
-      ? item[0].length - item[1].length - item[2].length > 4
-      : !afterParagraph && indent - (containers[containers.length - 1] ?? 0) >= 4;
-    itemText =
-      containers.length > 0 &&
-      !emptyItem &&
-      !indentedCode &&
-      htmlBlock === undefined &&
-      !THEMATIC_BREAK.test(line) &&
-      !HTML_BLOCK_OPENING.test(content) &&
-      !/^ {0,3}#{1,6}(?:[\t ]|$)/.test(content);
-    return htmlBlock !== undefined;
-  }) as FenceTracker;
-  track.reset = () => {
-    fence = undefined;
-    htmlBlock = undefined;
-    containers.length = 0;
-    paragraph = false;
-    emptyItem = false;
-    itemText = false;
-  };
-  track.listColumn = () => containers[containers.length - 1] ?? 0;
-  return track;
 }
 
 /** A body section the extension reads or writes. */
@@ -333,8 +151,6 @@ export function sectionHeading(key: SectionKey): string {
   return SECTION_DEFINITIONS[key].heading;
 }
 
-const SECTION_KEYS = Object.keys(SECTION_DEFINITIONS) as SectionKey[];
-
 /** The marker lines of a section's marked body. */
 export function sectionMarkers(key: SectionKey): { begin: string; end: string } {
   const { family } = SECTION_DEFINITIONS[key];
@@ -343,7 +159,7 @@ export function sectionMarkers(key: SectionKey): { begin: string; end: string } 
 
 export interface BodySection {
   /**
-   * Which known section the heading names. Decision rules list every `## ` heading, so
+   * Which known section the heading names. Decision rules list every depth-2 heading, so
    * there it is undefined for any other title; task rules list known sections only.
    */
   key: SectionKey | undefined;
@@ -578,11 +394,6 @@ function headingSection(
 
 export interface BodyScan {
   sections: BodySection[];
-  /**
-   * The first `# ` heading outside code fences, raw HTML, list items and marked blocks,
-   * trimmed: a task's or decision's title when its frontmatter has none.
-   */
-  titleHeading?: string;
   /** The checklist sections whose markers are ambiguous, and why: they read as unmarked */
   malformed: Map<SectionKey, ChecklistIssue>;
 }
@@ -685,16 +496,125 @@ function taskTextSections(
 
 /**
  * Which rules find a body's sections: a task's are upstream's task rules (TASK_RULES); a
- * decision's follow CommonMark headings (the line tracker), as upstream's mdast parse does.
+ * decision's are upstream's mdast headings (scanDecision).
  */
 export type SectionRules = 'task' | 'decision';
+
+/** Where each line starts in the text it was split from. */
+function lineOffsets(lines: readonly string[]): number[] {
+  const offsets: number[] = [];
+  let offset = 0;
+  for (const line of lines) {
+    offsets.push(offset);
+    offset += line.length + 1;
+  }
+  return offsets;
+}
+
+/** A decision's sections, in upstream's order. */
+const DECISION_KEY_LIST = ['context', 'decision', 'consequences', 'alternatives'] as const;
+
+/** A decision section's marked body; `end` is just past its END marker's text. */
+interface DecisionBlock {
+  key: SectionKey;
+  start: number;
+  end: number;
+  marked: NonNullable<BodySection['marked']>;
+}
+
+/**
+ * A decision's marked bodies, as upstream's findSentinelBlocks finds them: a `## Title` line
+ * (any letter case, trailing whitespace allowed), blank lines, the section's BEGIN line, then
+ * its END at depth zero, counting only that section's markers. Code fences are not followed.
+ */
+function decisionBlocks(
+  lines: readonly string[],
+  offsets: readonly number[],
+  length: number
+): DecisionBlock[] {
+  const blocks: DecisionBlock[] = [];
+  for (const key of DECISION_KEY_LIST) {
+    const heading = `## ${sectionHeading(key)}`.toLowerCase();
+    const { begin, end } = sectionMarkers(key);
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i].trimEnd().toLowerCase() !== heading) continue;
+      let beginLine = i + 1;
+      while (beginLine < lines.length && lines[beginLine].trim() === '') beginLine++;
+      if ((lines[beginLine] ?? '').trimEnd() !== begin) continue;
+      let depth = 1;
+      let endLine = beginLine + 1;
+      for (; endLine < lines.length; endLine++) {
+        const line = lines[endLine].trimEnd();
+        if (line === begin) depth++;
+        else if (line === end && --depth === 0) break;
+      }
+      if (depth !== 0) continue;
+      blocks.push({
+        key,
+        start: offsets[i],
+        end: offsets[endLine] + lines[endLine].length,
+        marked: {
+          beginEnd: offsets[beginLine] + lines[beginLine].trimEnd().length,
+          bodyStart: Math.min(offsets[beginLine] + lines[beginLine].length + 1, length),
+          bodyEnd: offsets[endLine],
+        },
+      });
+      i = endLine;
+    }
+  }
+  return blocks;
+}
+
+/**
+ * Scan a decision body as upstream v1.57.4's decisionSectionRanges does: every top-level
+ * depth-2 heading (ATX or setext) that mdast-util-from-markdown finds starts a section that
+ * runs to the next one's start. A heading whose text is exactly `## <section title>` (any
+ * letter case, trailing whitespace allowed) is that section, marked when its block
+ * (decisionBlocks) starts on its line; parsing resumes after a marked body's END, so the body
+ * owns its Markdown (an unfinished fence in it hides nothing after it).
+ */
+function scanDecision(body: string): BodyScan {
+  const lines = body.split('\n');
+  const offsets = lineOffsets(lines);
+  const blocks = decisionBlocks(lines, offsets, body.length);
+  const headings: Array<{ start: number; end: number }> = [];
+  let offset = 0;
+  while (offset < body.length) {
+    const position = fromMarkdown(body.slice(offset)).children.find(
+      (node) => node.type === 'heading' && node.depth === 2
+    )?.position;
+    if (!position) break;
+    const start = offset + (position.start.offset ?? 0);
+    const end = offset + (position.end.offset ?? 0);
+    headings.push({ start, end });
+    const block = blocks.find((candidate) => candidate.start === start);
+    offset = block?.end ?? end;
+  }
+  const sections = headings.map(({ start, end }, i): BodySection => {
+    const text = body.slice(start, end).trimEnd();
+    const key = DECISION_KEY_LIST.find(
+      (k) => text.toLowerCase() === `## ${sectionHeading(k)}`.toLowerCase()
+    );
+    const newline = body.indexOf('\n', end);
+    const section: BodySection = {
+      key,
+      title: text.split('\n')[0].replace(/^#+/, '').trim(),
+      start,
+      headingEnd: newline === -1 ? body.length : newline,
+      end: headings[i + 1]?.start ?? body.length,
+    };
+    const block = blocks.find((candidate) => candidate.start === start && candidate.key === key);
+    if (key && block) section.marked = block.marked;
+    return section;
+  });
+  return { sections, malformed: new Map() };
+}
 
 /**
  * Scan a task or decision body (the text after its frontmatter) into its sections.
  *
  * Task rules (TASK_RULES): only known sections are listed, and an unmarked one ends where
- * upstream ends it; a marked one ends after its END line. Decision rules: every `## ` heading
- * outside code fences, raw HTML and list items starts a section that runs to the next.
+ * upstream ends it; a marked one ends after its END line. Decision rules: see scanDecision.
  *
  * A checklist section (Acceptance Criteria, Definition of Done) takes its own block as its
  * marked body even after other text, where upstream would read the whole section as legacy.
@@ -702,11 +622,10 @@ export type SectionRules = 'task' | 'decision';
  * never saw; between the markers, the old writer's range, it is kept.
  */
 export function scanBody(body: string, rules: SectionRules = 'task'): BodyScan {
+  if (rules === 'decision') return scanDecision(body);
   const sections: BodySection[] = [];
-  let titleHeading: string | undefined;
   const lines = body.split('\n');
   const { markers, ends, malformed: malformedFamilies } = blockEnds(lines);
-  const inFence = createFenceTracker();
   // The non-blank lines outside blocks, and the blocks, in order: task text sections are
   // found from them after the scan (taskTextSections)
   const entries: ScanEntry[] = [];
@@ -722,13 +641,10 @@ export function scanBody(body: string, rules: SectionRules = 'task'): BodyScan {
     const line = lines[i];
     const text = line.trimEnd();
     if (text === '') {
-      inFence(line);
       offset += line.length + 1;
       continue;
     }
-    const fenced = inFence(line);
-    // A decision's BEGIN in a code example opens no block (a divergence: see the header)
-    const marker = rules === 'decision' && fenced ? null : markers[i];
+    const marker = markers[i];
     const endLine = marker?.[2] === 'BEGIN' ? (ends.get(i) ?? -1) : -1;
     if (marker && endLine !== -1) {
       // The block owns its text up to the END line: skip it
@@ -740,8 +656,8 @@ export function scanBody(body: string, rules: SectionRules = 'task'): BodyScan {
         bodyStart: offset + line.length + 1,
         bodyEnd: endOffset,
       };
-      if (rules === 'task') entries.push({ offset, end: afterEnd, family: marker[1], marked });
-      const owner = (rules === 'task' ? [awaitingMarker, openList] : [open]).find(
+      entries.push({ offset, end: afterEnd, family: marker[1], marked });
+      const owner = [awaitingMarker, openList].find(
         (section) =>
           section?.key &&
           !section.marked &&
@@ -751,63 +667,40 @@ export function scanBody(body: string, rules: SectionRules = 'task'): BodyScan {
       if (owner) {
         owner.marked = marked;
         // Upstream's marked task section ends with its END line
-        if (rules === 'task') {
-          owner.end = afterEnd;
-          if (owner === open) open = undefined;
-          if (owner === openList) openList = undefined;
-        }
+        owner.end = afterEnd;
+        if (owner === open) open = undefined;
+        if (owner === openList) openList = undefined;
       }
       awaitingMarker = undefined;
-      if (fenced) {
-        // A task's block quoted in a code example: the fence goes on around it
-        for (let j = i + 1; j <= endLine; j++) inFence(lines[j]);
-      } else {
-        inFence.reset(); // a fence or list never runs past a block's end
-      }
       offset = afterEnd;
       i = endLine;
       continue;
     }
-    const heading = rules === 'task' ? taskHeading(text) : undefined;
-    if (rules === 'task') entries.push({ offset, end: offset + line.length, text, heading });
+    const heading = taskHeading(text);
+    entries.push({ offset, end: offset + line.length, text, heading });
     // Whether this is the first line after the open section's heading
     const firstLine = open !== undefined && open === awaitingMarker;
     awaitingMarker = undefined;
-    // A heading line in a list item is the item's content, not a heading
-    const outsideCode = !fenced && inFence.listColumn() === 0;
-    if (outsideCode && titleHeading === undefined && /^ {0,3}#[\t ]+\S/.test(line)) {
-      titleHeading = text.trim();
-    }
     let section: BodySection | undefined;
-    if (rules === 'task') {
-      if (text.startsWith('##')) {
-        const whole = line.replace(/\r$/, '');
-        for (const current of [openList, firstLine ? undefined : open]) {
-          // As upstream's legacy regexes, the first line after a Comments heading never ends it
-          if (current && TASK_RULES[current.key as TaskKey].ends.test(whole)) {
-            current.end = offset;
-            if (current === open) open = undefined;
-            else openList = undefined;
-          }
+    if (text.startsWith('##')) {
+      const whole = line.replace(/\r$/, '');
+      for (const current of [openList, firstLine ? undefined : open]) {
+        // As upstream's legacy regexes, the first line after a Comments heading never ends it
+        if (current && TASK_RULES[current.key as TaskKey].ends.test(whole)) {
+          current.end = offset;
+          if (current === open) open = undefined;
+          else openList = undefined;
         }
       }
-      if (heading && CHECKLIST_KEYS.has(heading)) {
-        section = headingSection(heading, text.slice(2).trim(), offset, line.length, body.length);
-        openList = section;
-      } else if (heading === 'comments') {
-        // Upstream reads the first `## Comments` heading with its own block wherever it is
-        // (parseComments), so another Comments heading, even the first line, starts a section
-        if (open) open.end = offset;
-        section = headingSection(heading, text.slice(2).trim(), offset, line.length, body.length);
-        open = section;
-      }
-    } else if (outsideCode && /^ {0,3}## /.test(line)) {
-      const title = text.trim().slice(3).trim();
+    }
+    if (heading && CHECKLIST_KEYS.has(heading)) {
+      section = headingSection(heading, text.slice(2).trim(), offset, line.length, body.length);
+      openList = section;
+    } else if (heading === 'comments') {
+      // Upstream reads the first `## Comments` heading with its own block wherever it is
+      // (parseComments), so another Comments heading, even the first line, starts a section
       if (open) open.end = offset;
-      const key = SECTION_KEYS.find(
-        (k) => SECTION_DEFINITIONS[k].heading.toLowerCase() === title.toLowerCase()
-      );
-      section = headingSection(key, title, offset, line.length, body.length);
+      section = headingSection(heading, text.slice(2).trim(), offset, line.length, body.length);
       open = section;
     }
     if (section) {
@@ -816,31 +709,47 @@ export function scanBody(body: string, rules: SectionRules = 'task'): BodyScan {
     }
     offset += line.length + 1;
   }
-  if (rules === 'task') {
-    const { chosen, collected } = taskTextSections(entries, body.length);
-    // A Comments heading in a text section's range is its text: upstream's parseComments skips
-    // matches inside getStructuredSectionRanges
-    const inText = (section: BodySection) =>
-      section.key === 'comments' && withinRanges(collected, section.start);
-    sections.splice(
-      0,
-      sections.length,
-      ...sections.filter((section) => !inText(section)),
-      ...chosen
-    );
-    sections.sort((a, b) => a.start - b.start);
-  }
+  const { chosen, collected } = taskTextSections(entries, body.length);
+  // A Comments heading in a text section's range is its text: upstream's parseComments skips
+  // matches inside getStructuredSectionRanges
+  const inText = (section: BodySection) =>
+    section.key === 'comments' && withinRanges(collected, section.start);
+  sections.splice(0, sections.length, ...sections.filter((section) => !inText(section)), ...chosen);
+  sections.sort((a, b) => a.start - b.start);
   const malformed = new Map<SectionKey, ChecklistIssue>();
   for (const key of CHECKLIST_KEYS) {
     const issue = malformedFamilies.get(SECTION_DEFINITIONS[key].family);
     if (issue) malformed.set(key, issue);
   }
-  return { sections, titleHeading, malformed };
+  return { sections, malformed };
 }
 
 /** Scan a body into its sections: scanBody's sections. */
 export function scanSections(body: string, rules: SectionRules = 'task'): BodySection[] {
   return scanBody(body, rules).sections;
+}
+
+/**
+ * The first top-level ATX `# ` heading that mdast-util-from-markdown finds outside marked
+ * blocks, trimmed: a task's or decision's title when its frontmatter has none. Upstream leaves
+ * such a title empty; this fallback is the extension's own, so call it only when it is needed.
+ */
+export function titleHeading(body: string): string | undefined {
+  if (!/^ {0,3}#[\t ]+\S/m.test(body)) return undefined;
+  const lines = body.split('\n');
+  const { markers, ends } = blockEnds(lines);
+  const offsets = lineOffsets(lines);
+  const blocks = [...ends]
+    .filter(([begin]) => markers[begin]?.[2] === 'BEGIN')
+    .map(([begin, end]) => ({ start: offsets[begin], end: offsets[end] + lines[end].length }));
+  for (const node of fromMarkdown(body).children) {
+    if (node.type !== 'heading' || node.depth !== 1 || !node.position) continue;
+    const start = node.position.start.offset ?? 0;
+    if (withinRanges(blocks, start)) continue;
+    const text = body.slice(start, node.position.end.offset).trim();
+    if (/^#[\t ]+\S/.test(text)) return text;
+  }
+  return undefined;
 }
 
 /**
@@ -921,24 +830,14 @@ export function foreignBlockRanges(
   const { family } = SECTION_DEFINITIONS[key];
   const lines = text.split('\n');
   const markers = lines.map((line) => line.trimEnd().match(BLOCK_MARKER_PATTERN));
-  const offsets: number[] = [];
-  let offset = 0;
-  for (const line of lines) {
-    offsets.push(offset);
-    offset += line.length + 1;
-  }
+  const offsets = lineOffsets(lines);
   return otherFamilyRanges(markers, familyPairs(markers), family).map((range) => ({
     start: offsets[range.start],
     end: offsets[range.end] + lines[range.end].length + 1,
   }));
 }
 
-const DECISION_KEYS: ReadonlySet<SectionKey> = new Set([
-  'context',
-  'decision',
-  'consequences',
-  'alternatives',
-]);
+const DECISION_KEYS: ReadonlySet<SectionKey> = new Set(DECISION_KEY_LIST);
 
 /**
  * The section of a key that reads and edits use. A task section: the first with a marked body,
@@ -1093,7 +992,7 @@ export function checklistItemLines(
  * checked is never rewritten as text. This ports its loop: from the top of the body, other
  * families' blocks skipped, then code fences and raw HTML followed with its simpler rules (a
  * fence closes only on its closer, even after its list item ends; list items are tracked by
- * their marker's width), not createFenceTracker's CommonMark ones.
+ * their marker's width), not CommonMark's.
  */
 export function invalidChecklistMark(
   body: string,
@@ -1134,7 +1033,7 @@ export function invalidChecklistMark(
     if (item) containers.push(item[0].length);
     fence = withinContainer(indent) ? fenceOpener(line.slice(indent)) : undefined;
     if (fence) continue;
-    htmlBlock = htmlBlockStart(line, containers, false, 'same');
+    htmlBlock = htmlBlockStart(line, containers);
     if (htmlBlock || start < section.start) continue;
     const mark = ANY_MARK_ROW.exec(line)?.[1];
     if (mark !== undefined && mark !== ' ' && mark !== 'x') return line;

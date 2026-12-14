@@ -397,6 +397,58 @@ describe('decision section markers', () => {
     expect(decision.decision).toBe('Kept.');
   });
 
+  // Upstream finds unmarked sections by mdast-util-from-markdown's depth-2 headings
+  // (decisionSectionRanges); each expected body is upstream v1.57.4's
+  // updateDecisionSections output for a Context edit
+  it.each([
+    [
+      'a setext heading ends a section',
+      '## Context\n\nOld.\n\nOptions\n-------\n\nMore.\n\n## Decision\n\nKept.\n',
+      { context: 'Old.', decision: 'Kept.' },
+      '## Context\n<!-- SECTION:CONTEXT:BEGIN -->\nNew.\n<!-- SECTION:CONTEXT:END -->\nOptions\n-------\n\nMore.\n\n## Decision\n<!-- SECTION:DECISION:BEGIN -->\n\nKept.\n<!-- SECTION:DECISION:END -->\n',
+    ],
+    [
+      'a heading with a tab after ## ends a section',
+      '## Context\n\nOld.\n\n##\tOther\n\nMore.\n',
+      { context: 'Old.' },
+      '## Context\n<!-- SECTION:CONTEXT:BEGIN -->\nNew.\n<!-- SECTION:CONTEXT:END -->\n##\tOther\n\nMore.\n',
+    ],
+    [
+      'an indented heading ends a section at its #',
+      '## Context\n\nOld.\n\n ## Decision\n\nKept.\n',
+      { context: 'Old.', decision: 'Kept.' },
+      '## Context\n<!-- SECTION:CONTEXT:BEGIN -->\nNew.\n<!-- SECTION:CONTEXT:END -->\n## Decision\n<!-- SECTION:DECISION:BEGIN -->\n\nKept.\n<!-- SECTION:DECISION:END -->\n',
+    ],
+    [
+      'a heading indented with a tab in a list item is the item’s',
+      '## Context\n\nOld.\n\n- item\n\n\t## Decision\n\nKept.\n',
+      { context: 'Old.\n\n- item\n\n\t## Decision\n\nKept.' },
+      '## Context\n<!-- SECTION:CONTEXT:BEGIN -->\nNew.\n<!-- SECTION:CONTEXT:END -->\n',
+    ],
+    [
+      'a marked body’s unfinished fence ends at its END marker',
+      '## Context\n\n<!-- SECTION:CONTEXT:BEGIN -->\n```\nunclosed\n<!-- SECTION:CONTEXT:END -->\n\n## Decision\n\nKept.\n',
+      { context: '```\nunclosed', decision: 'Kept.' },
+      '## Context\n\n<!-- SECTION:CONTEXT:BEGIN -->\nNew.\n<!-- SECTION:CONTEXT:END -->\n\n## Decision\n<!-- SECTION:DECISION:BEGIN -->\n\nKept.\n<!-- SECTION:DECISION:END -->\n',
+    ],
+  ])('finds sections by mdast headings, as upstream: %s', async (_name, text, read, written) => {
+    const filePath = writeFile(
+      'decisions/decision-1 - Headings.md',
+      `---\nid: decision-1\ntitle: Headings\ndate: '2026-11-20T10:00:00Z'\nstatus: accepted\n---\n${text}`
+    );
+    const [decision] = await parser.getDecisions();
+    // toEqual skips undefined fields, so a section `read` leaves out must read as none
+    expect({
+      context: decision.context,
+      decision: decision.decision,
+      consequences: decision.consequences,
+      alternatives: decision.alternatives,
+    }).toEqual(read);
+
+    await writer.updateDecision('DECISION-1', { context: 'New.' }, parser);
+    expect(body(fs.readFileSync(filePath, 'utf-8'))).toBe(written);
+  });
+
   it('migrates legacy sections on a status-only edit, and leaves a no-op edit alone', async () => {
     const content =
       "---\nid: decision-1\ntitle: Legacy\ndate: '2026-11-20T10:00:00Z'\nstatus: proposed\n---\n## Context\n\nCtx.\n";

@@ -33,8 +33,10 @@ import {
   findSection,
   milestoneDescription,
   scanBody,
+  scanSections,
   sectionContent,
   sectionText,
+  titleHeading,
   type SectionKey,
 } from './sectionScanner';
 
@@ -610,7 +612,7 @@ export class BacklogParser {
 
     // Sections, found by the scan the writer uses too, so an edit replaces what is shown
     const body = lines.slice(lineIndex).join('\n');
-    const { sections, titleHeading, malformed } = scanBody(body);
+    const { sections, malformed } = scanBody(body);
     // As the writer compares it: first-line indentation kept, so an indented marker example
     // stays an example when the editor saves it back (upstream trims it)
     const text = (key: SectionKey) =>
@@ -627,7 +629,7 @@ export class BacklogParser {
 
     // Title from the first `# ` heading, when frontmatter has none
     if (!task.title) {
-      const titleMatch = titleHeading?.match(/^#\s+(?:TASK-\d+\s*-\s*)?(.+)$/i);
+      const titleMatch = titleHeading(body)?.match(/^#\s+(?:TASK-\d+\s*-\s*)?(.+)$/i);
       if (titleMatch) task.title = titleMatch[1].trim();
     }
 
@@ -1132,7 +1134,7 @@ export class BacklogParser {
     // Context, Decision, Consequences and Alternatives, found by the scan the writer uses.
     // Upstream v1.56+ wraps each body in `<!-- SECTION:CONTEXT:BEGIN -->` ... `:END -->`.
     const body = lines.slice(lineIndex).join('\n');
-    const { sections, titleHeading } = scanBody(body, 'decision');
+    const sections = scanSections(body, 'decision');
     // Trimmed, as upstream's getDecisionSections reads them (the writer refuses marker lines)
     const decisionText = (key: SectionKey) => sectionText(body, key, sections)?.trim() || undefined;
     decision.context = decisionText('context');
@@ -1141,7 +1143,8 @@ export class BacklogParser {
     decision.alternatives = decisionText('alternatives');
 
     // Title from the first `# ` heading, when frontmatter has none
-    if (!decision.title && titleHeading) decision.title = titleHeading.replace(/^#\s+/, '');
+    const heading = decision.title ? undefined : titleHeading(body);
+    if (heading) decision.title = heading.replace(/^#\s+/, '');
 
     // Fall back to filename-based title
     if (!decision.title) {
