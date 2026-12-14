@@ -11,6 +11,7 @@ import * as path from 'path';
 import { BacklogWriter } from '../../core/BacklogWriter';
 import { BacklogParser } from '../../core/BacklogParser';
 import {
+  decisionSectionRanges,
   findSection,
   foreignBlockRanges,
   legacySectionHeading,
@@ -40,11 +41,10 @@ describe('scanSections', () => {
     const body = '\n## Description\n\nText.\n\n## Something else\n\nMore.\n';
     expect(scanSections(body).map((s) => s.key)).toEqual(['description']);
     expect(shown(body, 'description')).toBe('Text.\n\n## Something else\n\nMore.');
-    // A decision's sections run from one heading to the next
-    expect(scanSections(body, 'decision').map((s) => s.title)).toEqual([
-      'Description',
-      'Something else',
-    ]);
+    // A decision's section runs from its heading to the next heading of any title
+    const decision = '## Context\n\nText.\n\n## Something else\n\nMore.\n';
+    const [context] = decisionSectionRanges(decision);
+    expect(decision.slice(context.bodyStart, context.bodyEnd)).toBe('\nText.\n\n');
   });
 
   it('ends a text section at a known title only, in a code fence or list too', () => {
@@ -164,7 +164,7 @@ describe('scanSections', () => {
 
   it('reads a ## line that ends the list (indented less than its content) as a decision heading', () => {
     const body = '## Context\n\n- item\n\n ## Decision\n\nDecision text.\n';
-    expect(scanSections(body, 'decision').map((s) => s.key)).toEqual(['context', 'decision']);
+    expect(decisionSectionRanges(body).map((r) => r.key)).toEqual(['context', 'decision']);
   });
 
   it('matches titles whole, as upstream does: no short Plan, Notes or Summary names', () => {
@@ -185,7 +185,7 @@ describe('scanSections', () => {
       'implementationNotes',
       'finalSummary',
     ]);
-    expect(scanSections('## Decision Drivers\n\nx\n', 'decision')[0].key).toBeUndefined();
+    expect(decisionSectionRanges('## Decision Drivers\n\nx\n')).toEqual([]);
   });
 
   it('prefers the first marked section of a key over an earlier legacy one', () => {
@@ -205,7 +205,7 @@ describe('scanSections', () => {
 
   it('reads a thematic break as a break, not a list item that holds the next heading', () => {
     const body = '## Context\n\nText.\n\n- - -\n\n  ## Decision\n\nKept.\n';
-    expect(scanSections(body, 'decision').map((s) => s.key)).toEqual(['context', 'decision']);
+    expect(decisionSectionRanges(body).map((r) => r.key)).toEqual(['context', 'decision']);
   });
 
   it.each([
@@ -236,7 +236,7 @@ describe('scanSections', () => {
 
   it('counts a tab after a list marker to the next tab stop', () => {
     const body = '## Context\n\n-\titem\n  ## Decision\n\nDecision text.\n';
-    expect(scanSections(body, 'decision').map((s) => s.key)).toEqual(['context', 'decision']);
+    expect(decisionSectionRanges(body).map((r) => r.key)).toEqual(['context', 'decision']);
   });
 
   it("skips another family's block when pairing markers, so an END quoted in it is text", () => {
@@ -265,7 +265,7 @@ describe('scanSections', () => {
 
   it('lets an ordered item numbered other than 1 continue a paragraph, not open a list', () => {
     const body = '## Context\n\nFirst sentence.\n2. second sentence\n\n   ## Decision\n\nKept.\n';
-    expect(scanSections(body, 'decision').map((s) => s.key)).toEqual(['context', 'decision']);
+    expect(decisionSectionRanges(body).map((r) => r.key)).toEqual(['context', 'decision']);
   });
 
   it('does not let quoted foreign markers in two sections pair across the closing END', () => {
@@ -279,12 +279,12 @@ describe('scanSections', () => {
 
   it('ends an empty list item at a blank line, so an indented heading after it counts', () => {
     const body = '## Context\n\n-\n\n  ## Decision\n\nKept.\n';
-    expect(scanSections(body, 'decision').map((s) => s.key)).toEqual(['context', 'decision']);
+    expect(decisionSectionRanges(body).map((r) => r.key)).toEqual(['context', 'decision']);
   });
 
   it('keeps a multi-paragraph list item open across a blank line', () => {
     const body = '## Context\n\n- item\n\n  ## Decision\n\nText.\n';
-    expect(scanSections(body, 'decision').map((s) => s.key)).toEqual(['context']);
+    expect(decisionSectionRanges(body).map((r) => r.key)).toEqual(['context']);
   });
 
   it('masks a foreign pair across code examples, as upstream does', () => {
@@ -305,7 +305,7 @@ describe('scanSections', () => {
   it('keeps two marked sections apart when foreign quotes cross between them', () => {
     const body =
       '## Context\n\n<!-- SECTION:CONTEXT:BEGIN -->\n<!-- AC:BEGIN -->\n<!-- SECTION:CONTEXT:END -->\n\n## Decision\n\n<!-- SECTION:DECISION:BEGIN -->\nKept.\n<!-- SECTION:DECISION:END -->\n\n## Context\n\n<!-- SECTION:CONTEXT:BEGIN -->\n<!-- AC:END -->\n<!-- SECTION:CONTEXT:END -->\n';
-    expect(scanSections(body, 'decision').map((s) => s.key)).toEqual([
+    expect(decisionSectionRanges(body).map((r) => r.key)).toEqual([
       'context',
       'decision',
       'context',
@@ -348,7 +348,7 @@ describe('scanSections', () => {
   it('lets an autolink line be paragraph text that a numbered line continues', () => {
     const body =
       '## Context\n\n<https://example.com>\n2. another note\n\n   ## Decision\n\nKept.\n';
-    expect(scanSections(body, 'decision').map((s) => s.key)).toEqual(['context', 'decision']);
+    expect(decisionSectionRanges(body).map((r) => r.key)).toEqual(['context', 'decision']);
   });
 
   it('keeps an END in a closed code example from closing a quoted BEGIN earlier', () => {
@@ -438,7 +438,9 @@ describe('scanSections', () => {
       ['Context', 'Decision'],
     ],
   ])('finds the headings mdast finds: %s', (_name, body, titles) => {
-    expect(scanSections(body, 'decision').map((s) => s.title)).toEqual(titles);
+    expect(decisionSectionRanges(body).map((r) => r.key)).toEqual(
+      titles.map((title) => title.toLowerCase())
+    );
   });
 
   it('hides markers and headings inside another block, such as a comment', () => {

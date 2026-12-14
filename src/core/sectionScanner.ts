@@ -19,7 +19,7 @@
  *   Before rewriting an unmarked text section that holds a real `##` heading (mdast), the
  *   writer refuses, as upstream's mustKeepLegacySection (legacySectionHeading).
  * - Decision sections are upstream's `decisionSectionRanges`: mdast-util-from-markdown's
- *   top-level depth-2 headings, parsing resumed after each marked body (scanDecision).
+ *   top-level depth-2 headings, parsing resumed after each marked body (decisionSectionRanges).
  * - Titles match whole, case-insensitively.
  *
  * Divergences from upstream, kept on purpose:
@@ -54,7 +54,7 @@ const BLOCK_MARKER_PATTERN =
   /^<!-- (SECTION:[A-Z][A-Z0-9_]*|COMMENTS|COMMENT|AC|DOD):(BEGIN|END) -->$/;
 
 const FENCE_OPENING = /^(`{3,}|~{3,})(.*)$/;
-const LIST_ITEM_MARKER = /^( *)([-+*]|\d{1,9}[.)])(?:[\t ]+|$)/;
+const LIST_ITEM_MARKER = /^ *(?:[-+*]|\d{1,9}[.)])(?:[\t ]+|$)/;
 
 function leadingSpaces(line: string): number {
   let count = 0;
@@ -158,11 +158,8 @@ export function sectionMarkers(key: SectionKey): { begin: string; end: string } 
 }
 
 export interface BodySection {
-  /**
-   * Which known section the heading names. Decision rules list every depth-2 heading, so
-   * there it is undefined for any other title; task rules list known sections only.
-   */
-  key: SectionKey | undefined;
+  /** Which known section the heading names */
+  key: SectionKey;
   /** The heading text after `## `, trimmed */
   title: string;
   /** Offset of the heading line */
@@ -170,9 +167,8 @@ export interface BodySection {
   /** Offset just past the heading line's text (its newline, or the body's end) */
   headingEnd: number;
   /**
-   * Where the section ends: the body's end, or the line that ends it (under decision rules
-   * the next heading; under task rules the line just after a marked section's END, or the
-   * next heading its rule ends at)
+   * Where the section ends: the body's end, or the line that ends it (the line just after a
+   * marked section's END, or the next heading its rule ends at)
    */
   end: number;
   /**
@@ -381,14 +377,21 @@ function taskHeading(text: string): TaskKey | undefined {
     : undefined;
 }
 
-/** A section from its heading line, running to the body's end until something ends it. */
+/** A task section: its key is a task section's. */
+type TaskSection = BodySection & { key: TaskKey };
+
+/**
+ * A section from its heading line (`text`, trailing whitespace trimmed), running to the body's
+ * end until something ends it.
+ */
 function headingSection(
-  key: SectionKey | undefined,
-  title: string,
+  key: TaskKey,
+  text: string,
   offset: number,
   lineLength: number,
   bodyLength: number
-): BodySection {
+): TaskSection {
+  const title = text.slice(2).trim();
   return { key, title, start: offset, headingEnd: offset + lineLength, end: bodyLength };
 }
 
@@ -435,24 +438,15 @@ function taskTextSections(
   entries: readonly ScanEntry[],
   length: number
 ): { chosen: BodySection[]; collected: BodySection[] } {
-  type Candidate = BodySection & { key: TaskKey };
   const candidates = TEXT_KEY_LIST.map((key) => {
     const { ends } = TASK_RULES[key];
     const { family } = SECTION_DEFINITIONS[key];
     const isHeading = (entry: ScanEntry | undefined): entry is LineEntry =>
       isLine(entry) && entry.heading === key;
-    const candidate = (entry: LineEntry): Candidate => ({
-      ...headingSection(
-        key,
-        entry.text.slice(2).trim(),
-        entry.offset,
-        entry.end - entry.offset,
-        length
-      ),
-      key,
-    });
-    const marked: Candidate[] = [];
-    const unmarked: Candidate[] = [];
+    const candidate = (entry: LineEntry): TaskSection =>
+      headingSection(key, entry.text, entry.offset, entry.end - entry.offset, length);
+    const marked: TaskSection[] = [];
+    const unmarked: TaskSection[] = [];
     entries.forEach((entry, i) => {
       const block = entries[i + 1];
       if (isHeading(entry) && block?.family === family) {
@@ -476,7 +470,7 @@ function taskTextSections(
     }
     return { key, marked, unmarked };
   });
-  const collected: Candidate[] = [];
+  const collected: TaskSection[] = [];
   const overlaps = (a: BodySection, b: BodySection) => a.start < b.end && b.start < a.end;
   for (const { marked, unmarked } of candidates) {
     collected.push(...marked);
@@ -494,12 +488,6 @@ function taskTextSections(
   return { chosen, collected };
 }
 
-/**
- * Which rules find a body's sections: a task's are upstream's task rules (TASK_RULES); a
- * decision's are upstream's mdast headings (scanDecision).
- */
-export type SectionRules = 'task' | 'decision';
-
 /** Where each line starts in the text it was split from. */
 function lineOffsets(lines: readonly string[]): number[] {
   const offsets: number[] = [];
@@ -512,14 +500,19 @@ function lineOffsets(lines: readonly string[]): number[] {
 }
 
 /** A decision's sections, in upstream's order. */
-const DECISION_KEY_LIST = ['context', 'decision', 'consequences', 'alternatives'] as const;
+export const DECISION_KEY_LIST = ['context', 'decision', 'consequences', 'alternatives'] as const;
+export type DecisionKey = (typeof DECISION_KEY_LIST)[number];
 
-/** A decision section's marked body; `end` is just past its END marker's text. */
+/** A decision section's heading as upstream matches it: `## Title`, lowercased. */
+const decisionHeading = (key: DecisionKey) => `## ${sectionHeading(key)}`.toLowerCase();
+
+/** A decision section's marked body: upstream's SentinelBlock, with its key. */
 interface DecisionBlock {
-  key: SectionKey;
+  key: DecisionKey;
   start: number;
+  bodyStart: number;
+  bodyEnd: number;
   end: number;
-  marked: NonNullable<BodySection['marked']>;
 }
 
 /**
@@ -527,14 +520,12 @@ interface DecisionBlock {
  * (any letter case, trailing whitespace allowed), blank lines, the section's BEGIN line, then
  * its END at depth zero, counting only that section's markers. Code fences are not followed.
  */
-function decisionBlocks(
-  lines: readonly string[],
-  offsets: readonly number[],
-  length: number
-): DecisionBlock[] {
+function decisionBlocks(body: string): DecisionBlock[] {
+  const lines = body.split('\n');
+  const offsets = lineOffsets(lines);
   const blocks: DecisionBlock[] = [];
   for (const key of DECISION_KEY_LIST) {
-    const heading = `## ${sectionHeading(key)}`.toLowerCase();
+    const heading = decisionHeading(key);
     const { begin, end } = sectionMarkers(key);
     for (let i = 0; i < lines.length; i++) {
       if (lines[i].trimEnd().toLowerCase() !== heading) continue;
@@ -552,12 +543,9 @@ function decisionBlocks(
       blocks.push({
         key,
         start: offsets[i],
+        bodyStart: Math.min(offsets[beginLine] + lines[beginLine].length + 1, body.length),
+        bodyEnd: offsets[endLine],
         end: offsets[endLine] + lines[endLine].length,
-        marked: {
-          beginEnd: offsets[beginLine] + lines[beginLine].trimEnd().length,
-          bodyStart: Math.min(offsets[beginLine] + lines[beginLine].length + 1, length),
-          bodyEnd: offsets[endLine],
-        },
       });
       i = endLine;
     }
@@ -565,18 +553,25 @@ function decisionBlocks(
   return blocks;
 }
 
+/** A decision section's body: between its markers when marked, else up to the next heading. */
+export interface DecisionSectionRange {
+  key: DecisionKey;
+  bodyStart: number;
+  bodyEnd: number;
+  marked: boolean;
+}
+
 /**
- * Scan a decision body as upstream v1.57.4's decisionSectionRanges does: every top-level
- * depth-2 heading (ATX or setext) that mdast-util-from-markdown finds starts a section that
- * runs to the next one's start. A heading whose text is exactly `## <section title>` (any
- * letter case, trailing whitespace allowed) is that section, marked when its block
- * (decisionBlocks) starts on its line; parsing resumes after a marked body's END, so the body
- * owns its Markdown (an unfinished fence in it hides nothing after it).
+ * A decision body's sections, as upstream v1.57.4's decisionSectionRanges finds them: every
+ * top-level depth-2 heading (ATX or setext) that mdast-util-from-markdown finds starts a
+ * section that runs to the next one's start, and a heading whose text is exactly
+ * `## <section title>` (any letter case, trailing whitespace allowed) is that section. It is
+ * marked when its block (decisionBlocks) starts on its line; parsing resumes after a marked
+ * body's END, so the body owns its Markdown (an unfinished fence in it hides nothing after
+ * it). A section can appear twice: the parser reads the first, the writer refuses.
  */
-function scanDecision(body: string): BodyScan {
-  const lines = body.split('\n');
-  const offsets = lineOffsets(lines);
-  const blocks = decisionBlocks(lines, offsets, body.length);
+export function decisionSectionRanges(body: string): DecisionSectionRange[] {
+  const blocks = decisionBlocks(body);
   const headings: Array<{ start: number; end: number }> = [];
   let offset = 0;
   while (offset < body.length) {
@@ -587,55 +582,50 @@ function scanDecision(body: string): BodyScan {
     const start = offset + (position.start.offset ?? 0);
     const end = offset + (position.end.offset ?? 0);
     headings.push({ start, end });
-    const block = blocks.find((candidate) => candidate.start === start);
-    offset = block?.end ?? end;
+    // A marked body owns its Markdown, including unfinished fences: resume after its END
+    offset = blocks.find((block) => block.start === start)?.end ?? end;
   }
-  const sections = headings.map(({ start, end }, i): BodySection => {
-    const text = body.slice(start, end).trimEnd();
-    const key = DECISION_KEY_LIST.find(
-      (k) => text.toLowerCase() === `## ${sectionHeading(k)}`.toLowerCase()
-    );
-    const newline = body.indexOf('\n', end);
-    const section: BodySection = {
-      key,
-      title: text.split('\n')[0].replace(/^#+/, '').trim(),
-      start,
-      headingEnd: newline === -1 ? body.length : newline,
-      end: headings[i + 1]?.start ?? body.length,
-    };
+  const ranges: DecisionSectionRange[] = [];
+  headings.forEach(({ start, end }, i) => {
+    const title = body.slice(start, end).trimEnd().toLowerCase();
+    const key = DECISION_KEY_LIST.find((k) => title === decisionHeading(k));
+    if (!key) return;
     const block = blocks.find((candidate) => candidate.start === start && candidate.key === key);
-    if (key && block) section.marked = block.marked;
-    return section;
+    const newline = body.indexOf('\n', end);
+    ranges.push({
+      key,
+      bodyStart: block?.bodyStart ?? (newline < 0 ? body.length : newline + 1),
+      bodyEnd: block?.bodyEnd ?? headings[i + 1]?.start ?? body.length,
+      marked: block !== undefined,
+    });
   });
-  return { sections, malformed: new Map() };
+  return ranges;
 }
 
 /**
- * Scan a task or decision body (the text after its frontmatter) into its sections.
- *
- * Task rules (TASK_RULES): only known sections are listed, and an unmarked one ends where
- * upstream ends it; a marked one ends after its END line. Decision rules: see scanDecision.
+ * Scan a task body (the text after its frontmatter) into its sections, by upstream's task
+ * rules (TASK_RULES): only known sections are listed, and an unmarked one ends where upstream
+ * ends it; a marked one ends after its END line. Decisions: see decisionSectionRanges.
  *
  * A checklist section (Acceptance Criteria, Definition of Done) takes its own block as its
  * marked body even after other text, where upstream would read the whole section as legacy.
  * Its editor shows and sends only the items, so a legacy replace would drop prose the user
  * never saw; between the markers, the old writer's range, it is kept.
  */
-export function scanBody(body: string, rules: SectionRules = 'task'): BodyScan {
-  if (rules === 'decision') return scanDecision(body);
+export function scanBody(body: string): BodyScan {
   const sections: BodySection[] = [];
   const lines = body.split('\n');
   const { markers, ends, malformed: malformedFamilies } = blockEnds(lines);
   // The non-blank lines outside blocks, and the blocks, in order: task text sections are
   // found from them after the scan (taskTextSections)
   const entries: ScanEntry[] = [];
-  // The section the next line belongs to, if any. Under task rules, only Comments and the
-  // checklists are tracked here (a checklist apart, in openList): upstream finds them without
-  // regard to text sections, so an empty text section can take in a checklist's text
-  let open: BodySection | undefined;
-  let openList: BodySection | undefined;
+  // The section the next line belongs to, if any. Only Comments and the checklists are tracked
+  // here (a checklist apart, in openList): upstream finds them without regard to text
+  // sections, so an empty text section can take in a checklist's text
+  let open: TaskSection | undefined;
+  let openList: TaskSection | undefined;
   // The section whose heading was the last non-blank line: its BEGIN marker may follow
-  let awaitingMarker: BodySection | undefined;
+  let awaitingMarker: TaskSection | undefined;
   let offset = 0;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -659,7 +649,7 @@ export function scanBody(body: string, rules: SectionRules = 'task'): BodyScan {
       entries.push({ offset, end: afterEnd, family: marker[1], marked });
       const owner = [awaitingMarker, openList].find(
         (section) =>
-          section?.key &&
+          section !== undefined &&
           !section.marked &&
           SECTION_DEFINITIONS[section.key].family === marker[1] &&
           (section === awaitingMarker || CHECKLIST_KEYS.has(section.key))
@@ -681,29 +671,28 @@ export function scanBody(body: string, rules: SectionRules = 'task'): BodyScan {
     // Whether this is the first line after the open section's heading
     const firstLine = open !== undefined && open === awaitingMarker;
     awaitingMarker = undefined;
-    let section: BodySection | undefined;
     if (text.startsWith('##')) {
       const whole = line.replace(/\r$/, '');
       for (const current of [openList, firstLine ? undefined : open]) {
         // As upstream's legacy regexes, the first line after a Comments heading never ends it
-        if (current && TASK_RULES[current.key as TaskKey].ends.test(whole)) {
+        if (current && TASK_RULES[current.key].ends.test(whole)) {
           current.end = offset;
           if (current === open) open = undefined;
           else openList = undefined;
         }
       }
     }
-    if (heading && CHECKLIST_KEYS.has(heading)) {
-      section = headingSection(heading, text.slice(2).trim(), offset, line.length, body.length);
-      openList = section;
-    } else if (heading === 'comments') {
-      // Upstream reads the first `## Comments` heading with its own block wherever it is
-      // (parseComments), so another Comments heading, even the first line, starts a section
-      if (open) open.end = offset;
-      section = headingSection(heading, text.slice(2).trim(), offset, line.length, body.length);
-      open = section;
-    }
-    if (section) {
+    // Text sections are found after the scan (taskTextSections)
+    if (heading && (CHECKLIST_KEYS.has(heading) || heading === 'comments')) {
+      const section = headingSection(heading, text, offset, line.length, body.length);
+      if (heading === 'comments') {
+        // Upstream reads the first `## Comments` heading with its own block wherever it is
+        // (parseComments), so another Comments heading, even the first line, starts a section
+        if (open) open.end = offset;
+        open = section;
+      } else {
+        openList = section;
+      }
       sections.push(section);
       awaitingMarker = section;
     }
@@ -724,9 +713,9 @@ export function scanBody(body: string, rules: SectionRules = 'task'): BodyScan {
   return { sections, malformed };
 }
 
-/** Scan a body into its sections: scanBody's sections. */
-export function scanSections(body: string, rules: SectionRules = 'task'): BodySection[] {
-  return scanBody(body, rules).sections;
+/** Scan a task body into its sections: scanBody's sections. */
+export function scanSections(body: string): BodySection[] {
+  return scanBody(body).sections;
 }
 
 /**
@@ -737,11 +726,12 @@ export function scanSections(body: string, rules: SectionRules = 'task'): BodySe
 export function titleHeading(body: string): string | undefined {
   if (!/^ {0,3}#[\t ]+\S/m.test(body)) return undefined;
   const lines = body.split('\n');
-  const { markers, ends } = blockEnds(lines);
   const offsets = lineOffsets(lines);
-  const blocks = [...ends]
-    .filter(([begin]) => markers[begin]?.[2] === 'BEGIN')
-    .map(([begin, end]) => ({ start: offsets[begin], end: offsets[end] + lines[end].length }));
+  // Every marked block, each family paired as the task scan pairs it
+  const blocks = [...blockEnds(lines).ends].map(([begin, end]) => ({
+    start: offsets[begin],
+    end: offsets[end] + lines[end].length,
+  }));
   for (const node of fromMarkdown(body).children) {
     if (node.type !== 'heading' || node.depth !== 1 || !node.position) continue;
     const start = node.position.start.offset ?? 0;
@@ -837,20 +827,15 @@ export function foreignBlockRanges(
   }));
 }
 
-const DECISION_KEYS: ReadonlySet<SectionKey> = new Set(DECISION_KEY_LIST);
-
 /**
- * The section of a key that reads and edits use. A task section: the first with a marked body,
- * else the first heading, as upstream's extractStructuredSection prefers a sentinel block to a
- * legacy heading. A decision section: the first heading, as upstream's getDecisionSections
- * (its writer refuses a decision with two).
+ * The section of a key that reads and edits use: the first with a marked body, else the first
+ * heading, as upstream's extractStructuredSection prefers a sentinel block to a legacy heading.
  */
 export function findSection(
   sections: readonly BodySection[],
   key: SectionKey
 ): BodySection | undefined {
   const named = sections.filter((section) => section.key === key);
-  if (DECISION_KEYS.has(key)) return named[0];
   return named.find((section) => section.marked) ?? named[0];
 }
 

@@ -32,8 +32,10 @@ import {
   checklistSection,
   findSection,
   milestoneDescription,
+  DECISION_KEY_LIST,
+  decisionSectionRanges,
+  type DecisionKey,
   scanBody,
-  scanSections,
   sectionContent,
   sectionText,
   titleHeading,
@@ -175,6 +177,12 @@ export class BacklogParser {
   private cachedConfigMtime: number | undefined;
   private cachedConfigFilePath: string | undefined;
   private taskCache = new Map<string, { mtimeMs: number; task: Task }>();
+  /**
+   * Parsed decisions by file, kept while the file's text is the same: reading a decision is
+   * cheap, finding its sections (an mdast parse per heading, as upstream) is not. Keyed by
+   * text rather than mtime, so an edit within the same millisecond is never missed.
+   */
+  private decisionCache = new Map<string, { content: string; decision: BacklogDecision }>();
   private cachedMilestones: Milestone[] | null = null;
   private milestonesDirMtime: number | undefined;
 
@@ -948,15 +956,27 @@ export class BacklogParser {
 
     const files = fs.readdirSync(decisionsPath).filter((f) => f.endsWith('.md'));
     const decisions: BacklogDecision[] = [];
+    const currentPaths = new Set<string>();
 
     for (const file of files) {
       try {
         const filePath = path.join(decisionsPath, file);
-        const decision = this.parseDecisionFile(filePath);
+        currentPaths.add(filePath);
+        const content = fs.readFileSync(filePath, 'utf-8');
+        const cached = this.decisionCache.get(filePath);
+        let decision = cached?.content === content ? cached.decision : undefined;
+        if (!decision) {
+          decision = this.parseDecisionContent(content, filePath);
+          if (decision) this.decisionCache.set(filePath, { content, decision });
+          else this.decisionCache.delete(filePath);
+        }
         if (decision) decisions.push(decision);
       } catch (error) {
         console.error(`[Backlog.md Parser] Error parsing decision file ${file}:`, error);
       }
+    }
+    for (const cachedPath of this.decisionCache.keys()) {
+      if (!currentPaths.has(cachedPath)) this.decisionCache.delete(cachedPath);
     }
 
     return decisions.sort((a, b) => {
@@ -1134,17 +1154,19 @@ export class BacklogParser {
     // Context, Decision, Consequences and Alternatives, found by the scan the writer uses.
     // Upstream v1.56+ wraps each body in `<!-- SECTION:CONTEXT:BEGIN -->` ... `:END -->`.
     const body = lines.slice(lineIndex).join('\n');
-    const sections = scanSections(body, 'decision');
-    // Trimmed, as upstream's getDecisionSections reads them (the writer refuses marker lines)
-    const decisionText = (key: SectionKey) => sectionText(body, key, sections)?.trim() || undefined;
-    decision.context = decisionText('context');
-    decision.decision = decisionText('decision');
-    decision.consequences = decisionText('consequences');
-    decision.alternatives = decisionText('alternatives');
+    // The first of each, trimmed, as upstream's getDecisionSections reads them (its writer
+    // refuses a decision with two, and marker lines in a body)
+    const texts: Partial<Record<DecisionKey, string>> = {};
+    for (const range of decisionSectionRanges(body)) {
+      texts[range.key] ??= body.slice(range.bodyStart, range.bodyEnd).trim();
+    }
+    for (const key of DECISION_KEY_LIST) decision[key] = texts[key] || undefined;
 
     // Title from the first `# ` heading, when frontmatter has none
-    const heading = decision.title ? undefined : titleHeading(body);
-    if (heading) decision.title = heading.replace(/^#\s+/, '');
+    if (!decision.title) {
+      const heading = titleHeading(body);
+      if (heading) decision.title = heading.replace(/^#\s+/, '');
+    }
 
     // Fall back to filename-based title
     if (!decision.title) {

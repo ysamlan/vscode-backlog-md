@@ -5,7 +5,7 @@
  * The fixtures are real upstream output, produced by `serializeTask` / `serializeDecision`
  * from the v1.57.4 tag. Tests run against a real temporary backlog folder (no fs mocks).
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -576,5 +576,24 @@ describe('decision section markers', () => {
     const [decision] = await parser.getDecisions();
     expect(decision).toMatchObject({ context: 'Slow builds.', decision: 'Use Vite.' });
     expect(decision.alternatives).toBeUndefined();
+  });
+});
+
+describe('decision cache', () => {
+  it('parses a decision again only when its file changes', async () => {
+    const filePath = writeFile('decisions/decision-3 - Use-Svelte.md', UPSTREAM_DECISION);
+    const parse = vi.spyOn(parser, 'parseDecisionContent');
+
+    await parser.getDecisions();
+    await parser.getDecision('DECISION-3');
+    expect(parse).toHaveBeenCalledTimes(1);
+
+    // Same size, written at once: only the text tells it changed
+    fs.writeFileSync(filePath, UPSTREAM_DECISION.replace('React.', 'Vue.!'));
+    expect((await parser.getDecision('DECISION-3'))?.alternatives).toBe('Vue.!');
+    expect(parse).toHaveBeenCalledTimes(2);
+
+    fs.rmSync(filePath);
+    expect(await parser.getDecisions()).toEqual([]);
   });
 });

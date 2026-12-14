@@ -25,6 +25,9 @@ import {
   checklistSection,
   type ChecklistSection,
   CHECKLIST_KEYS,
+  DECISION_KEY_LIST,
+  type DecisionKey,
+  decisionSectionRanges,
   type BodySection,
   findSection,
   keepsLegacyText,
@@ -98,14 +101,6 @@ export class FileConflictError extends Error {
     this.name = 'FileConflictError';
     this.currentContent = currentContent;
   }
-}
-
-/** Decision section titles, as upstream writes them. */
-const DECISION_SECTION_NAMES = ['Context', 'Decision', 'Consequences', 'Alternatives'] as const;
-
-/** The scanner's key for a decision section title. */
-function decisionKey(title: string): SectionKey {
-  return title.toLowerCase() as SectionKey;
 }
 
 /**
@@ -2433,13 +2428,8 @@ export class BacklogWriter {
 
     // As upstream's serializeDecision (v1.56+): each body between section markers
     let body = '';
-    for (const [title, text] of [
-      ['Context', options?.context],
-      ['Decision', options?.decision],
-      ['Consequences', options?.consequences],
-      ['Alternatives', options?.alternatives],
-    ] as const) {
-      body += `\n${BacklogWriter.decisionSectionBlock(title, BacklogWriter.decisionText(text ?? ''))}\n`;
+    for (const key of DECISION_KEY_LIST) {
+      body += `\n${BacklogWriter.decisionSectionBlock(key, BacklogWriter.decisionText(options?.[key] ?? ''))}\n`;
     }
 
     const content = this.reconstructFile(frontmatter, body, 'decision');
@@ -2448,47 +2438,33 @@ export class BacklogWriter {
     return { id: decisionId.toUpperCase(), filePath };
   }
 
-  /**
-   * The decision's Context, Decision, Consequences and Alternatives sections: where each body
-   * starts and ends, and whether it is marked (its BEGIN marker follows the heading and blank
-   * lines only, with a matching END, as upstream's findSentinelBlocks).
-   */
-  private static decisionSectionRanges(
-    body: string
-  ): Array<{ name: string; bodyStart: number; bodyEnd: number; marked: boolean }> {
-    return scanSections(body, 'decision').flatMap((section) => {
-      const name = DECISION_SECTION_NAMES.find((n) => decisionKey(n) === section.key);
-      if (!name) return [];
-      const range = sectionBodyRange(body, section);
-      return [{ name, bodyStart: range.start, bodyEnd: range.end, marked: !!section.marked }];
-    });
-  }
-
   /** A port of upstream v1.57.4's updateDecisionSections (src/markdown/structured-sections.ts). */
   private static updateDecisionSections(
     body: string,
-    updates: Record<string, string | undefined>,
+    updates: Partial<Record<DecisionKey, string>>,
     decisionId: string
   ): string {
-    const ranges = BacklogWriter.decisionSectionRanges(body);
-    const seen = new Set<string>();
-    for (const { name } of ranges) {
+    const ranges = decisionSectionRanges(body);
+    const seen = new Set<DecisionKey>();
+    for (const { key } of ranges) {
       // As upstream's assertUniqueDecisionSections: which of two sections is meant is unclear
-      if (seen.has(name)) {
+      if (seen.has(key)) {
         throw new Error(
-          `Decision ${decisionId} has more than one "## ${name}" section; keep one and try again`
+          `Decision ${decisionId} has more than one "## ${sectionHeading(key)}" section; keep one and try again`
         );
       }
-      seen.add(name);
+      seen.add(key);
     }
     const terminated = (text: string) => (text && !text.endsWith('\n') ? `${text}\n` : text);
     const edits: Array<{ start: number; end: number; text: string }> = [];
     let appended = '';
-    for (const name of DECISION_SECTION_NAMES) {
-      const value = updates[name] === undefined ? undefined : normalizeToLF(updates[name]!);
+    for (const key of DECISION_KEY_LIST) {
+      const name = sectionHeading(key);
+      const update = updates[key];
+      const value = update === undefined ? undefined : normalizeToLF(update);
       BacklogWriter.assertNoDecisionMarkerLines(value, name);
-      const range = ranges.find((r) => r.name === name);
-      const { begin, end } = sectionMarkers(decisionKey(name));
+      const range = ranges.find((r) => r.key === key);
+      const { begin, end } = sectionMarkers(key);
       if (!range) {
         if (value !== undefined) {
           appended += `## ${name}\n\n${begin}\n${terminated(value)}${end}\n\n`;
@@ -2543,9 +2519,9 @@ export class BacklogWriter {
       .trimEnd();
   }
 
-  private static decisionSectionBlock(title: string, text: string): string {
-    const { begin, end } = sectionMarkers(decisionKey(title));
-    return `## ${title}\n\n${begin}\n${text ? `${text}\n` : ''}${end}`;
+  private static decisionSectionBlock(key: DecisionKey, text: string): string {
+    const { begin, end } = sectionMarkers(key);
+    return `## ${sectionHeading(key)}\n\n${begin}\n${text ? `${text}\n` : ''}${end}`;
   }
 
   /**
@@ -2588,19 +2564,18 @@ export class BacklogWriter {
     // stored markdown stays as written (the parser trims it) and updated_date is kept
     const changedOnly = (value: string | undefined, current: string | undefined) =>
       value === undefined || value === (current ?? '') ? undefined : value;
-    const sections: Record<string, string | undefined> = {
-      Context: changedOnly(updates.context, dec.context),
-      Decision: changedOnly(updates.decision, dec.decision),
-      Consequences: changedOnly(updates.consequences, dec.consequences),
-      Alternatives: changedOnly(updates.alternatives, dec.alternatives),
-    };
+    const sections: Partial<Record<DecisionKey, string>> = {};
+    for (const key of DECISION_KEY_LIST) {
+      const value = changedOnly(updates[key], dec[key]);
+      if (value !== undefined) sections[key] = value;
+    }
 
     // As upstream's updateDecisionSections: a marked body (v1.56+) is replaced between its
     // markers; every unmarked section is wrapped in markers when the decision is written, edited
     // or not, keeping its text byte-for-byte. A write that changes nothing leaves the file as is.
     const metadataChanged =
       frontmatter.title !== originalTitle || frontmatter.status !== originalStatus;
-    if (metadataChanged || Object.values(sections).some((value) => value !== undefined)) {
+    if (metadataChanged || Object.keys(sections).length > 0) {
       updatedBody = BacklogWriter.updateDecisionSections(body, sections, decisionId);
     }
 
