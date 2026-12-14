@@ -917,28 +917,81 @@ test.describe('Task Detail', () => {
       expect(messages.filter((m) => m.type === 'updateField')).toHaveLength(0);
     });
 
-    test('clicking the checkbox of the item being edited toggles it and keeps the edit open', async ({
+    test('clicking the checkbox of the item being edited saves the edit and the toggle together', async ({
       page,
     }) => {
       await page.locator('[data-testid="acceptanceCriteria-item-2"] .checklist-text').click();
       const input = page.locator('[data-testid="acceptanceCriteria-item-input-2"]');
-      await input.fill('Still typing');
+      await input.fill('Edited and checked');
       await clearPostedMessages(page);
 
       await page.locator('[data-testid="acceptanceCriteria-toggle-2"]').click();
 
-      // The toggle names the text on disk; the edit is not saved under it
+      // One write, so neither undoes the other
       const messages = await getPostedMessages(page);
       expect(messages).toEqual([
         {
-          type: 'toggleChecklistItem',
-          listType: 'acceptanceCriteria',
-          itemId: 2,
-          itemText: 'Second acceptance criterion',
-          itemChecked: false,
+          type: 'updateField',
+          field: 'acceptanceCriteria',
+          value: '- [x] #1 First acceptance criterion\n- [x] #2 Edited and checked',
         },
       ]);
-      await expect(input).toHaveValue('Still typing');
+      await expect(input).toHaveCount(0);
+    });
+
+    test('drops an edit when same-text items swap on disk', async ({ page }) => {
+      const verify = (firstChecked: boolean) => ({
+        type: 'taskData',
+        data: {
+          ...sampleTaskData,
+          task: {
+            ...sampleTask,
+            acceptanceCriteria: [
+              { id: 1, text: 'Verify', checked: firstChecked },
+              { id: 2, text: 'Verify', checked: !firstChecked },
+            ],
+          },
+        },
+      });
+      await postMessageToWebview(page, verify(false));
+      await page.locator('[data-testid="acceptanceCriteria-item-1"] .checklist-text').click();
+      await page.locator('[data-testid="acceptanceCriteria-item-input-1"]').fill('Edited');
+      await clearPostedMessages(page);
+      // The checked Verify moves up: it is not the item being edited
+      await postMessageToWebview(page, verify(true));
+      await page.locator('body').click();
+
+      const messages = await getPostedMessages(page);
+      expect(messages.filter((m) => m.type === 'updateField')).toHaveLength(0);
+    });
+
+    test('never saves an edit into another task that loads with the same item text', async ({
+      page,
+    }) => {
+      await page.locator('[data-testid="acceptanceCriteria-item-2"] .checklist-text').click();
+      await page
+        .locator('[data-testid="acceptanceCriteria-item-input-2"]')
+        .fill('Draft for TASK-1');
+      await clearPostedMessages(page);
+      await postMessageToWebview(page, {
+        type: 'taskData',
+        data: {
+          ...sampleTaskData,
+          task: {
+            ...sampleTask,
+            id: 'TASK-9',
+            filePath: '/test/backlog/tasks/task-9.md',
+            acceptanceCriteria: [
+              { id: 1, text: 'Second acceptance criterion', checked: false },
+              { id: 2, text: 'Something else', checked: false },
+            ],
+          },
+        },
+      });
+      await page.locator('body').click();
+
+      const messages = await getPostedMessages(page);
+      expect(messages.filter((m) => m.type === 'updateField')).toHaveLength(0);
     });
 
     test('cancels edit on Escape without saving', async ({ page }) => {
