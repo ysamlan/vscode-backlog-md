@@ -984,6 +984,7 @@ export class BacklogWriter {
       const raw = (updates as Record<string, unknown>)[listType];
       if (raw === undefined) continue;
       const content = normalizeToLF(String(raw));
+      BacklogWriter.assertSubmittedItemsRead(content, listType);
       if (isDeepStrictEqual(checklistItems(content), this.checklistShown(updatedBody, listType))) {
         continue;
       }
@@ -1620,8 +1621,8 @@ export class BacklogWriter {
     key: SectionKey,
     marked: boolean
   ): string {
-    // Lines the editor sends for items, by their start: one it can't read back as an item (a
-    // pasted line separator) still takes an item's place rather than replace the section
+    // Lines the editor sends for items, by their start (assertSubmittedItemsRead has refused
+    // one that won't read back), so a save never falls back to replacing the section
     const isItem = hasChecklistItemForm;
     const submittedLines = submitted.split('\n').filter((line) => line.trim() !== '');
     if (!submittedLines.every(isItem)) return submitted;
@@ -1880,6 +1881,27 @@ export class BacklogWriter {
     if (row !== undefined) {
       throw new Error(
         `Invalid ${sectionHeading(listType)} checkbox mark in row "${row}". Use [ ] or [x].`
+      );
+    }
+  }
+
+  /**
+   * Refuse items the checklist editor sends (text of item lines only) when one would not read
+   * back as an item, such as one holding a pasted Unicode line separator (items are whole LF
+   * lines): written, it would drop out of the list shown, and the read-back check can't see
+   * it, since it is no item on either side. Text with anything else in it is a whole section.
+   */
+  private static assertSubmittedItemsRead(
+    content: string,
+    listType: 'acceptanceCriteria' | 'definitionOfDone'
+  ): void {
+    const lines = content.split('\n').filter((line) => line.trim() !== '');
+    if (!lines.every(hasChecklistItemForm)) return;
+    const unread = lines.find((line) => submittedChecklistLine(line) === undefined);
+    if (unread !== undefined) {
+      throw new Error(
+        `Cannot save ${sectionHeading(listType)}: "${unread}" would not read back as an item ` +
+          '(an item needs text, without line separator characters such as U+2028).'
       );
     }
   }

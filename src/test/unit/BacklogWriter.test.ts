@@ -3140,9 +3140,9 @@ status: To Do
       expect(written).toContain('\n- [ ] A\n\n## Implementation Plan\n');
     });
 
-    it('merges an edited item that ends in a Unicode line separator in place', async () => {
-      // Upstream matches items with /gm, where `$` matches before U+2028: still an item, so
-      // the prose around the list stays
+    it('refuses an item the editor sends that would not read back as one', async () => {
+      // A pasted U+2028 makes the line text (items are whole LF lines): saving it would drop
+      // the item from the list shown, so the save is refused and the prose stays
       const content = `---
 id: TASK-1
 title: Test
@@ -3160,14 +3160,15 @@ Some prose.
       vi.mocked(fs.readFileSync).mockReturnValue(content);
       mockReaddirSync(['task-1.md']);
 
-      await writer.updateTask(
-        'TASK-1',
-        { acceptanceCriteria: '- [ ] #1 Foo\u2028\n- [x] #2 Bar' } as never,
-        mockParser
-      );
-
-      const written = vi.mocked(fs.writeFileSync).mock.calls[0][1] as string;
-      expect(written).toContain('Some prose.\n\n- [ ] #1 Foo\u2028\n- [x] #2 Bar\n');
+      for (const sent of [
+        '- [ ] #1 New\u2028\n- [ ] #2 Bar',
+        '- [ ] #1 Foo\n- [ ] #2 Bar\n- [ ] #3 C\u2029',
+      ]) {
+        await expect(
+          writer.updateTask('TASK-1', { acceptanceCriteria: sent } as never, mockParser)
+        ).rejects.toThrow('would not read back as an item');
+      }
+      expect(fs.writeFileSync).not.toHaveBeenCalled();
     });
 
     it('keeps a line holding a Unicode line separator when the list is saved', async () => {
