@@ -671,8 +671,7 @@ function taskTextSections(
   const chosen: BodySection[] = [];
   for (const { key, marked, unmarked } of candidates) {
     const others = collected.filter((range) => range.key !== key);
-    const free = (candidate: BodySection) =>
-      !others.some((range) => candidate.start >= range.start && candidate.start < range.end);
+    const free = (candidate: BodySection) => !withinRanges(others, candidate.start);
     const section = marked.find(free) ?? unmarked.find(free);
     if (section) chosen.push(section);
   }
@@ -817,8 +816,7 @@ export function scanBody(body: string, rules: SectionRules = 'task'): BodyScan {
     // A Comments heading in a text section's range is its text: upstream's parseComments skips
     // matches inside getStructuredSectionRanges
     const inText = (section: BodySection) =>
-      section.key === 'comments' &&
-      collected.some((range) => section.start >= range.start && section.start < range.end);
+      section.key === 'comments' && withinRanges(collected, section.start);
     sections.splice(
       0,
       sections.length,
@@ -996,6 +994,35 @@ export function sectionContent(text: string): string {
  */
 const MARKED_ITEM = /^- \[([ x])\] (?:#\d+ )?(.+)$/;
 const LEGACY_ITEM = /^- \[([ x])\] (.+)$/;
+/** A row in item form with any check mark, as upstream's assertValidChecklistMarks reads it. */
+const ANY_MARK_ROW = /^- \[([^\]\n])\] (.+)$/;
+
+/** Whether an offset is in one of the half-open ranges, as upstream's isIndexWithinRanges. */
+function withinRanges(ranges: ReadonlyArray<{ start: number; end: number }>, at: number): boolean {
+  return ranges.some((range) => at >= range.start && at < range.end);
+}
+
+/** Where a checklist section's text is in the body, and whether it has its markers. */
+export interface ChecklistSection {
+  start: number;
+  end: number;
+  marked: boolean;
+}
+
+/**
+ * The checklist section reads and edits of `key` use, or undefined when there is none or its
+ * markers are ambiguous (then upstream's parser shows no items and its writer refuses). Pass
+ * `scan` when the body is already scanned.
+ */
+export function checklistSection(
+  body: string,
+  key: SectionKey,
+  scan: Pick<BodyScan, 'sections' | 'malformed'> = scanBody(body)
+): ChecklistSection | undefined {
+  if (scan.malformed.has(key)) return undefined;
+  const section = findSection(scan.sections, key);
+  return section && { ...sectionBodyRange(body, section), marked: !!section.marked };
+}
 
 /** A line's check mark and text when it is a checklist item in a marked or unmarked list. */
 export function parseChecklistLine(
@@ -1031,7 +1058,7 @@ export function checklistItemLines(
   for (const line of text.split('\n')) {
     const start = offset;
     offset += line.length + 1;
-    if (masked.some((range) => start >= range.start && start < range.end)) continue;
+    if (withinRanges(masked, start)) continue;
     const item = parseChecklistLine(line, marked);
     // The check mark is the fourth character: `- [x]`
     if (item) items.push({ start, checkAt: start + 3, ...item });
@@ -1040,26 +1067,29 @@ export function checklistItemLines(
 }
 
 /**
- * The first row of a checklist section with a check mark other than a space or `x` (`- [X] `,
- * `- [-] `), or undefined. Upstream's assertValidChecklistMarks refuses an edit of a checklist
- * holding one, so a row that looks checked is never rewritten as text. Code fences, raw HTML
- * and other families' blocks are text and skipped, as upstream skips them.
+ * The first row of a checklist section (`section`, as checklistSection gives it) with a check
+ * mark other than a space or `x` (`- [X] `, `- [-] `), or undefined. Upstream's
+ * assertValidChecklistMarks refuses an edit of a checklist holding one, so a row that looks
+ * checked is never rewritten as text. Code fences, raw HTML and other families' blocks are text
+ * and skipped, as upstream skips them; the walk starts at the top of the body, as fence state
+ * does.
  */
-export function invalidChecklistMark(body: string, key: SectionKey): string | undefined {
-  const { sections, malformed } = scanBody(body);
-  const section = malformed.has(key) ? undefined : findSection(sections, key);
-  if (!section) return undefined;
-  const range = sectionBodyRange(body, section);
+export function invalidChecklistMark(
+  body: string,
+  key: SectionKey,
+  section: ChecklistSection
+): string | undefined {
   const masked = foreignBlockRanges(body, key);
   const inFence = createFenceTracker();
   let offset = 0;
   for (const line of body.split('\n')) {
     const start = offset;
     offset += line.length + 1;
-    if (masked.some((block) => start >= block.start && start < block.end)) continue;
-    if (inFence(line) || start < range.start || start >= range.end) continue;
-    const mark = /^- \[([^\]\r\n])\] (.+)$/.exec(line.replace(/\r$/, ''))?.[1];
-    if (mark !== undefined && mark !== ' ' && mark !== 'x') return line.replace(/\r$/, '');
+    if (start >= section.end) break;
+    if (withinRanges(masked, start) || inFence(line) || start < section.start) continue;
+    const row = line.replace(/\r$/, '');
+    const mark = ANY_MARK_ROW.exec(row)?.[1];
+    if (mark !== undefined && mark !== ' ' && mark !== 'x') return row;
   }
   return undefined;
 }

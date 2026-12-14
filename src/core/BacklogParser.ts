@@ -29,6 +29,7 @@ import { parseCommentsSection } from './taskComments';
 import {
   bodyStart,
   checklistItemLines,
+  checklistSection,
   findSection,
   milestoneDescription,
   scanBody,
@@ -616,14 +617,13 @@ export class BacklogParser {
       sectionContent(sectionText(body, key, sections) ?? '') || undefined;
     // Numbered by position, as upstream numbers them. With ambiguous markers (a BEGIN never
     // closed...) there are none, as upstream's parseChecklist
-    const checklist = (key: SectionKey): ChecklistItem[] =>
-      malformed.has(key)
-        ? []
-        : checklistItemLines(
-            sectionText(body, key, sections) ?? '',
-            key,
-            !!findSection(sections, key)?.marked
-          ).map((item, i) => ({ id: i + 1, checked: item.checked, text: item.text }));
+    const checklist = (key: SectionKey): ChecklistItem[] => {
+      const section = checklistSection(body, key, { sections, malformed });
+      if (!section) return [];
+      return checklistItemLines(body.slice(section.start, section.end), key, section.marked).map(
+        (item, i) => ({ id: i + 1, checked: item.checked, text: item.text })
+      );
+    };
 
     // Title from the first `# ` heading, when frontmatter has none
     if (!task.title) {

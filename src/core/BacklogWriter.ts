@@ -22,6 +22,8 @@ import {
   bodyStart,
   scanBody,
   checklistItemLines,
+  checklistSection,
+  type ChecklistSection,
   CHECKLIST_KEYS,
   type BodySection,
   findSection,
@@ -187,6 +189,9 @@ export function shownChecklistItem(message: {
   return text === undefined || checked === undefined ? undefined : { text, checked };
 }
 
+/** A submitted checklist line as an item: a saved checklist is always marked. */
+const submittedChecklistLine = (line: string) => parseChecklistLine(line, true);
+
 /**
  * Submitted checklist text's items as the parser would read them once written (upstream's
  * model, which checklistItemsEqual compares): whether checked, and the text, in order. A saved
@@ -195,7 +200,7 @@ export function shownChecklistItem(message: {
  */
 function checklistItems(text: string): Array<[boolean, string]> {
   return text.split('\n').flatMap((line) => {
-    const item = parseChecklistLine(line, true);
+    const item = submittedChecklistLine(line);
     return item ? [[item.checked, item.text] as [boolean, string]] : [];
   });
 }
@@ -981,7 +986,6 @@ export class BacklogWriter {
       if (isDeepStrictEqual(checklistItems(content), this.checklistShown(updatedBody, listType))) {
         continue;
       }
-      BacklogWriter.assertValidChecklistMarks(updatedBody, listType);
       updatedBody = this.updateChecklistInBody(updatedBody, listType, content);
     }
     for (const sectionKey of [
@@ -1585,12 +1589,14 @@ export class BacklogWriter {
     newContent: string
   ): string {
     const heading = `## ${sectionHeading(listType)}`;
-    const sections = scanSections(body);
+    // Ambiguous markers give no section here; replaceSectionText refuses them
+    const section = checklistSection(body, listType);
+    if (section) BacklogWriter.assertValidChecklistMarks(body, listType, section);
     const merged = BacklogWriter.mergeChecklist(
-      sectionText(body, listType, sections) ?? '',
+      section ? body.slice(section.start, section.end) : '',
       newContent,
       listType,
-      !!findSection(sections, listType)?.marked
+      section?.marked ?? false
     );
     return BacklogWriter.replaceSectionText(
       body,
@@ -1616,7 +1622,7 @@ export class BacklogWriter {
     key: SectionKey,
     marked: boolean
   ): string {
-    const isItem = (line: string) => parseChecklistLine(line, true) !== undefined;
+    const isItem = (line: string) => submittedChecklistLine(line) !== undefined;
     const submittedLines = submitted.split('\n').filter((line) => line.trim() !== '');
     if (!submittedLines.every(isItem)) return submitted;
     const itemStarts = new Set(checklistItemLines(existing, key, marked).map((item) => item.start));
@@ -1766,10 +1772,11 @@ export class BacklogWriter {
     // item 1 never flips Definition of Done item 1. The body is scanned alone, from where the
     // parser splits it, so YAML is never scanned.
     const start = bodyStart(content);
-    const bodyRange = this.findChecklistSectionRange(content.slice(start), listType);
+    const body = content.slice(start);
+    const bodyRange = checklistSection(body, listType);
     // No such checklist: nothing the UI showed to toggle
     if (!bodyRange) return;
-    BacklogWriter.assertValidChecklistMarks(content.slice(start), listType);
+    BacklogWriter.assertValidChecklistMarks(body, listType, bodyRange);
     const sectionStart = start + bodyRange.start;
     const section = content.slice(sectionStart, start + bodyRange.end);
     // The item at that position, as the parser shows it (upstream numbers items by position,
@@ -1855,9 +1862,10 @@ export class BacklogWriter {
    */
   private static assertValidChecklistMarks(
     body: string,
-    listType: 'acceptanceCriteria' | 'definitionOfDone'
+    listType: 'acceptanceCriteria' | 'definitionOfDone',
+    section: ChecklistSection
   ): void {
-    const row = invalidChecklistMark(body, listType);
+    const row = invalidChecklistMark(body, listType, section);
     if (row !== undefined) {
       throw new Error(
         `Invalid ${sectionHeading(listType)} checkbox mark in row "${row}". Use [ ] or [x].`
@@ -1870,31 +1878,13 @@ export class BacklogWriter {
     body: string,
     listType: 'acceptanceCriteria' | 'definitionOfDone'
   ): Array<[boolean, string]> {
-    const range = this.findChecklistSectionRange(body, listType);
+    const range = checklistSection(body, listType);
     if (!range) return [];
     const text = body.slice(range.start, range.end);
     return checklistItemLines(text, listType, range.marked).map((item) => [
       item.checked,
       item.text,
     ]);
-  }
-
-  /**
-   * Locate the body range that holds a given checklist's items, so a toggle can be scoped to
-   * that section: the section updateChecklistInBody replaces, between its markers or from its
-   * heading to the next, and whether it is marked; null when there is none, or when its
-   * markers are ambiguous.
-   */
-  private findChecklistSectionRange(
-    content: string,
-    listType: 'acceptanceCriteria' | 'definitionOfDone'
-  ): { start: number; end: number; marked: boolean } | null {
-    const { sections, malformed } = scanBody(content);
-    // With ambiguous markers the parser shows no items (upstream's parseChecklist): none
-    // to compare or toggle
-    if (malformed.has(listType)) return null;
-    const section = findSection(sections, listType);
-    return section ? { ...sectionBodyRange(content, section), marked: !!section.marked } : null;
   }
 
   /**
