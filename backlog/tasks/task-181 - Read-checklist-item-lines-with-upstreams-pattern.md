@@ -4,7 +4,7 @@ title: Read checklist item lines with upstream's pattern
 status: Done
 assignee: []
 created_date: '2026-12-14T13:14:00Z'
-updated_date: '2026-12-14T15:00:00Z'
+updated_date: '2026-12-14T16:09:00Z'
 labels:
   - upstream-parity
 dependencies:
@@ -56,6 +56,8 @@ Added upstream's invalid-mark guard: sectionScanner.invalidChecklistMark finds a
 Kept divergence: a save keeps every line the parser reads as text, including an indented checkbox line that upstream's composer drops. Documented in the scanner header and AGENTS.md.
 
 Tests: parser (upstream item form, legacy #N text, CRLF); writer (indented line not counted, invalid-mark refusal for toggle and save, marks in a fence or another family's block skipped, unmarked numbered list saved as upstream and left alone when unchanged). Updated tests that pinned the old rule (uppercase X item, unmarked texts without #N, indented legacy item deletion). The write comparison against upstream is unchanged (seeds 5 and 17: 0 bad; refusals equal to main's).
+
+Local Codex review, pass 1 (2 x P2), both fixed: (1) adding a section after an unmarked list whose last item ends in spaces trimmed them (insertSection's trailing-whitespace strip), so the untrimmed item text changed and the read-back check refused the save: the insert now drops trailing blank lines only; (2) the invalid-mark check reused createFenceTracker's CommonMark rules, where a fence ends with its list item; upstream's assertValidChecklistMarks closes a fence only on its closer and tracks list items by marker width. invalidChecklistMark now ports upstream's loop. One small difference remains: an HTML type-1 block (<pre>, <script>...) closes on any of the four end tags (htmlBlockStart, CommonMark) where upstream needs the same tag. Tests for each; all three failed before the fix.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

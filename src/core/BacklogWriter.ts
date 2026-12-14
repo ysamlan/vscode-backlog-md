@@ -1718,8 +1718,10 @@ export class BacklogWriter {
         break;
       }
     }
+    // Trailing blank lines go; the last line keeps its trailing spaces (a checklist item's
+    // text is untrimmed, as upstream reads it)
     const before = BacklogWriter.closeEmptySection(body.slice(0, position), body).replace(
-      /\s+$/,
+      /(?:^|\n)\s*$/,
       ''
     );
     // Blank lines go; the next line keeps its indentation (an indented example stays one)

@@ -1174,6 +1174,57 @@ status: To Do
       expect(writtenContent).toContain('- [x] #1 Plain');
     });
 
+    it("checks marks with upstream's fence rules: a fence outlasts its list item", async () => {
+      // Upstream's assertValidChecklistMarks closes a fence only on its closer: the unindented
+      // line ends no fence, so the `- [X]` row after the closer is checked and refused
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Valid
+  ~~~md
+example
+  ~~~
+- [X] #2 Invalid
+<!-- AC:END -->
+`;
+      vi.mocked(fs.readFileSync).mockReturnValue(content);
+      mockReaddirSync(['task-1.md']);
+
+      await expect(
+        writer.toggleChecklistItem('TASK-1', 'acceptanceCriteria', 1, mockParser)
+      ).rejects.toThrow('Invalid Acceptance Criteria checkbox mark in row "- [X] #2 Invalid"');
+    });
+
+    it('skips an invalid mark inside a fence that outlasts its list item, as upstream does', async () => {
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Valid
+  ~~~md
+example
+- [X] Example row
+  ~~~
+<!-- AC:END -->
+`;
+      vi.mocked(fs.readFileSync).mockReturnValue(content);
+      mockReaddirSync(['task-1.md']);
+
+      await writer.toggleChecklistItem('TASK-1', 'acceptanceCriteria', 1, mockParser);
+
+      const writtenContent = vi.mocked(fs.writeFileSync).mock.calls[0][1] as string;
+      expect(writtenContent).toContain('- [x] #1 Valid');
+    });
+
     it('does not count items in another family block of the section', async () => {
       const content = `---
 id: TASK-1
@@ -2992,6 +3043,28 @@ status: To Do
       expect(written).toContain(
         '<!-- AC:BEGIN -->\n- [x] #1 #1 Foo\n  - [ ] indented note\n- [ ] #2 #2 Bar\n<!-- AC:END -->'
       );
+    });
+
+    it("keeps an item's trailing spaces when a section is added after its list", async () => {
+      // Item text is untrimmed, as upstream reads it: trimming the list's last line would
+      // change the item, and the read-back check would refuse the save
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Acceptance Criteria
+
+- [ ] A  
+`;
+      vi.mocked(fs.readFileSync).mockReturnValue(content);
+      mockReaddirSync(['task-1.md']);
+
+      await writer.updateTask('TASK-1', { implementationPlan: 'Plan.' }, mockParser);
+
+      const written = vi.mocked(fs.writeFileSync).mock.calls[0][1] as string;
+      expect(written).toContain('\n- [ ] A  \n\n## Implementation Plan\n');
     });
 
     it('leaves an unmarked numbered list alone when the editor sends back the items shown', async () => {

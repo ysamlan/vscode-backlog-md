@@ -1070,9 +1070,10 @@ export function checklistItemLines(
  * The first row of a checklist section (`section`, as checklistSection gives it) with a check
  * mark other than a space or `x` (`- [X] `, `- [-] `), or undefined. Upstream's
  * assertValidChecklistMarks refuses an edit of a checklist holding one, so a row that looks
- * checked is never rewritten as text. Code fences, raw HTML and other families' blocks are text
- * and skipped, as upstream skips them; the walk starts at the top of the body, as fence state
- * does.
+ * checked is never rewritten as text. This ports its loop: from the top of the body, other
+ * families' blocks skipped, then code fences and raw HTML followed with its simpler rules (a
+ * fence closes only on its closer, even after its list item ends; list items are tracked by
+ * their marker's width), not createFenceTracker's CommonMark ones.
  */
 export function invalidChecklistMark(
   body: string,
@@ -1080,16 +1081,42 @@ export function invalidChecklistMark(
   section: ChecklistSection
 ): string | undefined {
   const masked = foreignBlockRanges(body, key);
-  const inFence = createFenceTracker();
+  let fence: { character: string; minLength: number } | undefined;
+  let htmlBlock: HtmlBlock | undefined;
+  const containers: number[] = [];
+  const withinContainer = (indent: number) =>
+    indent <= 3 || containers.some((base) => indent - base >= 0 && indent - base <= 3);
   let offset = 0;
-  for (const line of body.split('\n')) {
+  for (const rawLine of body.split('\n')) {
     const start = offset;
-    offset += line.length + 1;
+    offset += rawLine.length + 1;
     if (start >= section.end) break;
-    if (withinRanges(masked, start) || inFence(line) || start < section.start) continue;
-    const row = line.replace(/\r$/, '');
-    const mark = ANY_MARK_ROW.exec(row)?.[1];
-    if (mark !== undefined && mark !== ' ' && mark !== 'x') return row;
+    if (withinRanges(masked, start)) continue;
+    const line = rawLine.replace(/\r$/, '');
+    const indent = leadingSpaces(line);
+    if (fence) {
+      const rest = line.slice(indent);
+      let run = 0;
+      while (rest.charAt(run) === fence.character) run += 1;
+      const closes = run >= fence.minLength && /^[\t ]*$/.test(rest.slice(run));
+      if (withinContainer(indent) && closes) fence = undefined;
+      continue;
+    }
+    if (htmlBlock) {
+      if (htmlBlock.endRegex?.test(line) || (htmlBlock.endsOnBlankLine && line.trim() === '')) {
+        htmlBlock = undefined;
+      }
+      continue;
+    }
+    while ((containers[containers.length - 1] ?? 0) > indent) containers.pop();
+    const item = LIST_ITEM_MARKER.exec(line);
+    if (item) containers.push(item[0].length);
+    fence = withinContainer(indent) ? fenceOpener(line.slice(indent)) : undefined;
+    if (fence) continue;
+    htmlBlock = htmlBlockStart(line, containers);
+    if (htmlBlock || start < section.start) continue;
+    const mark = ANY_MARK_ROW.exec(line)?.[1];
+    if (mark !== undefined && mark !== ' ' && mark !== 'x') return line;
   }
   return undefined;
 }
