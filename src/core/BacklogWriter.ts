@@ -22,8 +22,11 @@ import {
   bodyStart,
   scanBody,
   CHECKLIST_KEYS,
+  type BodySection,
   findSection,
   foreignBlockRanges,
+  keepsLegacyText,
+  legacySectionHeading,
   milestoneDescription,
   milestoneDescriptionRange,
   milestoneHeadingLine,
@@ -33,6 +36,8 @@ import {
   sectionHeading,
   sectionMarkers,
   sectionText,
+  TEXT_KEYS,
+  trailingEmptyTextSection,
   withoutForeignBlocks,
   type SectionKey,
 } from './sectionScanner';
@@ -977,6 +982,8 @@ export class BacklogWriter {
       updatedBody = this.updateStructuredSectionInBody(updatedBody, sectionKey, content);
     }
 
+    if (updatedBody !== body) this.checkSectionsReadBack(body, updatedBody, updates);
+
     // A title read from a `# ` heading can end up inside a section the body edit marks (and so
     // stop being read): keep it in the frontmatter, where upstream always has it
     if (updatedBody !== body && !frontmatter.title && task.title) {
@@ -1411,6 +1418,73 @@ export class BacklogWriter {
    * A text section's sectionContent: what the parser shows for it (between its markers, or,
    * without markers, from its heading to the next heading); '' when the section is absent.
    */
+  /**
+   * Refuse a body edit after which a section would not read back as sent, or (one not sent) as
+   * it read before: nothing is written then. Upstream's reading lets an empty or repeated
+   * heading take in the text after it, a known title end kept unmarked text, and a stray
+   * checklist marker in kept text make a checklist ambiguous, so an edit or an added section
+   * could hide text (upstream's writer would write it). An unsent text section that holds an
+   * edited checklist (an empty one took in its heading) changes with it, as a toggle does.
+   */
+  private checkSectionsReadBack(before: string, after: string, updates: Partial<Task>): void {
+    const refuse = (key: SectionKey) =>
+      new Error(
+        `Cannot save: ${sectionHeading(key)} would read back differently. Without section ` +
+          'markers, an empty or repeated section heading takes in the text after it, and a ' +
+          'known section title ends a section. Ask the user to put section markers around ' +
+          'each section in the Markdown file, then retry.'
+      );
+    const items = (body: string, key: 'acceptanceCriteria' | 'definitionOfDone') => {
+      const range = this.findChecklistSectionRange(body, key);
+      return checklistItems(
+        range ? withoutForeignBlocks(body.slice(range.start, range.end), key) : ''
+      );
+    };
+    const raw = updates as Record<string, unknown>;
+    // The checklists this edit changes (one sent unchanged is left as it was)
+    const editedLists = (['acceptanceCriteria', 'definitionOfDone'] as const).filter(
+      (key) =>
+        raw[key] !== undefined &&
+        !isDeepStrictEqual(items(before, key), checklistItems(normalizeToLF(String(raw[key]))))
+    );
+    for (const key of ['acceptanceCriteria', 'definitionOfDone'] as const) {
+      const expected =
+        raw[key] === undefined
+          ? items(before, key)
+          : checklistItems(normalizeToLF(String(raw[key])));
+      if (!isDeepStrictEqual(items(after, key), expected)) throw refuse(key);
+    }
+    const beforeSections = scanSections(before);
+    // The writer never edits comments: the ones shown stay as they are
+    const comments = (body: string, sections: readonly BodySection[]) => {
+      const marked = findSection(sections, 'comments')?.marked;
+      return marked && body.slice(marked.bodyStart, marked.bodyEnd);
+    };
+    if (comments(before, beforeSections) !== comments(after, scanSections(after))) {
+      throw refuse('comments');
+    }
+    for (const key of [
+      'description',
+      'implementationPlan',
+      'implementationNotes',
+      'finalSummary',
+    ] as const) {
+      const sent = updates[key];
+      const expected =
+        sent === undefined ? this.sectionText(before, key) : sectionContent(normalizeToLF(sent));
+      if (this.sectionText(after, key) === expected) continue;
+      const held = findSection(beforeSections, key);
+      const holdsEditedList =
+        sent === undefined &&
+        held !== undefined &&
+        editedLists.some((list) => {
+          const inner = findSection(beforeSections, list);
+          return inner !== undefined && inner.start > held.start && inner.start < held.end;
+        });
+      if (!holdsEditedList) throw refuse(key);
+    }
+  }
+
   private sectionText(
     body: string,
     sectionKey: 'description' | 'implementationPlan' | 'implementationNotes' | 'finalSummary'
@@ -1460,7 +1534,25 @@ export class BacklogWriter {
       return `${body.slice(0, beginEnd)}\n${text}\n${body.slice(bodyEnd)}`;
     }
     if (section) {
-      return `${body.slice(0, section.headingEnd)}${legacyGap}${begin}\n${text}\n${end}\n${body.slice(section.end)}`;
+      // As upstream's mustKeepLegacySection: a real `##` heading in an unmarked text section
+      // may start a section of its own, so markers around the new text could swallow it
+      const range = sectionBodyRange(body, section);
+      const old = body.slice(range.start, range.end);
+      // The blank lines before the next section stay
+      const rest = `${/\n\s*$/.exec(old)?.[0] ?? '\n'}${body.slice(section.end)}`;
+      const heading = TEXT_KEYS.has(key) ? legacySectionHeading(old) : undefined;
+      if (heading !== undefined) {
+        const title = sectionHeading(key);
+        if (!keepsLegacyText(text, old)) {
+          throw new Error(
+            `Cannot replace ${title} without section markers: "${heading}" may be a separate section. ` +
+              `Ask the user to put ${begin} after "## ${title}" and ${end} after the intended body in the Markdown file, then retry.`
+          );
+        }
+        // The new text keeps the old: it stays unmarked
+        return `${body.slice(0, section.headingEnd)}${legacyGap}${text}${rest}`;
+      }
+      return `${body.slice(0, section.headingEnd)}${legacyGap}${begin}\n${text}\n${end}${rest}`;
     }
     return create(`${begin}\n${text}\n${end}`);
   }
@@ -1488,7 +1580,7 @@ export class BacklogWriter {
       listType,
       BacklogWriter.mergeChecklist(sectionText(body, listType) ?? '', newContent, listType),
       '\n',
-      (marked) => `${body}\n${heading}\n${marked}\n`
+      (marked) => `${BacklogWriter.closeEmptySection(body)}\n${heading}\n${marked}\n`
     );
   }
 
@@ -1595,9 +1687,36 @@ export class BacklogWriter {
         break;
       }
     }
-    const before = body.slice(0, position).replace(/\s+$/, '');
-    const after = body.slice(position).replace(/^\s+/, '');
+    const before = BacklogWriter.closeEmptySection(body.slice(0, position), body).replace(
+      /\s+$/,
+      ''
+    );
+    // Blank lines go; the next line keeps its indentation (an indented example stays one)
+    const after = body
+      .slice(position)
+      .replace(/^(?:[\t ]*\n)+/, '')
+      .replace(/^[\t ]+$/, '');
     return `${before}\n\n${block}\n${after ? `\n${after}` : ''}`;
+  }
+
+  /**
+   * `text` (`body` up to where a section is added) made safe to add a section after, when its
+   * last line is the heading of an empty text section. Upstream reads such a section as taking
+   * in the heading after it, which would hide the section added there; upstream's writer drops
+   * empty sections. The section the parser shows for its key keeps its heading and gets an
+   * empty pair of markers; a repeated empty heading, which marking would show in place of the
+   * section read now, is dropped, as upstream drops it.
+   */
+  private static closeEmptySection(text: string, body = text): string {
+    const empty = trailingEmptyTextSection(text, body);
+    if (!empty) return text;
+    if (!empty.shown) {
+      const before = text.slice(0, empty.start).trimEnd();
+      const rest = body.slice(text.length);
+      return before ? BacklogWriter.closeEmptySection(`${before}\n`, `${before}\n${rest}`) : '';
+    }
+    const { begin, end } = sectionMarkers(empty.key);
+    return `${text.trimEnd()}\n\n${begin}\n${end}\n`;
   }
 
   /**
@@ -1635,14 +1754,13 @@ export class BacklogWriter {
     // An item in another family's block in the section (an example) is text
     const section = content.slice(range.start, range.end);
     const masked = foreignBlockRanges(section, listType);
+    const isMasked = (at: number) => masked.some((r) => at >= r.start && at < r.end);
     const toggled =
       content.slice(0, range.start) +
       section.replace(
         regex,
         (match: string, prefix: string, check: string, suffix: string, at: number) =>
-          masked.some((r) => at >= r.start && at < r.end)
-            ? match
-            : toggle(match, prefix, check, suffix)
+          isMasked(at) ? match : toggle(match, prefix, check, suffix)
       ) +
       content.slice(range.end);
     if (toggled === content) return;
@@ -1718,13 +1836,17 @@ export class BacklogWriter {
   /**
    * Locate the body range that holds a given checklist's items, so a toggle can be scoped to
    * that section: the section updateChecklistInBody replaces, between its markers or from its
-   * heading to the next; null when there is none (the caller falls back to the whole body).
+   * heading to the next; null when there is none, or when its markers are ambiguous.
    */
   private findChecklistSectionRange(
     content: string,
     listType: 'acceptanceCriteria' | 'definitionOfDone'
   ): { start: number; end: number } | null {
-    const section = findSection(scanSections(content), listType);
+    const { sections, malformed } = scanBody(content);
+    // With ambiguous markers the parser shows no items (upstream's parseChecklist): none
+    // to compare or toggle
+    if (malformed.has(listType)) return null;
+    const section = findSection(sections, listType);
     return section ? sectionBodyRange(content, section) : null;
   }
 
@@ -2197,7 +2319,7 @@ export class BacklogWriter {
   private static decisionSectionRanges(
     body: string
   ): Array<{ name: string; bodyStart: number; bodyEnd: number; marked: boolean }> {
-    return scanSections(body).flatMap((section) => {
+    return scanSections(body, 'decision').flatMap((section) => {
       const name = DECISION_SECTION_NAMES.find((n) => decisionKey(n) === section.key);
       if (!name) return [];
       const range = sectionBodyRange(body, section);

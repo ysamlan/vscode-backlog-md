@@ -13,6 +13,7 @@ import { BacklogParser } from '../../core/BacklogParser';
 import {
   findSection,
   foreignBlockRanges,
+  legacySectionHeading,
   scanBody,
   scanSections,
   sectionText,
@@ -25,14 +26,90 @@ function shown(body: string, key: Parameters<typeof sectionText>[1]): string | u
 
 describe('scanSections', () => {
   it('finds headings, their keys and where each section ends', () => {
-    const body = '\n## Description\n\nText.\n\n## Something else\n\nMore.\n';
+    const body = '\n## Description\n\nText.\n\n## Implementation Notes\n\nMore.\n';
     const sections = scanSections(body);
     expect(sections.map((s) => [s.key, s.title])).toEqual([
       ['description', 'Description'],
-      [undefined, 'Something else'],
+      ['implementationNotes', 'Implementation Notes'],
     ]);
     expect(body.slice(sections[0].start, sections[0].end)).toBe('## Description\n\nText.\n\n');
     expect(sections[1].end).toBe(body.length);
+  });
+
+  it("keeps an unknown ## heading in a task section's text, as upstream does", () => {
+    const body = '\n## Description\n\nText.\n\n## Something else\n\nMore.\n';
+    expect(scanSections(body).map((s) => s.key)).toEqual(['description']);
+    expect(shown(body, 'description')).toBe('Text.\n\n## Something else\n\nMore.');
+    // A decision's sections run from one heading to the next
+    expect(scanSections(body, 'decision').map((s) => s.title)).toEqual([
+      'Description',
+      'Something else',
+    ]);
+  });
+
+  it('ends a text section at a known title only, in a code fence or list too', () => {
+    const body =
+      '## Description\n\n```md\n## Implementation Notes\n```\n\n## Final Summary\n\nDone.\n';
+    expect(shown(body, 'description')).toBe('```md');
+    expect(shown(body, 'implementationNotes')).toBe('```');
+    expect(shown(body, 'finalSummary')).toBe('Done.');
+    // The variants upstream knows end it too, though they are not read as sections
+    const variants =
+      '## Description\n\nA\n\n## Notes\n\nB\n\n## Implementation Plan (Optional)\n\nC\n';
+    expect(shown(variants, 'description')).toBe('A');
+    expect(scanSections(variants).map((s) => s.key)).toEqual(['description']);
+  });
+
+  it('ends an unmarked checklist at the next ## line of any title', () => {
+    const body = '## Acceptance Criteria\n\n- [ ] One\n\n```\n## Example\n```\n- [ ] Two\n';
+    expect(shown(body, 'acceptanceCriteria')).toBe('- [ ] One\n\n```');
+    const tabbed = '##\tAcceptance Criteria\n- [ ] One\n';
+    expect(scanSections(tabbed).map((s) => s.key)).toEqual(['acceptanceCriteria']);
+  });
+
+  // Checked against upstream v1.57.4's getStructuredSections and parseAllCriteria
+  it('lets an empty text section take in the heading after it, as upstream does', () => {
+    const body = '## Description\n\n## Implementation Plan\n\nP\n\n## Final Summary\n\nDone.\n';
+    expect(shown(body, 'description')).toBe('## Implementation Plan\n\nP');
+    expect(shown(body, 'implementationPlan')).toBeUndefined();
+    expect(shown(body, 'finalSummary')).toBe('Done.');
+  });
+
+  it('still reads a checklist an empty text section takes in', () => {
+    const body =
+      '## Description\n\n## Acceptance Criteria\n<!-- AC:BEGIN -->\n- [ ] #1 One\n<!-- AC:END -->\n\n## Implementation Notes\n\nN\n';
+    expect(shown(body, 'description')).toBe(
+      '## Acceptance Criteria\n<!-- AC:BEGIN -->\n- [ ] #1 One\n<!-- AC:END -->'
+    );
+    expect(shown(body, 'acceptanceCriteria')).toBe('- [ ] #1 One');
+    expect(shown(body, 'implementationNotes')).toBe('N');
+  });
+
+  it('finds sections in key order, so an earlier key keeps its marked block', () => {
+    // An empty Plan takes in the Description heading, but Description's marked block is
+    // collected first, so the Plan's range is dropped and Description still reads
+    const body =
+      '## Implementation Plan\n\n## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\nD\n<!-- SECTION:DESCRIPTION:END -->\n';
+    expect(shown(body, 'description')).toBe('D');
+    expect(shown(body, 'implementationPlan')).toBe(
+      '## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\nD\n<!-- SECTION:DESCRIPTION:END -->'
+    );
+    // A later key's marked block inside an earlier key's range is hidden
+    const hidden =
+      '## Description\n\n## Implementation Plan\n\n<!-- SECTION:PLAN:BEGIN -->\nP\n<!-- SECTION:PLAN:END -->\n';
+    expect(shown(hidden, 'implementationPlan')).toBeUndefined();
+  });
+
+  it("ends a text section at upstream's other known titles, which are not sections", () => {
+    const body = '## Implementation Plan\n\nP\n\n## Notes\n\nN\n';
+    expect(shown(body, 'implementationPlan')).toBe('P');
+    expect(shown(body, 'implementationNotes')).toBeUndefined();
+  });
+
+  it('takes a task heading only unindented, with one space before a text title', () => {
+    expect(scanSections(' ## Description\n\nText.\n')).toEqual([]);
+    expect(scanSections('##  Description\n\nText.\n')).toEqual([]);
+    expect(scanSections('## description  \n\nText.\n').map((s) => s.key)).toEqual(['description']);
   });
 
   it("attaches a block to a heading only when it is the section's own family", () => {
@@ -85,42 +162,42 @@ describe('scanSections', () => {
     expect(shown(body, 'description')).toContain('  ## Notes\n  inside the item');
   });
 
-  it('reads a ## line that ends the list (indented less than its content) as a heading', () => {
-    const body = '## Description\n\n- item\n\n ## Notes\n\nNotes text.\n';
-    expect(scanSections(body).map((s) => s.key)).toEqual(['description', 'implementationNotes']);
+  it('reads a ## line that ends the list (indented less than its content) as a decision heading', () => {
+    const body = '## Context\n\n- item\n\n ## Decision\n\nDecision text.\n';
+    expect(scanSections(body, 'decision').map((s) => s.key)).toEqual(['context', 'decision']);
   });
 
-  it('matches titles whole, keeping the short Plan, Notes and Summary names', () => {
-    const titles = [
-      'Project description',
-      'Summary of risks',
-      'Planning notes',
-      'Decision Drivers',
-      'Plan',
-      'notes',
-      'SUMMARY',
-      'Implementation Plan',
-    ];
-    const body = titles.map((title) => `## ${title}\n\nx\n`).join('\n');
-    expect(scanSections(body).map((s) => s.key)).toEqual([
-      undefined,
-      undefined,
-      undefined,
-      undefined,
+  it('matches titles whole, as upstream does: no short Plan, Notes or Summary names', () => {
+    const keyOf = (title: string) => scanSections(`## ${title}\n\nx\n`)[0]?.key;
+    expect(
+      [
+        'Project description',
+        'Summary of risks',
+        'Planning notes',
+        'Plan',
+        'notes',
+        'SUMMARY',
+        'Implementation Plan (Optional)',
+      ].map(keyOf)
+    ).toEqual([undefined, undefined, undefined, undefined, undefined, undefined, undefined]);
+    expect(['Implementation Plan', 'implementation notes', 'FINAL SUMMARY'].map(keyOf)).toEqual([
       'implementationPlan',
       'implementationNotes',
       'finalSummary',
-      'implementationPlan',
     ]);
+    expect(scanSections('## Decision Drivers\n\nx\n', 'decision')[0].key).toBeUndefined();
   });
 
   it('prefers the first marked section of a key over an earlier legacy one', () => {
     const body =
       '## Description\n\nLegacy.\n\n## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\nMarked.\n<!-- SECTION:DESCRIPTION:END -->\n';
     expect(shown(body, 'description')).toBe('Marked.');
+    // Without markers, its own title does not end a section: one legacy section runs on
+    const legacy = '## Description\n\nOne.\n\n## Description\n\nTwo.\n';
+    expect(shown(legacy, 'description')).toBe('One.\n\n## Description\n\nTwo.');
   });
 
-  it('ignores markers and headings in a code fence', () => {
+  it('hides headings in a marked block, even one in a code fence', () => {
     const body =
       '## Description\n\n```md\n<!-- SECTION:NOTES:BEGIN -->\n## Notes\n<!-- SECTION:NOTES:END -->\n```\n';
     expect(scanSections(body).map((s) => s.key)).toEqual(['description']);
@@ -128,7 +205,7 @@ describe('scanSections', () => {
 
   it('reads a thematic break as a break, not a list item that holds the next heading', () => {
     const body = '## Context\n\nText.\n\n- - -\n\n  ## Decision\n\nKept.\n';
-    expect(scanSections(body).map((s) => s.key)).toEqual(['context', 'decision']);
+    expect(scanSections(body, 'decision').map((s) => s.key)).toEqual(['context', 'decision']);
   });
 
   it('takes the first # heading outside code fences as the title heading', () => {
@@ -143,8 +220,8 @@ describe('scanSections', () => {
   });
 
   it('counts a tab after a list marker to the next tab stop', () => {
-    const body = '## Description\n\n-\titem\n  ## Notes\n\nNotes text.\n';
-    expect(scanSections(body).map((s) => s.key)).toEqual(['description', 'implementationNotes']);
+    const body = '## Context\n\n-\titem\n  ## Decision\n\nDecision text.\n';
+    expect(scanSections(body, 'decision').map((s) => s.key)).toEqual(['context', 'decision']);
   });
 
   it("skips another family's block when pairing markers, so an END quoted in it is text", () => {
@@ -172,9 +249,8 @@ describe('scanSections', () => {
   });
 
   it('lets an ordered item numbered other than 1 continue a paragraph, not open a list', () => {
-    const body =
-      '## Description\n\nFirst sentence.\n2. second sentence\n\n   ## Implementation Notes\n\nNotes.\n';
-    expect(scanSections(body).map((s) => s.key)).toEqual(['description', 'implementationNotes']);
+    const body = '## Context\n\nFirst sentence.\n2. second sentence\n\n   ## Decision\n\nKept.\n';
+    expect(scanSections(body, 'decision').map((s) => s.key)).toEqual(['context', 'decision']);
   });
 
   it('does not let quoted foreign markers in two sections pair across the closing END', () => {
@@ -188,12 +264,12 @@ describe('scanSections', () => {
 
   it('ends an empty list item at a blank line, so an indented heading after it counts', () => {
     const body = '## Context\n\n-\n\n  ## Decision\n\nKept.\n';
-    expect(scanSections(body).map((s) => s.key)).toEqual(['context', 'decision']);
+    expect(scanSections(body, 'decision').map((s) => s.key)).toEqual(['context', 'decision']);
   });
 
   it('keeps a multi-paragraph list item open across a blank line', () => {
     const body = '## Context\n\n- item\n\n  ## Decision\n\nText.\n';
-    expect(scanSections(body).map((s) => s.key)).toEqual(['context']);
+    expect(scanSections(body, 'decision').map((s) => s.key)).toEqual(['context']);
   });
 
   it('masks a foreign pair across code examples, as upstream does', () => {
@@ -214,7 +290,11 @@ describe('scanSections', () => {
   it('keeps two marked sections apart when foreign quotes cross between them', () => {
     const body =
       '## Context\n\n<!-- SECTION:CONTEXT:BEGIN -->\n<!-- AC:BEGIN -->\n<!-- SECTION:CONTEXT:END -->\n\n## Decision\n\n<!-- SECTION:DECISION:BEGIN -->\nKept.\n<!-- SECTION:DECISION:END -->\n\n## Context\n\n<!-- SECTION:CONTEXT:BEGIN -->\n<!-- AC:END -->\n<!-- SECTION:CONTEXT:END -->\n';
-    expect(scanSections(body).map((s) => s.key)).toEqual(['context', 'decision', 'context']);
+    expect(scanSections(body, 'decision').map((s) => s.key)).toEqual([
+      'context',
+      'decision',
+      'context',
+    ]);
   });
 
   it('closes a marked body at its END right after a raw HTML line', () => {
@@ -253,7 +333,7 @@ describe('scanSections', () => {
   it('lets an autolink line be paragraph text that a numbered line continues', () => {
     const body =
       '## Context\n\n<https://example.com>\n2. another note\n\n   ## Decision\n\nKept.\n';
-    expect(scanSections(body).map((s) => s.key)).toEqual(['context', 'decision']);
+    expect(scanSections(body, 'decision').map((s) => s.key)).toEqual(['context', 'decision']);
   });
 
   it('keeps an END in a closed code example from closing a quoted BEGIN earlier', () => {
@@ -279,23 +359,23 @@ describe('scanSections', () => {
     expect(scanSections(body).map((s) => s.key)).toEqual(['description', 'finalSummary']);
   });
 
-  // Each body's top-level `## ` headings as upstream's mdast parse (mdast-util-from-markdown)
-  // reads them, checked against it when written
+  // Each decision body's top-level `## ` headings as upstream's mdast parse
+  // (mdast-util-from-markdown) reads them, checked against it when written
   it.each([
     [
       'an HTML block after a list item',
-      '## Description\n\n- item\n<div>\n## Implementation Notes\n</div>\n\n## Final Summary\n\nDone.\n',
-      ['Description', 'Final Summary'],
+      '## Context\n\n- item\n<div>\n## Decision\n</div>\n\n## Consequences\n\nDone.\n',
+      ['Context', 'Consequences'],
     ],
     [
       'a details block after an ordered item',
-      '## Description\n\n1. item\n<details>\n## Implementation Notes\n</details>\n\n## Final Summary\n',
-      ['Description', 'Final Summary'],
+      '## Context\n\n1. item\n<details>\n## Decision\n</details>\n\n## Consequences\n',
+      ['Context', 'Consequences'],
     ],
     [
       'an ordered item after a blockquote',
-      '## Description\n\n> A quote\n2. ~~~js\n   code\n   ~~~\n\n## Implementation Notes\n\nNotes.\n',
-      ['Description', 'Implementation Notes'],
+      '## Context\n\n> A quote\n2. ~~~js\n   code\n   ~~~\n\n## Decision\n\nNotes.\n',
+      ['Context', 'Decision'],
     ],
     [
       'a paragraph after an item of indented code',
@@ -343,7 +423,7 @@ describe('scanSections', () => {
       ['Context', 'Decision'],
     ],
   ])('finds the headings mdast finds: %s', (_name, body, titles) => {
-    expect(scanSections(body).map((s) => s.title)).toEqual(titles);
+    expect(scanSections(body, 'decision').map((s) => s.title)).toEqual(titles);
   });
 
   it('hides markers and headings inside another block, such as a comment', () => {
@@ -529,9 +609,14 @@ describe('the parser and writer read the same sections', () => {
   it('refuses to wrap a checklist whose kept text has its own marker line', async () => {
     const content = `${FRONTMATTER}\n## Acceptance Criteria\n\n\`\`\`\n<!-- AC:END -->\n\`\`\`\n\n- [ ] #1 One\n\n## Final Summary\n\nDone.\n`;
     const filePath = writeFile('tasks/task-9 - Sections.md', content);
-    expect((await parser.getTask('TASK-9'))?.acceptanceCriteria.map((i) => i.text)).toEqual([
-      'One',
-    ]);
+    // Upstream pairs markers in code fences too, so the stray END makes them ambiguous: no
+    // items are shown (parseChecklist), none toggles, and an edit is refused
+    expect((await parser.getTask('TASK-9'))?.acceptanceCriteria).toEqual([]);
+    await writer.toggleChecklistItem('TASK-9', 'acceptanceCriteria', 1, parser);
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(content);
+    // Saving the items shown (none) changes nothing, so it is not refused
+    await writer.updateTask('TASK-9', { acceptanceCriteria: '' } as never, parser);
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(content);
 
     await expect(
       writer.updateTask('TASK-9', { acceptanceCriteria: '- [x] #1 One' } as never, parser)
@@ -713,11 +798,270 @@ describe('the parser and writer read the same sections', () => {
     expect(task?.implementationNotes).toBe('<!-- reviewer: check perf -->\nNotes.');
   });
 
+  it('refuses to rewrite an unmarked section holding a real ## heading, as upstream does', async () => {
+    const legacy =
+      '\n## Description\n\nIntro.\n\n## Background\n\nHistory.\n\n## Final Summary\n\nDone.\n';
+    const filePath = writeFile('tasks/task-9 - Sections.md', `${FRONTMATTER}${legacy}`);
+    const content = fs.readFileSync(filePath, 'utf-8');
+    expect((await parser.getTask('TASK-9'))?.description).toBe(
+      'Intro.\n\n## Background\n\nHistory.'
+    );
+
+    await expect(writer.updateTask('TASK-9', { description: 'Replaced.' }, parser)).rejects.toThrow(
+      'Cannot replace Description without section markers: "## Background" may be a separate section. Ask the user to put <!-- SECTION:DESCRIPTION:BEGIN --> after "## Description" and <!-- SECTION:DESCRIPTION:END --> after the intended body in the Markdown file, then retry.'
+    );
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(content);
+  });
+
+  it('keeps an unmarked section unmarked when the new text keeps its old text', async () => {
+    const legacy =
+      '\n## Description\n\nIntro.\n\n## Background\n\nHistory.\n\n## Final Summary\n\nDone.\n';
+    const filePath = writeFile('tasks/task-9 - Sections.md', `${FRONTMATTER}${legacy}`);
+
+    await writer.updateTask(
+      'TASK-9',
+      { description: 'Intro.\n\n\n## Background\n\nHistory.\n\nMore.' },
+      parser
+    );
+
+    expect(body(fs.readFileSync(filePath, 'utf-8'))).toBe(
+      '\n## Description\n\nIntro.\n\n\n## Background\n\nHistory.\n\nMore.\n\n## Final Summary\n\nDone.\n'
+    );
+    const task = await parser.getTask('TASK-9');
+    expect(task?.description).toBe('Intro.\n\n\n## Background\n\nHistory.\n\nMore.');
+    expect(task?.finalSummary).toBe('Done.');
+  });
+
+  it('marks an empty section before adding one after it, so the new one is not taken in', async () => {
+    const filePath = writeFile('tasks/task-9 - Sections.md', `${FRONTMATTER}\n## Description\n`);
+    await writer.updateTask('TASK-9', { implementationNotes: 'Notes.' }, parser);
+    expect(body(fs.readFileSync(filePath, 'utf-8'))).toBe(
+      '\n## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\n<!-- SECTION:DESCRIPTION:END -->\n\n## Implementation Notes\n\n<!-- SECTION:NOTES:BEGIN -->\nNotes.\n<!-- SECTION:NOTES:END -->\n'
+    );
+    const task = await parser.getTask('TASK-9');
+    expect(task?.implementationNotes).toBe('Notes.');
+    expect(task?.description).toBeUndefined();
+
+    writeFile('tasks/task-9 - Sections.md', `${FRONTMATTER}\n## Implementation Plan\n`);
+    await writer.updateTask('TASK-9', { acceptanceCriteria: '- [ ] #1 One' } as never, parser);
+    const withList = await parser.getTask('TASK-9');
+    expect(withList?.implementationPlan).toBeUndefined();
+    expect(withList?.acceptanceCriteria.map((item) => item.text)).toEqual(['One']);
+  });
+
+  it('drops a repeated empty heading rather than mark it over the section shown', async () => {
+    const legacy = `${FRONTMATTER}\n## Description\n\nOriginal\n\n## Implementation Notes\n\nNotes.\n\n## Description\n`;
+    const filePath = writeFile('tasks/task-9 - Sections.md', legacy);
+    await writer.updateTask('TASK-9', { acceptanceCriteria: '- [ ] #1 One' } as never, parser);
+    expect(body(fs.readFileSync(filePath, 'utf-8'))).toBe(
+      '\n## Description\n\nOriginal\n\n## Implementation Notes\n\nNotes.\n\n## Acceptance Criteria\n<!-- AC:BEGIN -->\n- [ ] #1 One\n<!-- AC:END -->\n'
+    );
+    const task = await parser.getTask('TASK-9');
+    expect(task?.description).toBe('Original');
+    expect(task?.implementationNotes).toBe('Notes.');
+    expect(task?.acceptanceCriteria.map((item) => item.text)).toEqual(['One']);
+
+    writeFile('tasks/task-9 - Sections.md', legacy);
+    await writer.updateTask('TASK-9', { finalSummary: 'Done.' }, parser);
+    const summed = await parser.getTask('TASK-9');
+    expect(summed?.description).toBe('Original');
+    expect(summed?.finalSummary).toBe('Done.');
+  });
+
+  it('keeps a heading an empty section took in when it adds a section after it', async () => {
+    const swallowed = `${FRONTMATTER}\n## Description\n\n## Implementation Plan\n`;
+    const filePath = writeFile('tasks/task-9 - Sections.md', swallowed);
+    await writer.updateTask('TASK-9', { acceptanceCriteria: '- [ ] #1 One' } as never, parser);
+    expect(fs.readFileSync(filePath, 'utf-8')).toContain('\n## Implementation Plan\n');
+    const task = await parser.getTask('TASK-9');
+    expect(task?.description).toBe('## Implementation Plan');
+    expect(task?.acceptanceCriteria.map((item) => item.text)).toEqual(['One']);
+
+    writeFile('tasks/task-9 - Sections.md', swallowed);
+    await writer.updateTask('TASK-9', { implementationNotes: 'Notes.' }, parser);
+    const noted = await parser.getTask('TASK-9');
+    expect(noted?.description).toBe('## Implementation Plan');
+    expect(noted?.implementationNotes).toBe('Notes.');
+  });
+
+  it('decides from the whole body which empty heading to mark before adding a section', async () => {
+    writeFile(
+      'tasks/task-9 - Sections.md',
+      `${FRONTMATTER}\n## Description\n\n## Final Summary\n\nSummary.\n\n## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\nReal\n<!-- SECTION:DESCRIPTION:END -->\n`
+    );
+    await writer.updateTask('TASK-9', { implementationNotes: 'Notes.' }, parser);
+    const task = await parser.getTask('TASK-9');
+    expect(task?.description).toBe('Real');
+    expect(task?.finalSummary).toBe('Summary.');
+    expect(task?.implementationNotes).toBe('Notes.');
+  });
+
+  it('refuses an edit after which a section would read back differently', async () => {
+    const repeated = `${FRONTMATTER}\n## Description\n\nOriginal\n\n## Implementation Plan\n\n## Description\n`;
+    const filePath = writeFile('tasks/task-9 - Sections.md', repeated);
+    // The repeated Description, the Plan's text, would take in the added Notes
+    await expect(
+      writer.updateTask('TASK-9', { implementationNotes: 'Notes.' }, parser)
+    ).rejects.toThrow('Cannot save: Implementation Notes would read back differently.');
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(repeated);
+
+    // Kept unmarked (it holds a real heading), the appended known title would end it
+    const legacy = `${FRONTMATTER}\n## Description\n\nIntro\n\n## Background\n\nMore\n`;
+    writeFile('tasks/task-9 - Sections.md', legacy);
+    await expect(
+      writer.updateTask(
+        'TASK-9',
+        { description: 'Intro\n\n## Background\n\nMore\n\n## Notes\n\nAppended' },
+        parser
+      )
+    ).rejects.toThrow('Cannot save: Description would read back differently.');
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(legacy);
+  });
+
+  it('lets a checklist an empty section took in be edited, as a toggle can', async () => {
+    writeFile(
+      'tasks/task-9 - Sections.md',
+      `${FRONTMATTER}\n## Description\n\n## Acceptance Criteria\n\n- [ ] #1 One\n`
+    );
+    await writer.updateTask('TASK-9', { acceptanceCriteria: '- [x] #1 One' } as never, parser);
+    const task = await parser.getTask('TASK-9');
+    expect(task?.acceptanceCriteria.map((item) => item.checked)).toEqual([true]);
+    expect(task?.description).toContain('- [x] #1 One');
+  });
+
+  it('refuses kept text that would make an unsent checklist ambiguous', async () => {
+    const legacy = `${FRONTMATTER}\n## Description\n\nIntro\n\n## Background\n\nMore\n\n## Acceptance Criteria\n\n<!-- AC:BEGIN -->\n- [ ] #1 One\n<!-- AC:END -->\n`;
+    const filePath = writeFile('tasks/task-9 - Sections.md', legacy);
+    await expect(
+      writer.updateTask(
+        'TASK-9',
+        { description: 'Intro\n\n## Background\n\nMore\n\n```\n<!-- AC:BEGIN -->\n```' },
+        parser
+      )
+    ).rejects.toThrow('Cannot save: Acceptance Criteria would read back differently.');
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(legacy);
+  });
+
+  it('does not let an unchanged checklist sent along excuse hiding text', async () => {
+    const legacy = `${FRONTMATTER}\n## Description\n\n## Acceptance Criteria\n\n- [ ] #1 One\n\n## Extra\n\nDetails\n`;
+    const filePath = writeFile('tasks/task-9 - Sections.md', legacy);
+    await expect(
+      writer.updateTask(
+        'TASK-9',
+        { implementationPlan: 'Plan.', acceptanceCriteria: '- [ ] #1 One' } as never,
+        parser
+      )
+    ).rejects.toThrow('Cannot save: Description would read back differently.');
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(legacy);
+  });
+
+  it('refuses an edit after which the comments shown would change', async () => {
+    const legacy = `${FRONTMATTER}\n## Description\n\n## Comments\n\n<!-- COMMENTS:BEGIN -->\nauthor: @alice\ncreated: 2026-11-21T09:00:00Z\n\n---\n\nHello\n\n---\n<!-- COMMENTS:END -->\n\n## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\nReal\n<!-- SECTION:DESCRIPTION:END -->\n`;
+    const filePath = writeFile('tasks/task-9 - Sections.md', legacy);
+    expect((await parser.getTask('TASK-9'))?.comments?.map((c) => c.body)).toEqual(['Hello']);
+    await expect(writer.updateTask('TASK-9', { finalSummary: 'Done.' }, parser)).rejects.toThrow(
+      'Cannot save: Comments would read back differently.'
+    );
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(legacy);
+  });
+
+  it('does not count indenting a heading into code as keeping the old text', async () => {
+    const legacy = `${FRONTMATTER}\n## Description\n\n## Background\n\nDetails\n`;
+    const filePath = writeFile('tasks/task-9 - Sections.md', legacy);
+    await expect(
+      writer.updateTask('TASK-9', { description: '    ## Background\n\nDetails' }, parser)
+    ).rejects.toThrow('Cannot replace Description without section markers');
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(legacy);
+  });
+
+  it('refuses to replace a section whose heading follows a blank line and a byte order mark', async () => {
+    const legacy = `${FRONTMATTER}\n## Description\n\n\uFEFF## Background\nDetails\n`;
+    const filePath = writeFile('tasks/task-9 - Sections.md', legacy);
+    await expect(writer.updateTask('TASK-9', { description: 'New' }, parser)).rejects.toThrow(
+      'Cannot replace Description without section markers'
+    );
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(legacy);
+  });
+
+  it('keeps the indentation of the line after a section it adds a section after', async () => {
+    const filePath = writeFile(
+      'tasks/task-9 - Sections.md',
+      `${FRONTMATTER}\n## Acceptance Criteria\n\n<!-- AC:BEGIN -->\n- [ ] #1 One\n<!-- AC:END -->\n    <!-- AC:END -->\n`
+    );
+    await writer.updateTask('TASK-9', { implementationPlan: 'Plan.' }, parser);
+    expect(fs.readFileSync(filePath, 'utf-8')).toContain(
+      '<!-- SECTION:PLAN:END -->\n\n    <!-- AC:END -->\n'
+    );
+    const task = await parser.getTask('TASK-9');
+    expect(task?.acceptanceCriteria.map((item) => item.text)).toEqual(['One']);
+    expect(task?.implementationPlan).toBe('Plan.');
+  });
+
+  it('reads marked comments after an empty Comments heading, as upstream parseComments does', async () => {
+    writeFile(
+      'tasks/task-9 - Sections.md',
+      `${FRONTMATTER}\n## Comments\n\n## Comments\n\n<!-- COMMENTS:BEGIN -->\nauthor: @alice\ncreated: 2026-11-21T09:00:00Z\n\n---\n\nHello\n\n---\n<!-- COMMENTS:END -->\n`
+    );
+    const task = await parser.getTask('TASK-9');
+    expect(task?.comments?.map((comment) => comment.body)).toEqual(['Hello']);
+  });
+
+  it('skips a Comments heading inside a text section, as upstream parseComments does', async () => {
+    const comment = (text: string) =>
+      `<!-- COMMENTS:BEGIN -->\nauthor: @alice\ncreated: 2026-11-21T09:00:00Z\n\n---\n\n${text}\n\n---\n<!-- COMMENTS:END -->`;
+    writeFile(
+      'tasks/task-9 - Sections.md',
+      `${FRONTMATTER}\n## Implementation Notes\n\nExample:\n\n\`\`\`md\n## Description\n\n## Comments\n\n${comment('Example')}\n\`\`\`\n\n## Comments\n\n${comment('Real')}\n`
+    );
+    const task = await parser.getTask('TASK-9');
+    expect(task?.comments?.map((c) => c.body)).toEqual(['Real']);
+  });
+
+  it('sees a heading after a byte order mark, as mdast does', () => {
+    // So the edit is refused. The quoted text is sliced with mdast's offsets, which skip the
+    // mark, as upstream slices it (one character off)
+    expect(legacySectionHeading('\uFEFF## Background\nDetails')).toBeDefined();
+  });
+
+  it('keeps a code fence open around a quoted checklist block when finding the title', async () => {
+    writeFile(
+      'tasks/task-9 - Sections.md',
+      '---\nid: TASK-9\nstatus: To Do\n---\n\n```md\n<!-- AC:BEGIN -->\n- [ ] #1 X\n<!-- AC:END -->\n# Example\n```\n\n# Actual\n'
+    );
+    expect((await parser.getTask('TASK-9'))?.title).toBe('Actual');
+  });
+
+  it('keeps the blank line before the next section when it adds markers', async () => {
+    const legacy = '\n## Description\n\nOld.\n\n## Final Summary\n\nDone.\n';
+    const filePath = writeFile('tasks/task-9 - Sections.md', `${FRONTMATTER}${legacy}`);
+    await writer.updateTask('TASK-9', { description: 'New.' }, parser);
+    expect(body(fs.readFileSync(filePath, 'utf-8'))).toBe(
+      '\n## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\nNew.\n<!-- SECTION:DESCRIPTION:END -->\n\n## Final Summary\n\nDone.\n'
+    );
+  });
+
+  it('refuses over a setext heading, but adds markers over a ## line in a code fence', async () => {
+    const setext = '\n## Implementation Plan\n\nSteps\n---\n\nOne.\n';
+    writeFile('tasks/task-9 - Sections.md', `${FRONTMATTER}${setext}`);
+    await expect(
+      writer.updateTask('TASK-9', { implementationPlan: 'Other.' }, parser)
+    ).rejects.toThrow('Cannot replace Implementation Plan without section markers: "Steps"');
+
+    const fenced = '\n## Implementation Plan\n\n```md\n## Example\n```\n';
+    const filePath = writeFile('tasks/task-9 - Sections.md', `${FRONTMATTER}${fenced}`);
+    await writer.updateTask('TASK-9', { implementationPlan: 'Other.' }, parser);
+    expect(body(fs.readFileSync(filePath, 'utf-8'))).toBe(
+      '\n## Implementation Plan\n\n<!-- SECTION:PLAN:BEGIN -->\nOther.\n<!-- SECTION:PLAN:END -->\n'
+    );
+  });
+
   it('leaves the file byte-for-byte when saved with the text it shows', async () => {
     const tricky = `${FRONTMATTER}\n## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\nSteps:\n\n- one\n  ## Notes\n  in the list\n<!-- SECTION:DESCRIPTION:END -->\n\n## Implementation Plan\n\nLegacy plan.\n\n\`\`\`md\n## Final Summary\n\`\`\`\n\n## Implementation Notes\n\n<!-- SECTION:NOTES:BEGIN -->\nOuter.\n<!-- SECTION:NOTES:BEGIN -->\nInner.\n<!-- SECTION:NOTES:END -->\n<!-- SECTION:NOTES:END -->\n\n${COMMENT_QUOTING_MARKERS}\n## Final Summary\n\n<!-- SECTION:FINAL_SUMMARY:BEGIN -->\nDone.\n<!-- SECTION:FINAL_SUMMARY:END -->\n`;
     const filePath = writeFile('tasks/task-9 - Sections.md', tricky);
     const task = await parser.getTask('TASK-9');
-    expect(task?.implementationPlan).toContain('## Final Summary');
+    // Upstream ends the legacy plan at the fenced `## Final Summary`
+    expect(task?.implementationPlan).toBe('Legacy plan.\n\n```md');
+    expect(task?.finalSummary).toBe('Done.');
 
     await writer.updateTask(
       'TASK-9',

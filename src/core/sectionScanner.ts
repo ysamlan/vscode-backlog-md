@@ -1,46 +1,46 @@
 /**
- * One scan of a task or decision body into its `## ` sections, shared by BacklogParser (what a
- * reader sees) and BacklogWriter (what an edit replaces), so the two always agree on where a
- * section starts and ends. A port of upstream Backlog.md v1.57.4's rules
+ * One scan of a task or decision body into its sections, shared by BacklogParser (what a reader
+ * sees) and BacklogWriter (what an edit replaces), so the two always agree on where a section
+ * starts and ends. A port of upstream Backlog.md v1.57.4's rules
  * (`src/markdown/structured-sections.ts`):
  *
  * - A marker is a whole unindented line (`<!-- SECTION:{KEY}:BEGIN -->`, AC, DOD, COMMENTS,
  *   COMMENT), trailing whitespace allowed (`tokenizeKnownSentinels`). A BEGIN line opens a
  *   block only when a matching END follows. A block ends at the same-family END at depth zero,
  *   whatever other families' markers lie between (`findSentinelBlocks`); a checklist block (AC,
- *   DOD) pairs only its markers outside other families' blocks (`resolveChecklistSentinels`).
- *   Pairing ignores code fences, as upstream's tokenizer does. A block owns its text: no
- *   heading, marker of another family or code fence in it is structure.
+ *   DOD) pairs only its markers outside other families' blocks, strictly alternating, or none
+ *   do (`resolveChecklistSentinels`). Code fences are ignored, as upstream's tokenizer does.
  * - A section's marked body is the block whose BEGIN follows its heading and blank lines only,
- *   in the section's own family (`## Notes` then NOTES). Any other block is text of the
- *   section around it that still hides its contents.
- * - A heading is `## ` indented at most three spaces, outside code fences, raw HTML blocks and
- *   list items (`- item` then `  ## Notes` is list content). This is NOT upstream's task rule
- *   (see below).
+ *   in the section's own family (`## Implementation Notes` then NOTES).
+ * - Task sections (TASK_RULES, taskTextSections) follow upstream's regexes, code fences, lists
+ *   and HTML ignored: `## Title` unindented, the full title only (no `## Notes`); an unmarked
+ *   text section ends at the next `## <known title>` line, an unmarked checklist or Comments
+ *   section at the next `##` line, and an empty text section takes in the heading after it.
+ *   Before rewriting an unmarked text section that holds a real `##` heading (mdast), the
+ *   writer refuses, as upstream's mustKeepLegacySection (legacySectionHeading).
+ * - Decision sections still follow CommonMark headings with a line tracker (code fences, raw
+ *   HTML, list items), checked against mdast-util-from-markdown by differential fuzzing; upstream
+ *   parses them with mdast (`decisionSectionRanges`). TASK-178 replaces the tracker.
  * - Titles match whole, case-insensitively.
  *
- * Divergences, kept on purpose:
- * - A BEGIN inside a code fence (outside any block) opens no block, so the headings after it
- *   stay headings. Upstream's sentinel tokenizer ignores fences; its mdast heading parse and
- *   blank-line collapsing follow them. Pairing itself still matches upstream.
- * - `## Plan`, `## Notes` and `## Summary` name Implementation Plan, Implementation Notes and
- *   Final Summary, as the extension has always read them; upstream knows only the full titles.
+ * Divergences from upstream, kept on purpose:
+ * - A block owns its text: no line in it starts or ends a section. Upstream's text-section
+ *   regexes see through blocks, so its reader finds `## Implementation Notes` quoted inside an
+ *   AC block, and its writer would strip text out of that block.
+ * - A text heading is found only at the start of a line. Upstream's reader
+ *   (`sectionHeaderRegex`) also matches ` ## Description` or `### Description`, but its writer
+ *   (`legacySectionRegex`) does not; this follows the writer, so an edit replaces what is shown.
  * - A checklist section takes its own block as its marked body even after other text (see
  *   scanBody), so prose its items-only editor never shows is kept.
+ * - Only the first checklist section of a kind is read and edited; upstream merges the items of
+ *   every one (`parseAllChecklistItems`) and writes them back as one section.
  * - A task section's text keeps its first line's indentation (sectionContent); upstream trims
  *   it, which can turn an indented marker example into a real marker when it is saved back.
- *
- * Heading detection diverges from upstream and is due to be replaced by upstream's rules
- * (TASK-177, TASK-178). Upstream finds an unmarked task section with a regex: `## Title` up to
- * the next `## <known section title>` line (`legacySectionRegex`), or up to any `##` line for
- * AC/DoD (`findTopLevelHeadings`), code fences and lists ignored. It uses mdast-util-from-markdown
- * only for decision headings (`decisionSectionRanges`) and to refuse rewriting an unmarked
- * section whose text holds a real heading (`mustKeepLegacySection`). This scanner instead follows
- * CommonMark line by line, checked against mdast-util-from-markdown by differential fuzzing.
- * Known approximations: blockquote containers are not modeled, nor are tabs inside list items,
- * and an HTML block or indented code inside a list item can end or outlive the item where
- * CommonMark disagrees; setext headings (`Title` over `---`) are never sections.
+ * - Whether new text keeps an unmarked section's old text (so the section stays unmarked)
+ *   collapses blank-line runs in code fences too (keepsLegacyText); upstream keeps them there.
+ * - A decision's BEGIN inside a code fence (outside any block) opens no block (the tracker).
  */
+import { fromMarkdown } from 'mdast-util-from-markdown';
 
 /**
  * A marker line that opens or closes a marked body block: `<!-- SECTION:{KEY}:BEGIN -->`,
@@ -305,49 +305,20 @@ export type SectionKey =
   | 'consequences'
   | 'alternatives';
 
-/** Each section's written heading, the heading titles it is read from, and its marker family. */
-const SECTION_DEFINITIONS: Record<SectionKey, { heading: string; title: RegExp; family: string }> =
-  {
-    description: { heading: 'Description', title: /^description$/i, family: 'SECTION:DESCRIPTION' },
-    acceptanceCriteria: {
-      heading: 'Acceptance Criteria',
-      title: /^acceptance criteria$/i,
-      family: 'AC',
-    },
-    definitionOfDone: {
-      heading: 'Definition of Done',
-      title: /^definition of done$/i,
-      family: 'DOD',
-    },
-    implementationPlan: {
-      heading: 'Implementation Plan',
-      title: /^(?:implementation )?plan$/i,
-      family: 'SECTION:PLAN',
-    },
-    implementationNotes: {
-      heading: 'Implementation Notes',
-      title: /^(?:implementation )?notes$/i,
-      family: 'SECTION:NOTES',
-    },
-    finalSummary: {
-      heading: 'Final Summary',
-      title: /^(?:final )?summary$/i,
-      family: 'SECTION:FINAL_SUMMARY',
-    },
-    comments: { heading: 'Comments', title: /^comments$/i, family: 'COMMENTS' },
-    context: { heading: 'Context', title: /^context$/i, family: 'SECTION:CONTEXT' },
-    decision: { heading: 'Decision', title: /^decision$/i, family: 'SECTION:DECISION' },
-    consequences: {
-      heading: 'Consequences',
-      title: /^consequences$/i,
-      family: 'SECTION:CONSEQUENCES',
-    },
-    alternatives: {
-      heading: 'Alternatives',
-      title: /^alternatives$/i,
-      family: 'SECTION:ALTERNATIVES',
-    },
-  };
+/** Each section's heading (written, and read in any letter case) and its marker family. */
+const SECTION_DEFINITIONS: Record<SectionKey, { heading: string; family: string }> = {
+  description: { heading: 'Description', family: 'SECTION:DESCRIPTION' },
+  acceptanceCriteria: { heading: 'Acceptance Criteria', family: 'AC' },
+  definitionOfDone: { heading: 'Definition of Done', family: 'DOD' },
+  implementationPlan: { heading: 'Implementation Plan', family: 'SECTION:PLAN' },
+  implementationNotes: { heading: 'Implementation Notes', family: 'SECTION:NOTES' },
+  finalSummary: { heading: 'Final Summary', family: 'SECTION:FINAL_SUMMARY' },
+  comments: { heading: 'Comments', family: 'COMMENTS' },
+  context: { heading: 'Context', family: 'SECTION:CONTEXT' },
+  decision: { heading: 'Decision', family: 'SECTION:DECISION' },
+  consequences: { heading: 'Consequences', family: 'SECTION:CONSEQUENCES' },
+  alternatives: { heading: 'Alternatives', family: 'SECTION:ALTERNATIVES' },
+};
 
 /** The heading title upstream writes for a section. */
 export function sectionHeading(key: SectionKey): string {
@@ -363,7 +334,10 @@ export function sectionMarkers(key: SectionKey): { begin: string; end: string } 
 }
 
 export interface BodySection {
-  /** Which known section the heading names, or undefined for any other `## ` heading */
+  /**
+   * Which known section the heading names. Decision rules list every `## ` heading, so
+   * there it is undefined for any other title; task rules list known sections only.
+   */
   key: SectionKey | undefined;
   /** The heading text after `## `, trimmed */
   title: string;
@@ -371,7 +345,11 @@ export interface BodySection {
   start: number;
   /** Offset just past the heading line's text (its newline, or the body's end) */
   headingEnd: number;
-  /** Offset of the next section's heading, or the body's end */
+  /**
+   * Where the section ends: the body's end, or the line that ends it (under decision rules
+   * the next heading; under task rules the line just after a marked section's END, or the
+   * next heading its rule ends at)
+   */
   end: number;
   /**
    * The section's marked body, when its own BEGIN marker follows the heading and blank lines
@@ -500,6 +478,96 @@ export const CHECKLIST_KEYS: ReadonlySet<SectionKey> = new Set([
   'definitionOfDone',
 ]);
 
+/** A task's sections, in upstream's order. */
+const TASK_KEYS = [
+  'description',
+  'acceptanceCriteria',
+  'definitionOfDone',
+  'implementationPlan',
+  'implementationNotes',
+  'comments',
+  'finalSummary',
+] as const;
+type TaskKey = (typeof TASK_KEYS)[number];
+
+/**
+ * The text sections, which upstream finds without markers by `legacySectionRegex` and refuses
+ * to rewrite over a real heading (`mustKeepLegacySection`).
+ */
+const TEXT_KEY_LIST: readonly TaskKey[] = [
+  'description',
+  'implementationPlan',
+  'implementationNotes',
+  'finalSummary',
+];
+export const TEXT_KEYS: ReadonlySet<SectionKey> = new Set(TEXT_KEY_LIST);
+
+/**
+ * The titles upstream knows: the task sections' own, and the variants in section-titles.ts
+ * (with "Acceptance Criteria (Optional)"). An unmarked text section ends at a `## ` line naming
+ * any of them but its own.
+ */
+const KNOWN_SECTION_TITLES = [
+  ...TASK_KEYS.map(sectionHeading),
+  'Acceptance Criteria (Optional)',
+  'Implementation Plan (Optional)',
+  'Implementation Notes (Optional)',
+  'Notes',
+  'Notes & Comments (Optional)',
+];
+
+const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * How a task section is found, as upstream v1.57.4 finds it, code fences and lists ignored.
+ * `heading` is tested against a line with trailing whitespace trimmed, `ends` against the
+ * whole line (`##` and two spaces is a checklist's end; for the other rules trimming changes
+ * nothing): the first line after the heading it matches ends an unmarked section. Every one
+ * of them starts `##`.
+ * - A text section: `## Title`, one space, its own title only (`legacySectionRegex`,
+ *   `findSentinelBlocks`); it ends at the next `## <known title>` line
+ *   (`structuredSectionLookahead`), so an unknown `## ` heading is part of its text.
+ * - A checklist: `##`, any blanks, its title (`findTopLevelHeadings`); it ends at the next
+ *   `##` line of any title.
+ * - Comments: `## Comments`; it ends at the next `##` line (`commentsLegacyRegex`).
+ */
+const TASK_RULES = Object.fromEntries(
+  TASK_KEYS.map((key) => {
+    const title = SECTION_DEFINITIONS[key].heading;
+    if (CHECKLIST_KEYS.has(key)) {
+      return [
+        key,
+        { heading: new RegExp(`^##[\\t ]+${escapeRegex(title)}$`, 'i'), ends: /^##[\t ]+./ },
+      ];
+    }
+    const heading = new RegExp(`^## ${escapeRegex(title)}$`, 'i');
+    if (key === 'comments') return [key, { heading, ends: /^##(?:\s|$)/ }];
+    const others = KNOWN_SECTION_TITLES.filter((t) => t.toLowerCase() !== title.toLowerCase());
+    return [
+      key,
+      { heading, ends: new RegExp(`^## (?:${others.map(escapeRegex).join('|')})(?:\\s|$)`, 'i') },
+    ];
+  })
+) as Record<TaskKey, { heading: RegExp; ends: RegExp }>;
+
+/** The task section a line (trailing whitespace trimmed) is the heading of, if any. */
+function taskHeading(text: string): TaskKey | undefined {
+  return text.startsWith('##')
+    ? TASK_KEYS.find((key) => TASK_RULES[key].heading.test(text))
+    : undefined;
+}
+
+/** A section from its heading line, running to the body's end until something ends it. */
+function headingSection(
+  key: SectionKey | undefined,
+  title: string,
+  offset: number,
+  lineLength: number,
+  bodyLength: number
+): BodySection {
+  return { key, title, start: offset, headingEnd: offset + lineLength, end: bodyLength };
+}
+
 export interface BodyScan {
   sections: BodySection[];
   /**
@@ -512,19 +580,134 @@ export interface BodyScan {
 }
 
 /**
- * Scan a task or decision body (the text after its frontmatter) into its `## ` sections.
+ * A non-blank line outside blocks (`text`, trailing whitespace trimmed; `heading`, the task
+ * section it is the heading of), or a block.
+ */
+type LineEntry = {
+  offset: number;
+  end: number;
+  text: string;
+  heading?: TaskKey;
+  family?: undefined;
+};
+type ScanEntry =
+  | LineEntry
+  | { offset: number; end: number; family: string; marked: NonNullable<BodySection['marked']> };
+
+const isLine = (entry: ScanEntry | undefined): entry is LineEntry =>
+  entry !== undefined && entry.family === undefined;
+
+/**
+ * The text sections (Description, Plan, Notes, Final Summary) of a task, chosen as upstream
+ * v1.57.4 chooses them, from the scan's lines and blocks:
+ * - A marked candidate is a `## Title` line followed (blank lines aside) by its own block
+ *   (`findSentinelBlocks`). It ends with the block's END line.
+ * - An unmarked candidate is a `## Title` line up to the next `## <other known title>` line, or
+ *   the end (`legacySectionRegex`), the next found after the last one ends. Upstream's regex
+ *   needs a newline in the text before that line, so the first line after the heading never
+ *   ends it: an empty section takes in the next heading and its text.
+ * - In key order, every marked candidate is collected, then each unmarked one that overlaps
+ *   none collected so far (`getStructuredSectionRanges`).
+ * - A key's section is its first marked candidate, else its first unmarked one, that does not
+ *   start inside another key's collected range (`extractStructuredSection`).
+ * A block owns its text: no line in it is a heading (upstream's regexes see through blocks).
+ */
+function taskTextSections(
+  entries: readonly ScanEntry[],
+  length: number
+): { chosen: BodySection[]; collected: BodySection[] } {
+  type Candidate = BodySection & { key: TaskKey };
+  const candidates = TEXT_KEY_LIST.map((key) => {
+    const { ends } = TASK_RULES[key];
+    const { family } = SECTION_DEFINITIONS[key];
+    const isHeading = (entry: ScanEntry | undefined): entry is LineEntry =>
+      isLine(entry) && entry.heading === key;
+    const candidate = (entry: LineEntry): Candidate => ({
+      ...headingSection(
+        key,
+        entry.text.slice(2).trim(),
+        entry.offset,
+        entry.end - entry.offset,
+        length
+      ),
+      key,
+    });
+    const marked: Candidate[] = [];
+    const unmarked: Candidate[] = [];
+    entries.forEach((entry, i) => {
+      const block = entries[i + 1];
+      if (isHeading(entry) && block?.family === family) {
+        marked.push({ ...candidate(entry), end: block.end, marked: block.marked });
+      }
+    });
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
+      if (!isHeading(entry)) continue;
+      const found = candidate(entry);
+      // Skip the first line after the heading, then stop at another known title
+      let j = i + 2;
+      while (j < entries.length) {
+        const next = entries[j];
+        if (isLine(next) && next.text.startsWith('##') && ends.test(next.text)) break;
+        j++;
+      }
+      if (j < entries.length) found.end = entries[j].offset;
+      unmarked.push(found);
+      i = j - 1;
+    }
+    return { key, marked, unmarked };
+  });
+  const collected: Candidate[] = [];
+  const overlaps = (a: BodySection, b: BodySection) => a.start < b.end && b.start < a.end;
+  for (const { marked, unmarked } of candidates) {
+    collected.push(...marked);
+    for (const candidate of unmarked) {
+      if (!collected.some((range) => overlaps(range, candidate))) collected.push(candidate);
+    }
+  }
+  const chosen: BodySection[] = [];
+  for (const { key, marked, unmarked } of candidates) {
+    const others = collected.filter((range) => range.key !== key);
+    const free = (candidate: BodySection) =>
+      !others.some((range) => candidate.start >= range.start && candidate.start < range.end);
+    const section = marked.find(free) ?? unmarked.find(free);
+    if (section) chosen.push(section);
+  }
+  return { chosen, collected };
+}
+
+/**
+ * Which rules find a body's sections: a task's are upstream's task rules (TASK_RULES); a
+ * decision's follow CommonMark headings (the line tracker), as upstream's mdast parse does.
+ */
+export type SectionRules = 'task' | 'decision';
+
+/**
+ * Scan a task or decision body (the text after its frontmatter) into its sections.
+ *
+ * Task rules (TASK_RULES): only known sections are listed, and an unmarked one ends where
+ * upstream ends it; a marked one ends after its END line. Decision rules: every `## ` heading
+ * outside code fences, raw HTML and list items starts a section that runs to the next.
  *
  * A checklist section (Acceptance Criteria, Definition of Done) takes its own block as its
  * marked body even after other text, where upstream would read the whole section as legacy.
  * Its editor shows and sends only the items, so a legacy replace would drop prose the user
  * never saw; between the markers, the old writer's range, it is kept.
  */
-export function scanBody(body: string): BodyScan {
+export function scanBody(body: string, rules: SectionRules = 'task'): BodyScan {
   const sections: BodySection[] = [];
   let titleHeading: string | undefined;
   const lines = body.split('\n');
   const { markers, ends, malformed: malformedFamilies } = blockEnds(lines);
   const inFence = createFenceTracker();
+  // The non-blank lines outside blocks, and the blocks, in order: task text sections are
+  // found from them after the scan (taskTextSections)
+  const entries: ScanEntry[] = [];
+  // The section the next line belongs to, if any. Under task rules, only Comments and the
+  // checklists are tracked here (a checklist apart, in openList): upstream finds them without
+  // regard to text sections, so an empty text section can take in a checklist's text
+  let open: BodySection | undefined;
+  let openList: BodySection | undefined;
   // The section whose heading was the last non-blank line: its BEGIN marker may follow
   let awaitingMarker: BodySection | undefined;
   let offset = 0;
@@ -537,52 +720,109 @@ export function scanBody(body: string): BodyScan {
       continue;
     }
     const fenced = inFence(line);
-    // A BEGIN in a code example opens no block (a divergence: see the header)
-    const marker = fenced ? null : markers[i];
+    // A decision's BEGIN in a code example opens no block (a divergence: see the header)
+    const marker = rules === 'decision' && fenced ? null : markers[i];
     const endLine = marker?.[2] === 'BEGIN' ? (ends.get(i) ?? -1) : -1;
     if (marker && endLine !== -1) {
       // The block owns its text up to the END line: skip it
       let endOffset = offset;
       for (let j = i; j < endLine; j++) endOffset += lines[j].length + 1;
-      const owner = sections[sections.length - 1];
-      if (
-        owner?.key &&
-        !owner.marked &&
-        SECTION_DEFINITIONS[owner.key].family === marker[1] &&
-        (owner === awaitingMarker || CHECKLIST_KEYS.has(owner.key))
-      ) {
-        owner.marked = {
-          beginEnd: offset + text.length,
-          bodyStart: offset + line.length + 1,
-          bodyEnd: endOffset,
-        };
+      const afterEnd = Math.min(endOffset + lines[endLine].length + 1, body.length);
+      const marked = {
+        beginEnd: offset + text.length,
+        bodyStart: offset + line.length + 1,
+        bodyEnd: endOffset,
+      };
+      if (rules === 'task') entries.push({ offset, end: afterEnd, family: marker[1], marked });
+      const owner = (rules === 'task' ? [awaitingMarker, openList] : [open]).find(
+        (section) =>
+          section?.key &&
+          !section.marked &&
+          SECTION_DEFINITIONS[section.key].family === marker[1] &&
+          (section === awaitingMarker || CHECKLIST_KEYS.has(section.key))
+      );
+      if (owner) {
+        owner.marked = marked;
+        // Upstream's marked task section ends with its END line
+        if (rules === 'task') {
+          owner.end = afterEnd;
+          if (owner === open) open = undefined;
+          if (owner === openList) openList = undefined;
+        }
       }
       awaitingMarker = undefined;
-      inFence.reset(); // a fence or list never runs past a block's end
-      offset = endOffset + lines[endLine].length + 1;
+      if (fenced) {
+        // A task's block quoted in a code example: the fence goes on around it
+        for (let j = i + 1; j <= endLine; j++) inFence(lines[j]);
+      } else {
+        inFence.reset(); // a fence or list never runs past a block's end
+      }
+      offset = afterEnd;
       i = endLine;
       continue;
     }
+    const heading = rules === 'task' ? taskHeading(text) : undefined;
+    if (rules === 'task') entries.push({ offset, end: offset + line.length, text, heading });
+    // Whether this is the first line after the open section's heading
+    const firstLine = open !== undefined && open === awaitingMarker;
     awaitingMarker = undefined;
     // A heading line in a list item is the item's content, not a heading
-    const heading = !fenced && inFence.listColumn() === 0;
-    if (heading && titleHeading === undefined && /^ {0,3}#[\t ]+\S/.test(line)) {
+    const outsideCode = !fenced && inFence.listColumn() === 0;
+    if (outsideCode && titleHeading === undefined && /^ {0,3}#[\t ]+\S/.test(line)) {
       titleHeading = text.trim();
     }
-    if (heading && /^ {0,3}## /.test(line)) {
+    let section: BodySection | undefined;
+    if (rules === 'task') {
+      if (text.startsWith('##')) {
+        const whole = line.replace(/\r$/, '');
+        for (const current of [openList, firstLine ? undefined : open]) {
+          // As upstream's legacy regexes, the first line after a Comments heading never ends it
+          if (current && TASK_RULES[current.key as TaskKey].ends.test(whole)) {
+            current.end = offset;
+            if (current === open) open = undefined;
+            else openList = undefined;
+          }
+        }
+      }
+      if (heading && CHECKLIST_KEYS.has(heading)) {
+        section = headingSection(heading, text.slice(2).trim(), offset, line.length, body.length);
+        openList = section;
+      } else if (heading === 'comments') {
+        // Upstream reads the first `## Comments` heading with its own block wherever it is
+        // (parseComments), so another Comments heading, even the first line, starts a section
+        if (open) open.end = offset;
+        section = headingSection(heading, text.slice(2).trim(), offset, line.length, body.length);
+        open = section;
+      }
+    } else if (outsideCode && /^ {0,3}## /.test(line)) {
       const title = text.trim().slice(3).trim();
-      if (sections.length > 0) sections[sections.length - 1].end = offset;
-      const section: BodySection = {
-        key: SECTION_KEYS.find((key) => SECTION_DEFINITIONS[key].title.test(title)),
-        title,
-        start: offset,
-        headingEnd: offset + line.length,
-        end: body.length,
-      };
+      if (open) open.end = offset;
+      const key = SECTION_KEYS.find(
+        (k) => SECTION_DEFINITIONS[k].heading.toLowerCase() === title.toLowerCase()
+      );
+      section = headingSection(key, title, offset, line.length, body.length);
+      open = section;
+    }
+    if (section) {
       sections.push(section);
       awaitingMarker = section;
     }
     offset += line.length + 1;
+  }
+  if (rules === 'task') {
+    const { chosen, collected } = taskTextSections(entries, body.length);
+    // A Comments heading in a text section's range is its text: upstream's parseComments skips
+    // matches inside getStructuredSectionRanges
+    const inText = (section: BodySection) =>
+      section.key === 'comments' &&
+      collected.some((range) => section.start >= range.start && section.start < range.end);
+    sections.splice(
+      0,
+      sections.length,
+      ...sections.filter((section) => !inText(section)),
+      ...chosen
+    );
+    sections.sort((a, b) => a.start - b.start);
   }
   const malformed = new Map<SectionKey, ChecklistIssue>();
   for (const key of CHECKLIST_KEYS) {
@@ -592,9 +832,75 @@ export function scanBody(body: string): BodyScan {
   return { sections, titleHeading, malformed };
 }
 
-/** Scan a body into its `## ` sections: scanBody's sections. */
-export function scanSections(body: string): BodySection[] {
-  return scanBody(body).sections;
+/** Scan a body into its sections: scanBody's sections. */
+export function scanSections(body: string, rules: SectionRules = 'task'): BodySection[] {
+  return scanBody(body, rules).sections;
+}
+
+/**
+ * The text section heading that ends `text` (the start of `body`) with nothing under it, if
+ * any: an empty unmarked
+ * section, which (as upstream reads it, taskTextSections) would take in a section added after
+ * it. `start` is the heading line's offset; `shown` is whether it is the section read for its
+ * key, else it repeats a heading read elsewhere. None for a heading that is another section's
+ * text. Upstream's writer drops such a section on every save.
+ */
+export function trailingEmptyTextSection(
+  text: string,
+  body = text
+): { key: SectionKey; start: number; shown: boolean } | undefined {
+  const trimmed = text.trimEnd();
+  const start = trimmed.lastIndexOf('\n') + 1;
+  const key = taskHeading(trimmed.slice(start));
+  if (!key || !TEXT_KEYS.has(key)) return undefined;
+  // Which section is read for the key is decided by the whole body
+  const sections = scanSections(body);
+  const shown = findSection(sections, key);
+  if (shown?.start === start) return { key, start, shown: true };
+  // A heading another section reads as its text (one an empty section took in) is that text,
+  // and one that is neither that nor a repeat of a section read elsewhere is left alone
+  if (sections.some((section) => section.start < start && start < section.end)) return undefined;
+  return shown ? { key, start, shown: false } : undefined;
+}
+
+/**
+ * The first line of the first top-level `##` heading (ATX or setext) that upstream's mdast
+ * parse (mdast-util-from-markdown) finds in an unmarked section's text, or undefined. Upstream's
+ * mustKeepLegacySection refuses to rewrite such a section: the heading may start a section of
+ * its own. Self-closing raw-text tags (`<pre/>`) are masked first, as upstream does.
+ */
+export function legacySectionHeading(section: string): string | undefined {
+  // Upstream's legacy regex leaves the blank lines after the heading out of the section
+  const text = section.replace(/^(?:[\t ]*\n)+/, '');
+  // A top-level level-2 heading needs an ATX `##` line or a setext `-` underline: without
+  // either, skip the parse
+  // (mdast skips a byte order mark at the start)
+  if (!/^\uFEFF? {0,3}(?:##(?:[\t ]|$)|-+[\t ]*$)/m.test(text)) return undefined;
+  const markdown = text.replace(/^ {0,3}<(?:pre|script|style|textarea)\/>[\t ]*$/gim, (line) =>
+    line.replace(/</g, 'x')
+  );
+  const heading = fromMarkdown(markdown).children.find(
+    (node) => node.type === 'heading' && node.depth === 2
+  );
+  if (!heading?.position) return undefined;
+  const { start, end } = heading.position;
+  return text.slice(start.offset, end.offset).split('\n')[0].trimEnd();
+}
+
+/**
+ * Whether new text for an unmarked section keeps its old text at the start, blank-line runs
+ * collapsed, as upstream's mustKeepLegacySection checks before keeping the section unmarked.
+ * Upstream's collapse keeps blank lines inside code fences; this one collapses them too.
+ */
+export function keepsLegacyText(next: string, old: string): boolean {
+  // Leading blank lines go, first-line indentation stays: the writer keeps it, so indenting
+  // a heading into code does not count as keeping it
+  const collapse = (value: string) =>
+    value
+      .replace(/^(?:[\t ]*\n)+/, '')
+      .trimEnd()
+      .replace(/\n{3,}/g, '\n\n');
+  return collapse(next).startsWith(collapse(old));
 }
 
 /**
