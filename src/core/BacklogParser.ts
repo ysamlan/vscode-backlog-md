@@ -28,6 +28,7 @@ import { FRONTMATTER_SCHEMA } from './frontmatterSchema';
 import { parseCommentsSection } from './taskComments';
 import {
   findSection,
+  milestoneDescriptionRange,
   scanBody,
   sectionContent,
   sectionText,
@@ -773,7 +774,7 @@ export class BacklogParser {
 
   private parseMilestoneFile(filePath: string): Milestone | undefined {
     if (!fs.existsSync(filePath)) return undefined;
-    const content = fs.readFileSync(filePath, 'utf-8');
+    const content = fs.readFileSync(filePath, 'utf-8').replace(/\r\n/g, '\n');
     const lines = content.split('\n');
     const filename = path.basename(filePath, '.md');
     const fileIdMatch = filename.match(/^(m-\d+)/i);
@@ -802,8 +803,6 @@ export class BacklogParser {
       .toLowerCase();
     const frontmatterTitle = rawFrontmatter?.title || rawFrontmatter?.name;
     let name = String(frontmatterTitle || '').trim();
-    let description = String(rawFrontmatter?.description || '').trim();
-
     const bodyLines = lines.slice(lineIndex);
     if (!name) {
       const heading = bodyLines.find((line) => line.trim().startsWith('# '));
@@ -815,21 +814,14 @@ export class BacklogParser {
           .trim();
       }
     }
-    if (!description) {
-      const descriptionLines: string[] = [];
-      let inDescription = false;
-      for (const line of bodyLines) {
-        const trimmed = line.trim();
-        if (trimmed.startsWith('## ')) {
-          inDescription = trimmed.toLowerCase().includes('description');
-          continue;
-        }
-        if (inDescription && trimmed && !trimmed.startsWith('<!--')) {
-          descriptionLines.push(line);
-        }
-      }
-      description = descriptionLines.join('\n').trim();
-    }
+    // The body's Description section, read as upstream does (BacklogWriter.updateMilestone
+    // writes the same range). A frontmatter `description`, which upstream ignores, is a
+    // fallback for older files with no such section.
+    const body = bodyLines.join('\n');
+    const range = milestoneDescriptionRange(body);
+    const description = range
+      ? body.slice(range.start, range.end).trim()
+      : String(rawFrontmatter?.description || '').trim();
 
     if (!id || !name) return undefined;
     return {

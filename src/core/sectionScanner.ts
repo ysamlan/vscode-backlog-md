@@ -706,3 +706,21 @@ export function bodyStart(content: string): number {
   }
   return content.length;
 }
+
+/**
+ * A milestone's description, found as upstream v1.57.4's parseMilestone finds it
+ * (`extractSection(rawContent, "Description")`): the first `## Description` line (any letter
+ * case, trailing blanks allowed), up to the next line starting `## ` or the end of the body.
+ * Milestones have no section markers, and upstream ends the section at any `## ` line,
+ * one in a code fence too; this follows it. `start` is just after the heading line and `end`
+ * is the newline before the next heading (or the body's length). Expects LF line endings.
+ */
+export function milestoneDescriptionRange(
+  body: string
+): { start: number; end: number } | undefined {
+  const heading = /(?:^|\n)## Description[\t ]*(?=\n|$)/i.exec(body);
+  if (!heading) return undefined;
+  const start = heading.index + heading[0].length;
+  const next = body.indexOf('\n## ', start);
+  return { start, end: next === -1 ? body.length : next };
+}

@@ -1,9 +1,10 @@
 ---
 id: TASK-175
 title: Stop milestone description edits from deleting the rest of the milestone file
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-13T20:24:00Z'
+updated_date: '2026-12-14T01:20:00Z'
 labels:
   - writer
   - upstream
@@ -28,8 +29,36 @@ Research upstream first (AGENTS.md behavior alignment policy): check how v1.57.4
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Editing a milestone's description replaces only the text the parser shows for it; sections and text after it survive byte-for-byte
-- [ ] #2 A milestone with no Description section gets one added without losing its existing body
-- [ ] #3 The milestone parser and writer find the description with the shared section scanner, matching upstream v1.57.4's milestone format (markers if upstream writes them), with any divergence documented
-- [ ] #4 Regression tests cover a milestone with a section after Description and one without a Description heading; bun run test, lint and typecheck pass
+- [x] #1 Editing a milestone's description replaces only the text the parser shows for it; sections and text after it survive byte-for-byte
+- [x] #2 A milestone with no Description section gets one added without losing its existing body
+- [x] #3 The milestone parser and writer find the description with one shared finder in sectionScanner, matching upstream v1.57.4's milestone format and rule (no markers; upstream's extractSection regex), with any divergence documented
+- [x] #4 Regression tests cover a milestone with a section after Description and one without a Description heading; bun run test, lint and typecheck pass
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Upstream research (v1.57.4): milestones have no SECTION markers. `serializeMilestoneContent` writes `## Description` + text; `parseMilestone` reads `extractSection(rawContent, "Description")`, a regex: the first `## Description` line (case-insensitive, trailing blanks), then everything up to the next `\n## ` or EOF, trimmed, with no code-fence awareness. Upstream has no operation that edits a milestone description (only create, and rename rewriting a default `Milestone: <old title>` description).
+
+AC #3 reworded: the task scanner's `findSection`/`sectionText` model task sections (markers, CommonMark heading tracker), which is not how upstream reads milestones. Per the match-upstream guidance, a separate `milestoneDescriptionRange` in sectionScanner.ts ports upstream's regex instead, and both parser and writer use it.
+
+Found while researching: `BacklogWriter.updateMilestone` has no callers, so the UI cannot edit a milestone description today and the data loss was latent. Fixed anyway so TASK-171 (rename/remove milestones) can build on it. Upstream's rename also rewrites a default `Milestone: <old title>` description; the extension's renameMilestone does not. That belongs to TASK-171.
+
+Kept divergences: a frontmatter `description` (upstream ignores it) is read only when the body has no Description section. The writer refuses a description with a `## ` line, which would read back as a new section.
+
+Unit 1220 passed; lint and typecheck clean.
+<!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Milestone descriptions are now read and written with one rule, upstream v1.57.4's `extractSection(rawContent, "Description")`.
+
+- `sectionScanner.milestoneDescriptionRange` finds the text from the first `## Description` line (any letter case) to the next `## ` line or the end, as upstream's regex does: no markers, and no code-fence awareness.
+- The parser reads exactly that range, trimmed. It no longer merges every heading that contains "description" or drops `<!--` lines, and it reads CRLF files. A legacy frontmatter `description` is used only when the body has no Description section.
+- `updateMilestone` replaces only that range. Later sections and the rest of the body stay byte-for-byte, a body with no Description section gets one before its first `## ` heading (or at the end), an unchanged description writes nothing, and a description with a `## ` line is refused.
+- 18 tests in milestoneDescription.test.ts run on a real temporary backlog, including upstream's createMilestone output.
+- AGENTS.md documents the milestone rule.
+
+Note: `updateMilestone` has no callers yet, so the bug was latent. TASK-171 will wire up milestone editing, including upstream's rename rewrite of a default description.
+<!-- SECTION:FINAL_SUMMARY:END -->
