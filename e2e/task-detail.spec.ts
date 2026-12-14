@@ -439,6 +439,41 @@ test.describe('Task Detail', () => {
       await expect(page.locator('[data-testid="markdown-editor"]')).not.toBeVisible();
     });
 
+    test('marks the Escape save after an autosave as a revert to the original text', async ({
+      page,
+    }) => {
+      await page.locator('[data-testid="edit-description-btn"]').click();
+      const tinyMDE = page.locator('.TinyMDE');
+      await expect(tinyMDE).toBeVisible();
+      const original = await tinyMDE.innerText();
+      await tinyMDE.click();
+      await page.keyboard.press('ControlOrMeta+End');
+      await clearPostedMessages(page);
+      await page.keyboard.type(' More.');
+
+      // The autosave writes the append as an ordinary save
+      await expect
+        .poll(() => getLastPostedMessage(page), { timeout: 3000 })
+        .toMatchObject({ type: 'updateField', field: 'description' });
+      const autosave = await getLastPostedMessage(page);
+      expect(autosave).not.toHaveProperty('revert');
+      expect(String(autosave?.value)).toContain('More.');
+
+      await clearPostedMessages(page);
+      await page.keyboard.press('Escape');
+      const revert = await getLastPostedMessage(page);
+      expect(revert).toEqual({
+        type: 'updateField',
+        field: 'description',
+        value: expect.not.stringContaining('More.'),
+        revert: true,
+      });
+      expect(String(revert?.value).trim()).toBe(original.trim());
+      // Restoring the editor's content queues no plain save after the revert
+      await page.waitForTimeout(1200);
+      expect(await getPostedMessages(page)).toHaveLength(1);
+    });
+
     test('exits edit mode when clicking outside the editor', async ({ page }) => {
       await page.locator('[data-testid="edit-description-btn"]').click();
       await expect(page.locator('[data-testid="markdown-editor"]')).toBeVisible();

@@ -511,6 +511,7 @@ export class TaskDetailProvider {
     itemChecked?: boolean;
     field?: string;
     value?: string | string[];
+    revert?: boolean;
     label?: string;
     relativePath?: string;
     fragment?: string | null;
@@ -617,12 +618,14 @@ export class TaskDetailProvider {
               updates[message.field] = message.value;
             }
             const oldStatus = task.status;
-            await this.writer.updateTask(
-              TaskDetailProvider.currentTaskId,
-              updates,
-              this.parser,
-              TaskDetailProvider.currentFileHash
-            );
+            const taskId = TaskDetailProvider.currentTaskId;
+            const hash = TaskDetailProvider.currentFileHash;
+            // Escape in a text editor sends the text its session started from
+            if (message.revert === true) {
+              await this.writer.updateTask(taskId, updates, this.parser, hash, { revert: true });
+            } else {
+              await this.writer.updateTask(taskId, updates, this.parser, hash);
+            }
             // Run status change callback if status was updated
             if (message.field === 'status' && this.parser) {
               const config = await this.parser.getConfig();
@@ -649,7 +652,7 @@ export class TaskDetailProvider {
             );
           } catch (error) {
             if (error instanceof FileConflictError) {
-              await this.handleConflict(message.field, message.value);
+              await this.handleConflict(message.field, message.value, message.revert === true);
             } else {
               vscode.window.showErrorMessage(`Failed to update task: ${error}`);
               // The checklist editor drew the refused edit (and remembers a rename for its next
@@ -1015,7 +1018,7 @@ export class TaskDetailProvider {
   /**
    * Handle file conflict when saving changes
    */
-  private async handleConflict(field: string, value: unknown): Promise<void> {
+  private async handleConflict(field: string, value: unknown, revert = false): Promise<void> {
     const choice = await vscode.window.showWarningMessage(
       'This file has been modified externally since you opened it.',
       { modal: true },
@@ -1038,7 +1041,7 @@ export class TaskDetailProvider {
         try {
           const updates: Record<string, unknown> = {};
           updates[field] = value;
-          await this.writer.updateTask(taskId, updates, this.parser);
+          await this.writer.updateTask(taskId, updates, this.parser, undefined, { revert });
           if (task?.filePath && fs.existsSync(task.filePath)) {
             const newContent = fs.readFileSync(task.filePath, 'utf-8');
             TaskDetailProvider.currentFileHash = computeContentHash(newContent);

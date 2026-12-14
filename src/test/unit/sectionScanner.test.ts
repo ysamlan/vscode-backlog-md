@@ -832,6 +832,40 @@ describe('the parser and writer read the same sections', () => {
     expect(task?.finalSummary).toBe('Done.');
   });
 
+  it('lets Escape revert an autosaved append to an unmarked section holding a ## heading', async () => {
+    // The editor autosaves while typing; Escape then sends back the text it started from
+    const legacy =
+      '\n## Description\n\nIntro.\n\n## Background\n\nHistory.\n\n## Final Summary\n\nDone.\n';
+    const filePath = writeFile('tasks/task-9 - Sections.md', `${FRONTMATTER}${legacy}`);
+    const original = (await parser.getTask('TASK-9'))?.description ?? '';
+    await writer.updateTask('TASK-9', { description: `${original}\n\nMore.` }, parser);
+
+    // A plain save of the shorter text drops text after the heading: refused
+    await expect(writer.updateTask('TASK-9', { description: original }, parser)).rejects.toThrow(
+      'Cannot replace Description without section markers'
+    );
+    await writer.updateTask('TASK-9', { description: original }, parser, undefined, {
+      revert: true,
+    });
+
+    expect(body(fs.readFileSync(filePath, 'utf-8'))).toBe(legacy);
+    const task = await parser.getTask('TASK-9');
+    expect(task?.description).toBe(original);
+    expect(task?.finalSummary).toBe('Done.');
+  });
+
+  it('refuses a revert that is not the start of the unmarked section it replaces', async () => {
+    const legacy =
+      '\n## Implementation Plan\n\nSteps.\n\n## Background\n\nHistory.\n\n## Final Summary\n\nDone.\n';
+    const filePath = writeFile('tasks/task-9 - Sections.md', `${FRONTMATTER}${legacy}`);
+    for (const implementationPlan of ['Other.', 'Steps.\n\n## Background\n\nChanged.']) {
+      await expect(
+        writer.updateTask('TASK-9', { implementationPlan }, parser, undefined, { revert: true })
+      ).rejects.toThrow('Cannot replace Implementation Plan without section markers');
+    }
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(`${FRONTMATTER}${legacy}`);
+  });
+
   it('marks an empty section before adding one after it, so the new one is not taken in', async () => {
     const filePath = writeFile('tasks/task-9 - Sections.md', `${FRONTMATTER}\n## Description\n`);
     await writer.updateTask('TASK-9', { implementationNotes: 'Notes.' }, parser);

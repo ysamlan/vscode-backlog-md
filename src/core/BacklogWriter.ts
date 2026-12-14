@@ -268,6 +268,12 @@ export interface CreateTaskOptions {
   assignee?: string[];
 }
 
+/** Options for updateTask. */
+export interface TaskUpdateOptions {
+  /** The text sections sent are the text an editing session started from (Escape). */
+  revert?: boolean;
+}
+
 /**
  * gray-matter 4.0.3 bundles js-yaml 3. Upstream v1.57.4 patches gray-matter to use js-yaml 4
  * (patches/gray-matter@4.0.3.patch, overrides js-yaml 4.3.2), whose dump quotes fewer strings
@@ -887,15 +893,19 @@ export class BacklogWriter {
    * @param expectedHash - Optional hash of the file content when it was loaded.
    *                       If provided, the update will fail with FileConflictError
    *                       if the file has been modified externally.
+   * @param options - `revert`: the text sections in `updates` are the text an editing session
+   *                  started from (Escape after autosaves), so an unmarked section holding a
+   *                  real `##` heading may go back to it when its current text starts with it.
    */
   async updateTask(
     taskId: string,
     updates: Partial<Task>,
     parser: BacklogParser,
-    expectedHash?: string
+    expectedHash?: string,
+    options: TaskUpdateOptions = {}
   ): Promise<void> {
     const task = await this.getEditableTask(taskId, parser);
-    await this.writeTaskUpdates(task, updates, parser, expectedHash);
+    await this.writeTaskUpdates(task, updates, parser, expectedHash, options);
   }
 
   /**
@@ -906,7 +916,8 @@ export class BacklogWriter {
     task: Task,
     updates: Partial<Task>,
     parser: BacklogParser,
-    expectedHash?: string
+    expectedHash?: string,
+    { revert = false }: TaskUpdateOptions = {}
   ): Promise<void> {
     const { rawContent, frontmatter, body, hasCRLF } = this.readFrontmatterForRewrite(task);
 
@@ -977,7 +988,7 @@ export class BacklogWriter {
     if (updates.description !== undefined) {
       const description = normalizeToLF(updates.description);
       if (sectionContent(description) !== this.sectionText(body, 'description')) {
-        updatedBody = this.updateDescriptionInBody(updatedBody, description);
+        updatedBody = this.updateDescriptionInBody(updatedBody, description, revert);
       }
     }
     for (const listType of ['acceptanceCriteria', 'definitionOfDone'] as const) {
@@ -998,7 +1009,7 @@ export class BacklogWriter {
       if (updates[sectionKey] === undefined) continue;
       const content = normalizeToLF(updates[sectionKey]);
       if (sectionContent(content) === this.sectionText(body, sectionKey)) continue;
-      updatedBody = this.updateStructuredSectionInBody(updatedBody, sectionKey, content);
+      updatedBody = this.updateStructuredSectionInBody(updatedBody, sectionKey, content, revert);
     }
 
     if (updatedBody !== body) this.checkSectionsReadBack(body, updatedBody, updates);
@@ -1512,13 +1523,15 @@ export class BacklogWriter {
    * Put new text in the section the parser reads for `key` (the same scan finds it): between
    * its markers when it has them; in place of a legacy section's text, adding markers (after
    * `legacyGap`); or, with no such section, a new one made by `create` from the marked text.
+   * `revert`: the text is what an editing session started from (see updateTask).
    */
   private static replaceSectionText(
     body: string,
     key: SectionKey,
     text: string,
     legacyGap: string,
-    create: (markedText: string) => string
+    create: (markedText: string) => string,
+    revert = false
   ): string {
     const { begin, end } = sectionMarkers(key);
     // As upstream's assertUnambiguousChecklistSentinels: with stray checklist markers anywhere
@@ -1559,13 +1572,16 @@ export class BacklogWriter {
       const heading = TEXT_KEYS.has(key) ? legacySectionHeading(old) : undefined;
       if (heading !== undefined) {
         const title = sectionHeading(key);
-        if (!keepsLegacyText(text, old)) {
+        // Every autosave of the session kept the text it started from (else it was refused),
+        // so a revert to that text only drops what the session added after it. Upstream's
+        // editor writes on Save only, so it has no such revert
+        if (!keepsLegacyText(text, old) && !(revert && keepsLegacyText(old, text))) {
           throw new Error(
             `Cannot replace ${title} without section markers: "${heading}" may be a separate section. ` +
               `Ask the user to put ${begin} after "## ${title}" and ${end} after the intended body in the Markdown file, then retry.`
           );
         }
-        // The new text keeps the old: it stays unmarked
+        // The new text keeps the old (or is the session's start): it stays unmarked
         return `${body.slice(0, section.headingEnd)}${legacyGap}${text}${rest}`;
       }
       return `${body.slice(0, section.headingEnd)}${legacyGap}${begin}\n${text}\n${end}${rest}`;
@@ -1574,13 +1590,14 @@ export class BacklogWriter {
   }
 
   /** Update description content in the markdown body; a new section goes first. */
-  private updateDescriptionInBody(body: string, newDescription: string): string {
+  private updateDescriptionInBody(body: string, newDescription: string, revert: boolean): string {
     return BacklogWriter.replaceSectionText(
       body,
       'description',
       newDescription,
       '\n\n',
-      (marked) => `\n## Description\n\n${marked}\n${body}`
+      (marked) => `\n## Description\n\n${marked}\n${body}`,
+      revert
     );
   }
 
@@ -1700,11 +1717,18 @@ export class BacklogWriter {
   private updateStructuredSectionInBody(
     body: string,
     sectionKey: 'implementationPlan' | 'implementationNotes' | 'finalSummary',
-    newContent: string
+    newContent: string,
+    revert: boolean
   ): string {
     const config = BacklogWriter.STRUCTURED_SECTIONS[sectionKey];
-    return BacklogWriter.replaceSectionText(body, sectionKey, newContent, '\n\n', (marked) =>
-      BacklogWriter.insertSection(body, config.placement, `## ${config.title}\n\n${marked}`)
+    return BacklogWriter.replaceSectionText(
+      body,
+      sectionKey,
+      newContent,
+      '\n\n',
+      (marked) =>
+        BacklogWriter.insertSection(body, config.placement, `## ${config.title}\n\n${marked}`),
+      revert
     );
   }
 

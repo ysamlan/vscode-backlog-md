@@ -4,7 +4,8 @@
   interface Props {
     content: string;
     placeholder?: string;
-    onUpdate: (value: string) => void;
+    /** `revert`: the value is the content editing started from (Escape). */
+    onUpdate: (value: string, revert?: boolean) => void;
     onExit: () => void;
     isReadOnly?: boolean;
     showToolbar?: boolean;
@@ -151,16 +152,18 @@
 
   function handleKeydown(e: KeyboardEvent) {
     if (e.key === 'Escape') {
+      // Revert content first: setContent fires a change, which would queue a save
+      if (editor) {
+        editor.setContent(originalContent);
+      }
       if (debounceTimeout) {
         clearTimeout(debounceTimeout);
         debounceTimeout = null;
       }
       hasPendingChanges = false;
-      // Revert content
-      if (editor) {
-        editor.setContent(originalContent);
-      }
-      onUpdate(originalContent);
+      // Marked as a revert: autosaves may have written edits the writer would not let a plain
+      // save take back
+      onUpdate(originalContent, true);
       onExit();
     }
   }

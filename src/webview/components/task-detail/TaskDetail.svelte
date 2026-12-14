@@ -109,8 +109,13 @@
     vscode.postMessage({ type: 'createMilestone' });
   }
 
-  function handleUpdateDescription(description: string) {
-    vscode.postMessage({ type: 'updateField', field: 'description', value: description });
+  /** Save a text section; an Escape revert says so, so the writer can take autosaves back. */
+  function updateTextField(field: string, value: string, revert?: boolean) {
+    vscode.postMessage({ type: 'updateField', field, value, ...(revert ? { revert } : {}) });
+  }
+
+  function handleUpdateDescription(description: string, revert?: boolean) {
+    updateTextField('description', description, revert);
   }
 
   function handleToggleChecklist(
@@ -130,16 +135,16 @@
     vscode.postMessage({ type: 'updateField', field: 'definitionOfDone', value: text });
   }
 
-  function handleUpdatePlan(value: string) {
-    vscode.postMessage({ type: 'updateField', field: 'implementationPlan', value });
+  function handleUpdatePlan(value: string, revert?: boolean) {
+    updateTextField('implementationPlan', value, revert);
   }
 
-  function handleUpdateImplementationNotes(value: string) {
-    vscode.postMessage({ type: 'updateField', field: 'implementationNotes', value });
+  function handleUpdateImplementationNotes(value: string, revert?: boolean) {
+    updateTextField('implementationNotes', value, revert);
   }
 
-  function handleUpdateFinalSummary(value: string) {
-    vscode.postMessage({ type: 'updateField', field: 'finalSummary', value });
+  function handleUpdateFinalSummary(value: string, revert?: boolean) {
+    updateTextField('finalSummary', value, revert);
   }
 
   function handleOpenTask(taskId: string) {

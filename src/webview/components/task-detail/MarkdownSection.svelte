@@ -10,7 +10,7 @@
     content: string;
     contentHtml: string;
     emptyLabel?: string;
-    onUpdate: (value: string) => void;
+    onUpdate: (value: string, revert?: boolean) => void;
     isReadOnly?: boolean;
   }
 
@@ -40,9 +40,9 @@
     }
   });
 
-  function guardedUpdate(value: string) {
+  function guardedUpdate(value: string, revert?: boolean) {
     if (!suppressUpdate) {
-      onUpdate(value);
+      onUpdate(value, revert);
     }
   }
 

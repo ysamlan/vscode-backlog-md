@@ -1428,6 +1428,51 @@ describe('TaskDetailProvider', () => {
       );
     });
 
+    it('passes an Escape revert of a text section on to the writer', async () => {
+      const currentTask = {
+        id: 'TASK-1',
+        title: 'Current Task',
+        status: 'In Progress',
+        labels: [],
+        assignee: [],
+        dependencies: [],
+        acceptanceCriteria: [],
+        definitionOfDone: [],
+        filePath: '/test/backlog/tasks/task-1.md',
+        folder: 'tasks',
+      };
+      (mockParser.getTask as Mock).mockResolvedValue(currentTask);
+      (mockParser.getTasks as Mock).mockResolvedValue([currentTask]);
+
+      const provider = new TaskDetailProvider(extensionUri, mockParser);
+      await provider.openTask('TASK-1');
+      const messageHandler = (mockWebview.onDidReceiveMessage as Mock).mock.calls[0][0];
+
+      mockWriter.updateTask.mockClear();
+      await messageHandler({
+        type: 'updateField',
+        field: 'description',
+        value: 'Old',
+        revert: true,
+      });
+      expect(mockWriter.updateTask).toHaveBeenCalledWith(
+        'TASK-1',
+        { description: 'Old' },
+        mockParser,
+        expect.any(String),
+        { revert: true }
+      );
+
+      mockWriter.updateTask.mockClear();
+      await messageHandler({ type: 'updateField', field: 'description', value: 'New' });
+      expect(mockWriter.updateTask).toHaveBeenCalledWith(
+        'TASK-1',
+        { description: 'New' },
+        mockParser,
+        expect.any(String)
+      );
+    });
+
     it('shows the task as saved again after a refused checklist save', async () => {
       // The checklist editor drew the edit (and remembers a rename for its next toggle) before
       // the save; when the writer refuses, the file is unchanged, so the panel shows it again
