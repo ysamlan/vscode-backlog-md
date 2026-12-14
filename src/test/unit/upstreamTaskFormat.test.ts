@@ -840,13 +840,13 @@ describe('local Codex review follow-ups, round 7', () => {
   const header =
     "---\nid: TASK-1\ntitle: Sections\nstatus: To Do\ncreated_date: '2026-01-15T09:00:00Z'\nupdated_date: '2026-01-16T09:00:00Z'\n---\n";
 
-  it('deletes the last item of an indented legacy checklist', async () => {
-    const filePath = writeFile(
-      'tasks/task-1 - Sections.md',
-      `${header}\n## Acceptance Criteria\n<!-- AC:BEGIN -->\n  - [ ] #1 First\n<!-- AC:END -->\n`
-    );
+  it('keeps an indented checkbox line, which is text, when the list is saved empty', async () => {
+    // Upstream's parser reads no item there (TASK-181); its composer would drop the line
+    const content = `${header}\n## Acceptance Criteria\n<!-- AC:BEGIN -->\n  - [ ] #1 First\n<!-- AC:END -->\n`;
+    const filePath = writeFile('tasks/task-1 - Sections.md', content);
+    expect((await parser.getTask('TASK-1'))?.acceptanceCriteria).toEqual([]);
     await writer.updateTask('TASK-1', { acceptanceCriteria: '' } as never, parser);
-    expect(fs.readFileSync(filePath, 'utf-8')).not.toContain('First');
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(content);
   });
 
   it('leaves the file alone when a section is saved with its text, blank lines around it or not', async () => {

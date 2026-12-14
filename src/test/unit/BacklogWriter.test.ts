@@ -1099,7 +1099,7 @@ status: To Do
       expect(writtenContent).toContain('- [x] Second without a number');
     });
 
-    it('toggles an indented item the parser shows (TASK-176)', async () => {
+    it('does not count an indented line as an item, as upstream does not', async () => {
       const content = `---
 id: TASK-1
 title: Test
@@ -1108,7 +1108,7 @@ status: To Do
 
 ## Acceptance Criteria
 
-  - [X] #1 Indented and checked
+  - [ ] #1 Indented
 - [ ] #2 Plain
 `;
       vi.mocked(fs.readFileSync).mockReturnValue(content);
@@ -1117,8 +1117,158 @@ status: To Do
       await writer.toggleChecklistItem('TASK-1', 'acceptanceCriteria', 1, mockParser);
 
       const writtenContent = vi.mocked(fs.writeFileSync).mock.calls[0][1] as string;
-      expect(writtenContent).toContain('\n  - [ ] #1 Indented and checked\n');
-      expect(writtenContent).toContain('- [ ] #2 Plain');
+      expect(writtenContent).toContain('\n  - [ ] #1 Indented\n');
+      expect(writtenContent).toContain('- [x] #2 Plain');
+    });
+
+    it('refuses a toggle when the checklist has a row with an invalid check mark', async () => {
+      // Upstream's assertValidChecklistMarks: `- [X]` is not an item, and an edit is refused
+      // rather than leave it looking checked
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [X] #1 Uppercase
+- [ ] #2 Plain
+<!-- DOD:END -->
+`;
+      vi.mocked(fs.readFileSync).mockReturnValue(content);
+      mockReaddirSync(['task-1.md']);
+
+      await expect(
+        writer.toggleChecklistItem('TASK-1', 'definitionOfDone', 1, mockParser)
+      ).rejects.toThrow(
+        'Invalid Definition of Done checkbox mark in row "- [X] #1 Uppercase". Use [ ] or [x].'
+      );
+      expect(fs.writeFileSync).not.toHaveBeenCalled();
+    });
+
+    it('toggles past an invalid mark inside a code fence or another family block', async () => {
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+\`\`\`
+- [X] In a fence
+\`\`\`
+<!-- SECTION:NOTES:BEGIN -->
+- [X] In a notes block
+<!-- SECTION:NOTES:END -->
+- [ ] #1 Plain
+<!-- AC:END -->
+`;
+      vi.mocked(fs.readFileSync).mockReturnValue(content);
+      mockReaddirSync(['task-1.md']);
+
+      await writer.toggleChecklistItem('TASK-1', 'acceptanceCriteria', 1, mockParser);
+
+      const writtenContent = vi.mocked(fs.writeFileSync).mock.calls[0][1] as string;
+      expect(writtenContent).toContain('- [x] #1 Plain');
+    });
+
+    it("checks marks with upstream's fence rules: a fence outlasts its list item", async () => {
+      // Upstream's assertValidChecklistMarks closes a fence only on its closer: the unindented
+      // line ends no fence, so the `- [X]` row after the closer is checked and refused
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Valid
+  ~~~md
+example
+  ~~~
+- [X] #2 Invalid
+<!-- AC:END -->
+`;
+      vi.mocked(fs.readFileSync).mockReturnValue(content);
+      mockReaddirSync(['task-1.md']);
+
+      await expect(
+        writer.toggleChecklistItem('TASK-1', 'acceptanceCriteria', 1, mockParser)
+      ).rejects.toThrow('Invalid Acceptance Criteria checkbox mark in row "- [X] #2 Invalid"');
+    });
+
+    it('skips an invalid mark inside a fence that outlasts its list item, as upstream does', async () => {
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Valid
+  ~~~md
+example
+- [X] Example row
+  ~~~
+<!-- AC:END -->
+`;
+      vi.mocked(fs.readFileSync).mockReturnValue(content);
+      mockReaddirSync(['task-1.md']);
+
+      await writer.toggleChecklistItem('TASK-1', 'acceptanceCriteria', 1, mockParser);
+
+      const writtenContent = vi.mocked(fs.writeFileSync).mock.calls[0][1] as string;
+      expect(writtenContent).toContain('- [x] #1 Valid');
+    });
+
+    it('does not check a row past the end of a list that ends the body trimmed', async () => {
+      // Upstream trims the body first: `- [X]` with only spaces after it is no row there
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Acceptance Criteria
+
+- [ ] #1 Valid
+- [X]  
+`;
+      vi.mocked(fs.readFileSync).mockReturnValue(content);
+      mockReaddirSync(['task-1.md']);
+
+      await writer.toggleChecklistItem('TASK-1', 'acceptanceCriteria', 1, mockParser);
+
+      const writtenContent = vi.mocked(fs.writeFileSync).mock.calls[0][1] as string;
+      expect(writtenContent).toContain('- [x] #1 Valid');
+    });
+
+    it('closes a <pre> block only on </pre> when checking marks, as upstream does', async () => {
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Valid
+<pre>
+<script>example</script>
+</pre>
+- [X] #2 Invalid
+<!-- AC:END -->
+`;
+      vi.mocked(fs.readFileSync).mockReturnValue(content);
+      mockReaddirSync(['task-1.md']);
+
+      await expect(
+        writer.toggleChecklistItem('TASK-1', 'acceptanceCriteria', 1, mockParser)
+      ).rejects.toThrow('Invalid Acceptance Criteria checkbox mark in row "- [X] #2 Invalid"');
     });
 
     it('does not count items in another family block of the section', async () => {
@@ -2884,6 +3034,267 @@ status: To Do
 
       const written = vi.mocked(fs.writeFileSync).mock.calls.at(-1)?.[1] as string | undefined;
       expect(written ?? content).toContain('- [x] #1 Second');
+    });
+
+    it('refuses a checklist save when the list has a row with an invalid check mark', async () => {
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [X] #1 Uppercase
+- [ ] #2 Plain
+<!-- AC:END -->
+`;
+      vi.mocked(fs.readFileSync).mockReturnValue(content);
+      mockReaddirSync(['task-1.md']);
+
+      await expect(
+        writer.updateTask('TASK-1', { acceptanceCriteria: '- [x] #1 Plain' } as never, mockParser)
+      ).rejects.toThrow(
+        'Invalid Acceptance Criteria checkbox mark in row "- [X] #1 Uppercase". Use [ ] or [x].'
+      );
+      expect(fs.writeFileSync).not.toHaveBeenCalled();
+    });
+
+    it('saves an unmarked numbered list as upstream does: marked, its #N kept in the text', async () => {
+      // Upstream's legacy pattern keeps `#1 ` in the text; its save writes `#1 #1 Foo` in
+      // markers, which reads back as the text shown. An indented line is text and stays
+      // (upstream's composeChecklistBody would drop it)
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Acceptance Criteria
+
+- [ ] #1 Foo
+  - [ ] indented note
+- [ ] #2 Bar
+`;
+      vi.mocked(fs.readFileSync).mockReturnValue(content);
+      mockReaddirSync(['task-1.md']);
+
+      await writer.updateTask(
+        'TASK-1',
+        { acceptanceCriteria: '- [x] #1 #1 Foo\n- [ ] #2 #2 Bar' } as never,
+        mockParser
+      );
+
+      const written = vi.mocked(fs.writeFileSync).mock.calls[0][1] as string;
+      expect(written).toContain(
+        '<!-- AC:BEGIN -->\n- [x] #1 #1 Foo\n  - [ ] indented note\n- [ ] #2 #2 Bar\n<!-- AC:END -->'
+      );
+    });
+
+    it("keeps an item's trailing spaces when a section is added after its list", async () => {
+      // Item text is untrimmed, as upstream reads it: trimming the list's last line would
+      // change the item, and the read-back check would refuse the save
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Acceptance Criteria
+
+- [ ] A  
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Done.
+<!-- SECTION:FINAL_SUMMARY:END -->
+`;
+      vi.mocked(fs.readFileSync).mockReturnValue(content);
+      mockReaddirSync(['task-1.md']);
+
+      await writer.updateTask('TASK-1', { implementationNotes: 'Notes.' }, mockParser);
+
+      const written = vi.mocked(fs.writeFileSync).mock.calls[0][1] as string;
+      expect(written).toContain('\n- [ ] A  \n\n## Implementation Notes\n');
+    });
+
+    it('adds a section after a list that ends the body, which upstream reads trimmed', async () => {
+      // Upstream trims the body before reading it, so the last item reads as `A`
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Acceptance Criteria
+
+- [ ] A  
+`;
+      vi.mocked(fs.readFileSync).mockReturnValue(content);
+      mockReaddirSync(['task-1.md']);
+
+      await writer.updateTask('TASK-1', { implementationPlan: 'Plan.' }, mockParser);
+
+      const written = vi.mocked(fs.writeFileSync).mock.calls[0][1] as string;
+      expect(written).toContain('\n- [ ] A\n\n## Implementation Plan\n');
+    });
+
+    it('refuses an item the editor sends that would not read back as one', async () => {
+      // A pasted U+2028 makes the line text (items are whole LF lines): saving it would drop
+      // the item from the list shown, so the save is refused and the prose stays
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+Some prose.
+
+- [ ] #1 Foo
+- [ ] #2 Bar
+<!-- AC:END -->
+`;
+      vi.mocked(fs.readFileSync).mockReturnValue(content);
+      mockReaddirSync(['task-1.md']);
+
+      for (const sent of [
+        '- [ ] #1 New\u2028\n- [ ] #2 Bar',
+        '- [ ] #1 Foo\n- [ ] #2 Bar\n- [ ] #3 C\u2029',
+      ]) {
+        await expect(
+          writer.updateTask('TASK-1', { acceptanceCriteria: sent } as never, mockParser)
+        ).rejects.toThrow('would not read back as an item');
+      }
+      expect(fs.writeFileSync).not.toHaveBeenCalled();
+    });
+
+    it('keeps a line holding a Unicode line separator when the list is saved', async () => {
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 First\u2028- [ ] #2 Second
+- [ ] #3 Third
+<!-- AC:END -->
+`;
+      vi.mocked(fs.readFileSync).mockReturnValue(content);
+      mockReaddirSync(['task-1.md']);
+
+      await writer.updateTask(
+        'TASK-1',
+        { acceptanceCriteria: '- [ ] #1 Third\n- [ ] #2 New' } as never,
+        mockParser
+      );
+
+      const written = vi.mocked(fs.writeFileSync).mock.calls[0][1] as string;
+      expect(written).toContain(
+        '- [ ] #1 First\u2028- [ ] #2 Second\n- [ ] #1 Third\n- [ ] #2 New\n<!-- AC:END -->'
+      );
+    });
+
+    it('adds a missing checklist after a list that ends the body, which upstream reads trimmed', async () => {
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Acceptance Criteria
+
+- [ ] A  
+`;
+      vi.mocked(fs.readFileSync).mockReturnValue(content);
+      mockReaddirSync(['task-1.md']);
+
+      await writer.updateTask('TASK-1', { definitionOfDone: '- [ ] #1 Done' } as never, mockParser);
+
+      const written = vi.mocked(fs.writeFileSync).mock.calls[0][1] as string;
+      expect(written).toContain('\n- [ ] A\n\n## Definition of Done\n');
+    });
+
+    it("keeps an item's spaces when a repeated empty heading after its list is dropped", async () => {
+      // The list does not end the body (the heading does), so the spaces are item text
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Description
+
+Text
+
+## Acceptance Criteria
+
+- [ ] Foo  
+
+## Description
+`;
+      vi.mocked(fs.readFileSync).mockReturnValue(content);
+      mockReaddirSync(['task-1.md']);
+
+      await writer.updateTask('TASK-1', { definitionOfDone: '- [ ] #1 Done' } as never, mockParser);
+
+      const written = vi.mocked(fs.writeFileSync).mock.calls[0][1] as string;
+      expect(written).toContain('\n- [ ] Foo  \n\n## Definition of Done\n');
+    });
+
+    it("keeps an item's spaces when a section is added after a list and a repeated empty heading", async () => {
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Description
+
+Text
+
+## Acceptance Criteria
+
+- [ ] Foo  
+
+## Description
+`;
+      vi.mocked(fs.readFileSync).mockReturnValue(content);
+      mockReaddirSync(['task-1.md']);
+
+      await writer.updateTask('TASK-1', { implementationPlan: 'Plan.' }, mockParser);
+
+      const written = vi.mocked(fs.writeFileSync).mock.calls[0][1] as string;
+      expect(written).toContain('\n- [ ] Foo  \n\n## Implementation Plan\n');
+    });
+
+    it('leaves an unmarked numbered list alone when the editor sends back the items shown', async () => {
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Acceptance Criteria
+
+- [ ] #1 Foo
+`;
+      vi.mocked(fs.readFileSync).mockReturnValue(content);
+      mockReaddirSync(['task-1.md']);
+
+      await writer.updateTask(
+        'TASK-1',
+        { acceptanceCriteria: '- [ ] #1 #1 Foo' } as never,
+        mockParser
+      );
+
+      const written = vi.mocked(fs.writeFileSync).mock.calls.at(-1)?.[1] as string | undefined;
+      expect(written ?? content).toContain('\n- [ ] #1 Foo\n');
+      expect(written ?? content).not.toContain('AC:BEGIN');
     });
 
     it('should update acceptance criteria content between markers', async () => {
