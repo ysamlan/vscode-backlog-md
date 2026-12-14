@@ -24,6 +24,9 @@ import {
   CHECKLIST_KEYS,
   findSection,
   foreignBlockRanges,
+  milestoneDescription,
+  milestoneDescriptionRange,
+  milestoneHeadingLine,
   scanSections,
   sectionContent,
   sectionBodyRange,
@@ -296,6 +299,35 @@ interface FrontmatterData {
 }
 
 /**
+ * A milestone body with its description replaced: only the range the parser reads
+ * (`milestoneDescriptionRange`, upstream's rule), so the text around it stays byte-for-byte.
+ * With no Description section, one is appended (a `## ` line earlier in the body may be in a
+ * code example). Returns the body unchanged when the description already reads as
+ * `description`.
+ */
+function withMilestoneDescription(body: string, description: string): string {
+  const text = normalizeToLF(description)
+    .replace(/^(?:[\t ]*\n)+/, '')
+    .trimEnd();
+  const range = milestoneDescriptionRange(body);
+  if (range && milestoneDescription(body) === text.trim()) {
+    return body;
+  }
+  if (milestoneHeadingLine(text) !== -1) {
+    throw new Error(
+      'A milestone description cannot contain a line starting with "## ": it would read back as a new section'
+    );
+  }
+  const content = text ? `\n${text}\n` : '';
+  if (range) {
+    return `${body.slice(0, range.start)}\n${content}${body.slice(range.end)}`;
+  }
+  // Keep the body's bytes: add only the line breaks needed for a blank line before the heading
+  const gap = !body || body.endsWith('\n\n') ? '' : body.endsWith('\n') ? '\n' : '\n\n';
+  return `${body || '\n'}${gap}## Description\n${content}`;
+}
+
+/**
  * Writes changes back to Backlog.md task files
  */
 export class BacklogWriter {
@@ -501,18 +533,12 @@ export class BacklogWriter {
       frontmatter.title = updates.title.trim();
     }
 
-    let updatedBody = body;
-    if (updates.description !== undefined) {
-      // Replace description section content
-      const descRegex = /^## Description\n\n[\s\S]*$/m;
-      if (descRegex.test(updatedBody)) {
-        updatedBody = updatedBody.replace(
-          /^(## Description\n\n)[\s\S]*$/m,
-          `$1${updates.description}\n`
-        );
-      } else {
-        updatedBody = `\n## Description\n\n${updates.description}\n`;
-      }
+    const updatedBody =
+      updates.description === undefined
+        ? body
+        : withMilestoneDescription(body, updates.description);
+    if (!updates.title && updatedBody === body) {
+      return;
     }
 
     const updatedContent = restoreLineEndings(

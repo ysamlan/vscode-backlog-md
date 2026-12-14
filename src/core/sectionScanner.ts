@@ -706,3 +706,41 @@ export function bodyStart(content: string): number {
   }
   return content.length;
 }
+
+/**
+ * Where the first line starting `## ` at or after `from` begins, or -1. Upstream ends a
+ * milestone's Description section at any such line, one in a code fence too (its
+ * `extractSection` regex stops at `\n## `), so a description holding one would read back
+ * shorter. Expects LF line endings.
+ */
+export function milestoneHeadingLine(body: string, from = 0): number {
+  if (from === 0 && body.startsWith('## ')) return 0;
+  const at = body.indexOf('\n## ', from);
+  return at === -1 ? -1 : at + 1;
+}
+
+/**
+ * A milestone's description, found as upstream v1.57.4's parseMilestone finds it: in the
+ * trimmed body (`parseMarkdown` trims it), `extractSection(rawContent, "Description")` takes
+ * the first `## Description` line (any letter case, trailing blanks allowed) up to the next
+ * `milestoneHeadingLine` or the end. Milestones have no section markers. Offsets are into
+ * `body`: `start` is just after the heading line and `end` is the newline before the next
+ * heading (or the body's length). Expects LF line endings.
+ */
+export function milestoneDescriptionRange(
+  body: string
+): { start: number; end: number } | undefined {
+  const lead = body.length - body.trimStart().length;
+  const trimmed = body.slice(lead, body.trimEnd().length);
+  const heading = /(?:^|\n)## Description[\t ]*(?=\n|$)/i.exec(trimmed);
+  if (!heading) return undefined;
+  const start = heading.index + heading[0].length;
+  const next = milestoneHeadingLine(trimmed, start);
+  return { start: lead + start, end: next === -1 ? body.length : lead + next - 1 };
+}
+
+/** A milestone's description as the parser shows it: its range, trimmed (undefined with none). */
+export function milestoneDescription(body: string): string | undefined {
+  const range = milestoneDescriptionRange(body);
+  return range && body.slice(range.start, range.end).trim();
+}
