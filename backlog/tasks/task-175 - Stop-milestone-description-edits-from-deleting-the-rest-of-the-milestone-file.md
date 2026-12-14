@@ -4,7 +4,7 @@ title: Stop milestone description edits from deleting the rest of the milestone 
 status: Done
 assignee: []
 created_date: '2026-12-13T20:24:00Z'
-updated_date: '2026-12-14T01:41:00Z'
+updated_date: '2026-12-14T01:43:00Z'
 labels:
   - writer
   - upstream
@@ -60,11 +60,12 @@ Local Codex review pass 2: (P3) fixed: the closing heading is now found in the t
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
 Milestone descriptions are now read and written with one rule, upstream v1.57.4's `extractSection(rawContent, "Description")` on the trimmed body.
 
-- `sectionScanner.milestoneDescriptionRange` finds the text from the first `## Description` line (any letter case) to the next `## ` line or the end, as upstream's regex does: no markers, and no code-fence awareness. `milestoneHeadingLine` and `milestoneDescription` share the break rule and the trimmed read with the writer.
+- `sectionScanner.milestoneDescriptionRange` finds the text from the first `## Description` line (any letter case) to the next `## ` line or the end of the trimmed body, as upstream's regex does: no markers, and no code-fence awareness. `milestoneHeadingLine` and `milestoneDescription` share the break rule and the trimmed read with the writer.
 - The parser reads exactly that range. It no longer merges every heading that contains "description" or drops `<!--` lines, and it reads CRLF files. A legacy frontmatter `description` is used only when the body has no Description section.
 - `updateMilestone` replaces only that range, so the rest of the body stays byte-for-byte. A body with no Description section gets one appended, an unchanged description writes nothing, and a new description with a `## ` line is refused.
-- 22 tests in milestoneDescription.test.ts run on a real temporary backlog, including upstream's createMilestone output.
+- 24 tests in milestoneDescription.test.ts run on a real temporary backlog, including upstream's createMilestone output.
 - AGENTS.md documents the milestone rule.
+- Reviews: /simplify, the /security-review skill (no findings) and three local Codex passes (the last clean).
 
 Note: `updateMilestone` has no callers yet, so the bug was latent. TASK-171 will wire up milestone editing, including upstream's rename rewrite of a default description.
 <!-- SECTION:FINAL_SUMMARY:END -->
