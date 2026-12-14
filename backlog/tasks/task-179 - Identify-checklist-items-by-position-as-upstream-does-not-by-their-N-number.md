@@ -80,11 +80,11 @@ Checklist items are identified by their position in the list, as upstream does, 
 - Parser: item IDs are positions, so two items written `#1` are items 1 and 2 and the webview never gets duplicate keys.
 - Toggle: flips only the checkbox of the item at that position, counted as the parser counts. It now also reaches legacy items without `#N` and indented items (TASK-176).
 - Save: checklists compare by position, as upstream's checklistItemsEqual does, so a save that only renumbers a list leaves the file as written. The earlier test that pinned the opposite (from the #id model) now expects this.
+- One helper, sectionScanner.checklistItemLines, lists a checklist's items for the parser, the toggle, the merge and both save comparisons, so they cannot count differently.
+- Stale views: a toggle carries the item's text and checked state and is refused when the item at that position differs. An inline edit follows its item across refreshes of the same task and is dropped when it can't be found for sure. Clicking the edited item's checkbox saves the edit and the toggle together (or toggles plainly when the text is unchanged), and a toggle right after a rename names the saved text.
 - AGENTS.md documents the model.
 
-Tests: parser positional numbering; toggles by position with duplicate, out-of-order, missing and indented numbers; example blocks skipped; out-of-range positions leave the file alone; renumber-only saves. bun run test (1261), lint and typecheck pass; the write comparison against upstream still shows 0 bad (seeds 5 and 17).
+Tests: unit tests for positional numbering, toggles (duplicate, out-of-order, missing and indented numbers; example blocks; out-of-range; stale text or state), renumber-only saves and provider pass-through; Playwright tests for each stale-view case. bun run test (1264), lint, typecheck and the task-detail/task-preview Playwright specs (135) pass; the write comparison against upstream still shows 0 bad.
 
 Follow-up: TASK-181 (read item lines with upstream's narrower pattern).
-
-Review follow-up: a click or inline edit sent before the view refreshed can no longer change another item. Toggles carry the item's text and are refused when it no longer matches; an inline edit saves to the item it began on, found by its text. bun run test (1263), lint, typecheck and the task-detail/task-preview Playwright specs (129) pass.
 <!-- SECTION:FINAL_SUMMARY:END -->
