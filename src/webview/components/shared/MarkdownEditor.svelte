@@ -4,7 +4,8 @@
   interface Props {
     content: string;
     placeholder?: string;
-    onUpdate: (value: string) => void;
+    /** `base`: the content editing started from, which the writer checks some saves against. */
+    onUpdate: (value: string, base: string) => void;
     onExit: () => void;
     isReadOnly?: boolean;
     showToolbar?: boolean;
@@ -28,7 +29,8 @@
   let commandBar: import('tiny-markdown-editor').CommandBar | null = null;
   let debounceTimeout: ReturnType<typeof setTimeout> | null = null;
   let hasPendingChanges = false;
-  // The content when the user started editing — used for Escape revert.
+  // The content when the user started editing — used for Escape revert, and sent with every
+  // save as its base (the writer checks a section's heading safeguard against it).
   // Set once in onMount. NOT updated on echo-backs from the extension.
   let originalContent = '';
 
@@ -80,7 +82,7 @@
       hasPendingChanges = true;
       debounceTimeout = setTimeout(() => {
         hasPendingChanges = false;
-        onUpdate(e.content);
+        onUpdate(e.content, originalContent);
       }, 1000);
     });
 
@@ -138,7 +140,7 @@
     }
     hasPendingChanges = false;
     if (editor) {
-      onUpdate(editor.getContent());
+      onUpdate(editor.getContent(), originalContent);
     }
     onExit();
   }
@@ -151,16 +153,16 @@
 
   function handleKeydown(e: KeyboardEvent) {
     if (e.key === 'Escape') {
+      // Revert content first: setContent fires a change, which would queue a save
+      if (editor) {
+        editor.setContent(originalContent);
+      }
       if (debounceTimeout) {
         clearTimeout(debounceTimeout);
         debounceTimeout = null;
       }
       hasPendingChanges = false;
-      // Revert content
-      if (editor) {
-        editor.setContent(originalContent);
-      }
-      onUpdate(originalContent);
+      onUpdate(originalContent, originalContent);
       onExit();
     }
   }
@@ -170,7 +172,7 @@
       clearTimeout(debounceTimeout);
     }
     if (hasPendingChanges && editor) {
-      onUpdate(editor.getContent());
+      onUpdate(editor.getContent(), originalContent);
     }
   });
 </script>

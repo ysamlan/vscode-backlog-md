@@ -439,6 +439,39 @@ test.describe('Task Detail', () => {
       await expect(page.locator('[data-testid="markdown-editor"]')).not.toBeVisible();
     });
 
+    test('sends each save with the text editing started from, and Escape sends that text', async ({
+      page,
+    }) => {
+      await page.locator('[data-testid="edit-description-btn"]').click();
+      const tinyMDE = page.locator('.TinyMDE');
+      await expect(tinyMDE).toBeVisible();
+      await tinyMDE.click();
+      await page.keyboard.press('ControlOrMeta+End');
+      await clearPostedMessages(page);
+      await page.keyboard.type(' More.');
+
+      // The autosave carries the text editing started from
+      await expect
+        .poll(() => getLastPostedMessage(page), { timeout: 3000 })
+        .toMatchObject({ type: 'updateField', field: 'description' });
+      const autosave = await getLastPostedMessage(page);
+      const base = String(autosave?.base);
+      expect(base).not.toContain('More.');
+      expect(String(autosave?.value)).toBe(`${base} More.`);
+
+      await clearPostedMessages(page);
+      await page.keyboard.press('Escape');
+      expect(await getLastPostedMessage(page)).toEqual({
+        type: 'updateField',
+        field: 'description',
+        value: base,
+        base,
+      });
+      // Restoring the editor's content queues no second save
+      await page.waitForTimeout(1200);
+      expect(await getPostedMessages(page)).toHaveLength(1);
+    });
+
     test('exits edit mode when clicking outside the editor', async ({ page }) => {
       await page.locator('[data-testid="edit-description-btn"]').click();
       await expect(page.locator('[data-testid="markdown-editor"]')).toBeVisible();
@@ -466,6 +499,7 @@ test.describe('Task Detail', () => {
         type: 'updateField',
         field: 'description',
         value: 'New description',
+        base: expect.any(String),
       });
     });
 
@@ -1183,6 +1217,7 @@ test.describe('Task Detail', () => {
         type: 'updateField',
         field: 'implementationPlan',
         value: 'New plan content',
+        base: expect.any(String),
       });
     });
   });
@@ -1228,6 +1263,7 @@ test.describe('Task Detail', () => {
         type: 'updateField',
         field: 'implementationNotes',
         value: 'Updated notes',
+        base: expect.any(String),
       });
     });
   });
@@ -1280,6 +1316,7 @@ test.describe('Task Detail', () => {
         type: 'updateField',
         field: 'finalSummary',
         value: 'Summary text',
+        base: expect.any(String),
       });
     });
   });

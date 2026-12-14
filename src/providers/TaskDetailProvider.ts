@@ -8,6 +8,7 @@ import {
   computeContentHash,
   FileConflictError,
   shownChecklistItem,
+  type SectionEditSession,
 } from '../core/BacklogWriter';
 import {
   isArchivedTask,
@@ -71,6 +72,14 @@ export class TaskDetailProvider {
   private static currentTaskRef: OpenTaskRequest | undefined;
   private static currentFileHash: string | undefined;
   private static currentFilePath: string | undefined;
+  /**
+   * What the latest text editor session on each field last wrote, and in which task file
+   * (TaskUpdateOptions). One per field: only the open panel's editors save.
+   */
+  private static readonly editSessions = new Map<
+    string,
+    SectionEditSession & { filePath: string }
+  >();
   private readonly writer = new BacklogWriter();
 
   /**
@@ -511,6 +520,7 @@ export class TaskDetailProvider {
     itemChecked?: boolean;
     field?: string;
     value?: string | string[];
+    base?: string;
     label?: string;
     relativePath?: string;
     fragment?: string | null;
@@ -617,12 +627,33 @@ export class TaskDetailProvider {
               updates[message.field] = message.value;
             }
             const oldStatus = task.status;
+            // A text editor's save carries the text its session started from
+            const base = typeof message.base === 'string' ? message.base : undefined;
+            const prior = TaskDetailProvider.editSessions.get(message.field);
+            const sameSession = prior?.filePath === task.filePath && prior.base === base;
             await this.writer.updateTask(
               TaskDetailProvider.currentTaskId,
               updates,
               this.parser,
-              TaskDetailProvider.currentFileHash
+              TaskDetailProvider.currentFileHash,
+              base === undefined
+                ? {}
+                : {
+                    editSessions: {
+                      [message.field]: {
+                        base,
+                        written: sameSession ? prior.written : undefined,
+                      },
+                    },
+                  }
             );
+            if (base !== undefined) {
+              TaskDetailProvider.editSessions.set(message.field, {
+                filePath: task.filePath,
+                base,
+                written: String(message.value),
+              });
+            }
             // Run status change callback if status was updated
             if (message.field === 'status' && this.parser) {
               const config = await this.parser.getConfig();

@@ -109,8 +109,13 @@
     vscode.postMessage({ type: 'createMilestone' });
   }
 
-  function handleUpdateDescription(description: string) {
-    vscode.postMessage({ type: 'updateField', field: 'description', value: description });
+  /** Save a text section with the text its editing session started from (autosaves). */
+  function updateTextField(field: string, value: string, base: string) {
+    vscode.postMessage({ type: 'updateField', field, value, base });
+  }
+
+  function handleUpdateDescription(description: string, base: string) {
+    updateTextField('description', description, base);
   }
 
   function handleToggleChecklist(
@@ -130,16 +135,16 @@
     vscode.postMessage({ type: 'updateField', field: 'definitionOfDone', value: text });
   }
 
-  function handleUpdatePlan(value: string) {
-    vscode.postMessage({ type: 'updateField', field: 'implementationPlan', value });
+  function handleUpdatePlan(value: string, base: string) {
+    updateTextField('implementationPlan', value, base);
   }
 
-  function handleUpdateImplementationNotes(value: string) {
-    vscode.postMessage({ type: 'updateField', field: 'implementationNotes', value });
+  function handleUpdateImplementationNotes(value: string, base: string) {
+    updateTextField('implementationNotes', value, base);
   }
 
-  function handleUpdateFinalSummary(value: string) {
-    vscode.postMessage({ type: 'updateField', field: 'finalSummary', value });
+  function handleUpdateFinalSummary(value: string, base: string) {
+    updateTextField('finalSummary', value, base);
   }
 
   function handleOpenTask(taskId: string) {

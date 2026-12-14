@@ -1424,8 +1424,56 @@ describe('TaskDetailProvider', () => {
         'TASK-1',
         { milestone: 'm-1' },
         mockParser,
-        expect.any(String)
+        expect.any(String),
+        {}
       );
+    });
+
+    it("passes a text editor's session, with what it last wrote, on to the writer", async () => {
+      const currentTask = {
+        id: 'TASK-1',
+        title: 'Current Task',
+        status: 'In Progress',
+        labels: [],
+        assignee: [],
+        dependencies: [],
+        acceptanceCriteria: [],
+        definitionOfDone: [],
+        filePath: '/test/backlog/tasks/task-1-session.md',
+        folder: 'tasks',
+      };
+      (mockParser.getTask as Mock).mockResolvedValue(currentTask);
+      (mockParser.getTasks as Mock).mockResolvedValue([currentTask]);
+
+      const provider = new TaskDetailProvider(extensionUri, mockParser);
+      await provider.openTask('TASK-1');
+      const messageHandler = (mockWebview.onDidReceiveMessage as Mock).mock.calls[0][0];
+      const save = async (value: string, base: string) => {
+        mockWriter.updateTask.mockClear();
+        await messageHandler({ type: 'updateField', field: 'implementationNotes', value, base });
+        return mockWriter.updateTask.mock.calls[0]?.[4];
+      };
+
+      expect(await save('Old. New', 'Old.')).toEqual({
+        editSessions: { implementationNotes: { base: 'Old.', written: undefined } },
+      });
+      // A refused save is not what the session last wrote
+      mockWriter.updateTask.mockRejectedValueOnce(new Error('refused'));
+      expect(await save('Old. Newer', 'Old.')).toEqual({
+        editSessions: { implementationNotes: { base: 'Old.', written: 'Old. New' } },
+      });
+      expect(await save('Old.', 'Old.')).toEqual({
+        editSessions: { implementationNotes: { base: 'Old.', written: 'Old. New' } },
+      });
+      // Another session (another base) has written nothing yet
+      expect(await save('Other!', 'Other')).toEqual({
+        editSessions: { implementationNotes: { base: 'Other', written: undefined } },
+      });
+      // Nor has one on another task file with the same base
+      currentTask.filePath = '/test/backlog/tasks/task-1-other.md';
+      expect(await save('Other!!', 'Other')).toEqual({
+        editSessions: { implementationNotes: { base: 'Other', written: undefined } },
+      });
     });
 
     it('shows the task as saved again after a refused checklist save', async () => {
