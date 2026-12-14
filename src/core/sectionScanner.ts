@@ -784,7 +784,10 @@ export function scanBody(body: string, rules: SectionRules = 'task'): BodyScan {
       if (heading && CHECKLIST_KEYS.has(heading)) {
         section = headingSection(heading, text.slice(2).trim(), offset, line.length, body.length);
         openList = section;
-      } else if (heading === 'comments' && !open) {
+      } else if (heading === 'comments') {
+        // Upstream reads the first `## Comments` heading with its own block wherever it is
+        // (parseComments), so another Comments heading, even the first line, starts a section
+        if (open) open.end = offset;
         section = headingSection(heading, text.slice(2).trim(), offset, line.length, body.length);
         open = section;
       }
@@ -824,7 +827,8 @@ export function scanSections(body: string, rules: SectionRules = 'task'): BodySe
  * The text section heading that ends `text` with nothing under it, if any: an empty unmarked
  * section, which (as upstream reads it, taskTextSections) would take in a section added after
  * it. `start` is the heading line's offset; `shown` is whether it is the section read for its
- * key, rather than a repeated heading. Upstream's writer drops such a section on every save.
+ * key, else it repeats a heading read elsewhere. None for a heading that is another section's
+ * text. Upstream's writer drops such a section on every save.
  */
 export function trailingEmptyTextSection(
   text: string
@@ -833,7 +837,13 @@ export function trailingEmptyTextSection(
   const start = trimmed.lastIndexOf('\n') + 1;
   const key = taskHeading(trimmed.slice(start));
   if (!key || !TEXT_KEYS.has(key)) return undefined;
-  return { key, start, shown: findSection(scanSections(trimmed), key)?.start === start };
+  const sections = scanSections(trimmed);
+  const shown = findSection(sections, key);
+  if (shown?.start === start) return { key, start, shown: true };
+  // A heading another section reads as its text (one an empty section took in) is that text,
+  // and one that is neither that nor a repeat of a section read elsewhere is left alone
+  if (sections.some((section) => section.start < start && start < section.end)) return undefined;
+  return shown ? { key, start, shown: false } : undefined;
 }
 
 /**
@@ -845,7 +855,8 @@ export function trailingEmptyTextSection(
 export function legacySectionHeading(text: string): string | undefined {
   // A top-level level-2 heading needs an ATX `##` line or a setext `-` underline: without
   // either, skip the parse
-  if (!/^ {0,3}(?:##(?:[\t ]|$)|-+[\t ]*$)/m.test(text)) return undefined;
+  // (mdast skips a byte order mark at the start)
+  if (!/^\uFEFF? {0,3}(?:##(?:[\t ]|$)|-+[\t ]*$)/m.test(text)) return undefined;
   const markdown = text.replace(/^ {0,3}<(?:pre|script|style|textarea)\/>[\t ]*$/gim, (line) =>
     line.replace(/</g, 'x')
   );

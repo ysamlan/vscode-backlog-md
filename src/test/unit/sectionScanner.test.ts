@@ -13,6 +13,7 @@ import { BacklogParser } from '../../core/BacklogParser';
 import {
   findSection,
   foreignBlockRanges,
+  legacySectionHeading,
   scanBody,
   scanSections,
   sectionText,
@@ -867,6 +868,22 @@ describe('the parser and writer read the same sections', () => {
     expect(summed?.finalSummary).toBe('Done.');
   });
 
+  it('keeps a heading an empty section took in when it adds a section after it', async () => {
+    const swallowed = `${FRONTMATTER}\n## Description\n\n## Implementation Plan\n`;
+    const filePath = writeFile('tasks/task-9 - Sections.md', swallowed);
+    await writer.updateTask('TASK-9', { acceptanceCriteria: '- [ ] #1 One' } as never, parser);
+    expect(fs.readFileSync(filePath, 'utf-8')).toContain('\n## Implementation Plan\n');
+    const task = await parser.getTask('TASK-9');
+    expect(task?.description).toBe('## Implementation Plan');
+    expect(task?.acceptanceCriteria.map((item) => item.text)).toEqual(['One']);
+
+    writeFile('tasks/task-9 - Sections.md', swallowed);
+    await writer.updateTask('TASK-9', { implementationNotes: 'Notes.' }, parser);
+    const noted = await parser.getTask('TASK-9');
+    expect(noted?.description).toBe('## Implementation Plan');
+    expect(noted?.implementationNotes).toBe('Notes.');
+  });
+
   it('keeps the indentation of the line after a section it adds a section after', async () => {
     const filePath = writeFile(
       'tasks/task-9 - Sections.md',
@@ -879,6 +896,21 @@ describe('the parser and writer read the same sections', () => {
     const task = await parser.getTask('TASK-9');
     expect(task?.acceptanceCriteria.map((item) => item.text)).toEqual(['One']);
     expect(task?.implementationPlan).toBe('Plan.');
+  });
+
+  it('reads marked comments after an empty Comments heading, as upstream parseComments does', async () => {
+    writeFile(
+      'tasks/task-9 - Sections.md',
+      `${FRONTMATTER}\n## Comments\n\n## Comments\n\n<!-- COMMENTS:BEGIN -->\nauthor: @alice\ncreated: 2026-11-21T09:00:00Z\n\n---\n\nHello\n\n---\n<!-- COMMENTS:END -->\n`
+    );
+    const task = await parser.getTask('TASK-9');
+    expect(task?.comments?.map((comment) => comment.body)).toEqual(['Hello']);
+  });
+
+  it('sees a heading after a byte order mark, as mdast does', () => {
+    // So the edit is refused. The quoted text is sliced with mdast's offsets, which skip the
+    // mark, as upstream slices it (one character off)
+    expect(legacySectionHeading('\uFEFF## Background\nDetails')).toBeDefined();
   });
 
   it('keeps a code fence open around a quoted checklist block when finding the title', async () => {
