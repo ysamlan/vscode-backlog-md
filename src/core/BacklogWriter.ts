@@ -981,6 +981,8 @@ export class BacklogWriter {
       updatedBody = this.updateStructuredSectionInBody(updatedBody, sectionKey, content);
     }
 
+    if (updatedBody !== body) this.checkSectionsReadBack(body, updatedBody, updates);
+
     // A title read from a `# ` heading can end up inside a section the body edit marks (and so
     // stop being read): keep it in the frontmatter, where upstream always has it
     if (updatedBody !== body && !frontmatter.title && task.title) {
@@ -1415,6 +1417,32 @@ export class BacklogWriter {
    * A text section's sectionContent: what the parser shows for it (between its markers, or,
    * without markers, from its heading to the next heading); '' when the section is absent.
    */
+  /**
+   * Refuse a body edit after which a text section would not read back as sent, or (one not
+   * sent) as it read before: nothing is written then. Upstream's reading lets an empty or
+   * repeated heading take in the text after it, and a known title in kept unmarked text end
+   * it, so an edit or an added section could hide text (upstream's writer would write it).
+   */
+  private checkSectionsReadBack(before: string, after: string, updates: Partial<Task>): void {
+    for (const key of [
+      'description',
+      'implementationPlan',
+      'implementationNotes',
+      'finalSummary',
+    ] as const) {
+      const sent = updates[key];
+      const expected =
+        sent === undefined ? this.sectionText(before, key) : sectionContent(normalizeToLF(sent));
+      if (this.sectionText(after, key) === expected) continue;
+      throw new Error(
+        `Cannot save: ${sectionHeading(key)} would read back differently. Without section ` +
+          'markers, an empty or repeated section heading takes in the text after it, and a ' +
+          'known section title ends a section. Ask the user to put section markers around ' +
+          'each section in the Markdown file, then retry.'
+      );
+    }
+  }
+
   private sectionText(
     body: string,
     sectionKey: 'description' | 'implementationPlan' | 'implementationNotes' | 'finalSummary'
@@ -1617,7 +1645,10 @@ export class BacklogWriter {
         break;
       }
     }
-    const before = BacklogWriter.closeEmptySection(body.slice(0, position)).replace(/\s+$/, '');
+    const before = BacklogWriter.closeEmptySection(body.slice(0, position), body).replace(
+      /\s+$/,
+      ''
+    );
     // Blank lines go; the next line keeps its indentation (an indented example stays one)
     const after = body
       .slice(position)
@@ -1627,19 +1658,20 @@ export class BacklogWriter {
   }
 
   /**
-   * `text` (a body up to where a section is added) made safe to add a section after, when its
+   * `text` (`body` up to where a section is added) made safe to add a section after, when its
    * last line is the heading of an empty text section. Upstream reads such a section as taking
    * in the heading after it, which would hide the section added there; upstream's writer drops
    * empty sections. The section the parser shows for its key keeps its heading and gets an
    * empty pair of markers; a repeated empty heading, which marking would show in place of the
    * section read now, is dropped, as upstream drops it.
    */
-  private static closeEmptySection(text: string): string {
-    const empty = trailingEmptyTextSection(text);
+  private static closeEmptySection(text: string, body = text): string {
+    const empty = trailingEmptyTextSection(text, body);
     if (!empty) return text;
     if (!empty.shown) {
       const before = text.slice(0, empty.start).trimEnd();
-      return before ? BacklogWriter.closeEmptySection(`${before}\n`) : '';
+      const rest = body.slice(text.length);
+      return before ? BacklogWriter.closeEmptySection(`${before}\n`, `${before}\n${rest}`) : '';
     }
     const { begin, end } = sectionMarkers(empty.key);
     return `${text.trimEnd()}\n\n${begin}\n${end}\n`;

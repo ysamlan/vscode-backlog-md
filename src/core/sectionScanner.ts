@@ -824,20 +824,23 @@ export function scanSections(body: string, rules: SectionRules = 'task'): BodySe
 }
 
 /**
- * The text section heading that ends `text` with nothing under it, if any: an empty unmarked
+ * The text section heading that ends `text` (the start of `body`) with nothing under it, if
+ * any: an empty unmarked
  * section, which (as upstream reads it, taskTextSections) would take in a section added after
  * it. `start` is the heading line's offset; `shown` is whether it is the section read for its
  * key, else it repeats a heading read elsewhere. None for a heading that is another section's
  * text. Upstream's writer drops such a section on every save.
  */
 export function trailingEmptyTextSection(
-  text: string
+  text: string,
+  body = text
 ): { key: SectionKey; start: number; shown: boolean } | undefined {
   const trimmed = text.trimEnd();
   const start = trimmed.lastIndexOf('\n') + 1;
   const key = taskHeading(trimmed.slice(start));
   if (!key || !TEXT_KEYS.has(key)) return undefined;
-  const sections = scanSections(trimmed);
+  // Which section is read for the key is decided by the whole body
+  const sections = scanSections(body);
   const shown = findSection(sections, key);
   if (shown?.start === start) return { key, start, shown: true };
   // A heading another section reads as its text (one an empty section took in) is that text,
@@ -852,7 +855,9 @@ export function trailingEmptyTextSection(
  * mustKeepLegacySection refuses to rewrite such a section: the heading may start a section of
  * its own. Self-closing raw-text tags (`<pre/>`) are masked first, as upstream does.
  */
-export function legacySectionHeading(text: string): string | undefined {
+export function legacySectionHeading(section: string): string | undefined {
+  // Upstream's legacy regex leaves the blank lines after the heading out of the section
+  const text = section.replace(/^(?:[\t ]*\n)+/, '');
   // A top-level level-2 heading needs an ATX `##` line or a setext `-` underline: without
   // either, skip the parse
   // (mdast skips a byte order mark at the start)
@@ -874,7 +879,13 @@ export function legacySectionHeading(text: string): string | undefined {
  * Upstream's collapse keeps blank lines inside code fences; this one collapses them too.
  */
 export function keepsLegacyText(next: string, old: string): boolean {
-  const collapse = (value: string) => value.trim().replace(/\n{3,}/g, '\n\n');
+  // Leading blank lines go, first-line indentation stays: the writer keeps it, so indenting
+  // a heading into code does not count as keeping it
+  const collapse = (value: string) =>
+    value
+      .replace(/^(?:[\t ]*\n)+/, '')
+      .trimEnd()
+      .replace(/\n{3,}/g, '\n\n');
   return collapse(next).startsWith(collapse(old));
 }
 

@@ -6,7 +6,7 @@ title: >-
 status: Done
 assignee: []
 created_date: '2026-12-13T22:24:00Z'
-updated_date: '2026-12-14T03:12:00Z'
+updated_date: '2026-12-14T03:23:00Z'
 labels:
   - upstream-parity
 dependencies:
@@ -87,6 +87,14 @@ Review follow-ups:
   - Fixed: a task block quoted in a code fence keeps the fence open for the `# ` title fallback.
   - Declined: appending a known title such as `## Notes` to an unmarked section that has a real heading keeps it unmarked, and the next read ends the section there. Upstream's mustKeepLegacySection makes the same startsWith check and writes it the same way, so a refusal would be stricter than upstream.
 - After the fixes: 1242 unit tests pass, and the comparisons against upstream give the same results.
+
+Codex passes 2 and 3:
+- **Fixed:** closeEmptySection decides from the whole body which empty heading to mark. It drops an empty heading only when it repeats a section read elsewhere, and leaves alone one that another section reads as its text.
+- **Fixed:** every `## Comments` line starts a Comments section, so marked comments after an empty Comments heading are read, as upstream's parseComments does.
+- **Fixed:** legacySectionHeading drops leading blank lines and allows a leading BOM before its fast path, as upstream's regex and mdast do.
+- **Fixed:** keepsLegacyText keeps first-line indentation, so indenting a heading into code doesn't count as keeping it.
+- **Root fix for the empty/repeated-heading class:** the writer now re-reads the edited body. A save after which a text section would not read back as sent (or, if unsent, as before) is refused, and nothing is written. This also covers the earlier declined case, a known title appended to kept unmarked text. Upstream's writer would write these; refusing loses nothing.
+- **Write comparison:** 0 mismatches against upstream's reading on 3 seeds × 4,000. About 30 more refusals per 4,000 adversarial bodies.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
@@ -104,4 +112,9 @@ Task sections are now found with upstream v1.57.4's rules, so the extension read
 Compared against upstream's own code: the parser matched on 60,000 realistic bodies, and our writes read back correctly in upstream's parser. The remaining differences are the kept divergences, which are listed in the scanner header and AGENTS.md.
 
 New runtime dependency: mdast-util-from-markdown 2.1.0, pinned as upstream does. It adds about 97 KB to the production bundle. tsconfig moves to Node20 module resolution so the ESM import typechecks.
+
+Review follow-ups:
+- **Read-back check:** the writer re-reads every body edit before saving. If any text section would read back differently from what was sent (or, for unsent sections, from before), it refuses the save and writes nothing. This covers what upstream's empty-heading and known-title quirks could otherwise hide.
+- **Empty headings:** when a section is added after an empty heading, the writer marks that heading if it is the section shown for its key. It drops the heading if it only repeats one shown elsewhere.
+- **Comments:** marked comments after an empty Comments heading are now read.
 <!-- SECTION:FINAL_SUMMARY:END -->

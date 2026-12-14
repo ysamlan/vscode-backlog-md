@@ -884,6 +884,58 @@ describe('the parser and writer read the same sections', () => {
     expect(noted?.implementationNotes).toBe('Notes.');
   });
 
+  it('decides from the whole body which empty heading to mark before adding a section', async () => {
+    writeFile(
+      'tasks/task-9 - Sections.md',
+      `${FRONTMATTER}\n## Description\n\n## Final Summary\n\nSummary.\n\n## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\nReal\n<!-- SECTION:DESCRIPTION:END -->\n`
+    );
+    await writer.updateTask('TASK-9', { implementationNotes: 'Notes.' }, parser);
+    const task = await parser.getTask('TASK-9');
+    expect(task?.description).toBe('Real');
+    expect(task?.finalSummary).toBe('Summary.');
+    expect(task?.implementationNotes).toBe('Notes.');
+  });
+
+  it('refuses an edit after which a section would read back differently', async () => {
+    const repeated = `${FRONTMATTER}\n## Description\n\nOriginal\n\n## Implementation Plan\n\n## Description\n`;
+    const filePath = writeFile('tasks/task-9 - Sections.md', repeated);
+    // The repeated Description, the Plan's text, would take in the added Notes
+    await expect(
+      writer.updateTask('TASK-9', { implementationNotes: 'Notes.' }, parser)
+    ).rejects.toThrow('Cannot save: Implementation Notes would read back differently.');
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(repeated);
+
+    // Kept unmarked (it holds a real heading), the appended known title would end it
+    const legacy = `${FRONTMATTER}\n## Description\n\nIntro\n\n## Background\n\nMore\n`;
+    writeFile('tasks/task-9 - Sections.md', legacy);
+    await expect(
+      writer.updateTask(
+        'TASK-9',
+        { description: 'Intro\n\n## Background\n\nMore\n\n## Notes\n\nAppended' },
+        parser
+      )
+    ).rejects.toThrow('Cannot save: Description would read back differently.');
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(legacy);
+  });
+
+  it('does not count indenting a heading into code as keeping the old text', async () => {
+    const legacy = `${FRONTMATTER}\n## Description\n\n## Background\n\nDetails\n`;
+    const filePath = writeFile('tasks/task-9 - Sections.md', legacy);
+    await expect(
+      writer.updateTask('TASK-9', { description: '    ## Background\n\nDetails' }, parser)
+    ).rejects.toThrow('Cannot replace Description without section markers');
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(legacy);
+  });
+
+  it('refuses to replace a section whose heading follows a blank line and a byte order mark', async () => {
+    const legacy = `${FRONTMATTER}\n## Description\n\n\uFEFF## Background\nDetails\n`;
+    const filePath = writeFile('tasks/task-9 - Sections.md', legacy);
+    await expect(writer.updateTask('TASK-9', { description: 'New' }, parser)).rejects.toThrow(
+      'Cannot replace Description without section markers'
+    );
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(legacy);
+  });
+
   it('keeps the indentation of the line after a section it adds a section after', async () => {
     const filePath = writeFile(
       'tasks/task-9 - Sections.md',
