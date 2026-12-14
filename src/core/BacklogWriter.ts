@@ -1618,20 +1618,30 @@ export class BacklogWriter {
       }
     }
     const before = BacklogWriter.closeEmptySection(body.slice(0, position)).replace(/\s+$/, '');
-    const after = body.slice(position).replace(/^\s+/, '');
+    // Blank lines go; the next line keeps its indentation (an indented example stays one)
+    const after = body
+      .slice(position)
+      .replace(/^(?:[\t ]*\n)+/, '')
+      .replace(/^[\t ]+$/, '');
     return `${before}\n\n${block}\n${after ? `\n${after}` : ''}`;
   }
 
   /**
-   * `text` (a body up to where a section is added) with an empty pair of markers under its last
-   * line when that is the heading of an empty text section. Upstream reads such a section as
-   * taking in the heading after it, which would hide the section added there; upstream's
-   * writer drops the empty section, and this keeps it, marked and empty.
+   * `text` (a body up to where a section is added) made safe to add a section after, when its
+   * last line is the heading of an empty text section. Upstream reads such a section as taking
+   * in the heading after it, which would hide the section added there; upstream's writer drops
+   * empty sections. The section the parser shows for its key keeps its heading and gets an
+   * empty pair of markers; a repeated empty heading, which marking would show in place of the
+   * section read now, is dropped, as upstream drops it.
    */
   private static closeEmptySection(text: string): string {
-    const key = trailingEmptyTextSection(text);
-    if (!key) return text;
-    const { begin, end } = sectionMarkers(key);
+    const empty = trailingEmptyTextSection(text);
+    if (!empty) return text;
+    if (!empty.shown) {
+      const before = text.slice(0, empty.start).trimEnd();
+      return before ? BacklogWriter.closeEmptySection(`${before}\n`) : '';
+    }
+    const { begin, end } = sectionMarkers(empty.key);
     return `${text.trimEnd()}\n\n${begin}\n${end}\n`;
   }
 

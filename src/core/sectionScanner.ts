@@ -748,7 +748,12 @@ export function scanBody(body: string, rules: SectionRules = 'task'): BodyScan {
         }
       }
       awaitingMarker = undefined;
-      inFence.reset(); // a fence or list never runs past a block's end
+      if (fenced) {
+        // A task's block quoted in a code example: the fence goes on around it
+        for (let j = i + 1; j <= endLine; j++) inFence(lines[j]);
+      } else {
+        inFence.reset(); // a fence or list never runs past a block's end
+      }
       offset = afterEnd;
       i = endLine;
       continue;
@@ -816,14 +821,19 @@ export function scanSections(body: string, rules: SectionRules = 'task'): BodySe
 }
 
 /**
- * The text section whose heading ends `text` with nothing under it, if any: an empty unmarked
+ * The text section heading that ends `text` with nothing under it, if any: an empty unmarked
  * section, which (as upstream reads it, taskTextSections) would take in a section added after
- * it. Upstream's writer drops such a section on every save; BacklogWriter marks it instead.
+ * it. `start` is the heading line's offset; `shown` is whether it is the section read for its
+ * key, rather than a repeated heading. Upstream's writer drops such a section on every save.
  */
-export function trailingEmptyTextSection(text: string): SectionKey | undefined {
+export function trailingEmptyTextSection(
+  text: string
+): { key: SectionKey; start: number; shown: boolean } | undefined {
   const trimmed = text.trimEnd();
-  const key = taskHeading(trimmed.slice(trimmed.lastIndexOf('\n') + 1));
-  return key && TEXT_KEYS.has(key) ? key : undefined;
+  const start = trimmed.lastIndexOf('\n') + 1;
+  const key = taskHeading(trimmed.slice(start));
+  if (!key || !TEXT_KEYS.has(key)) return undefined;
+  return { key, start, shown: findSection(scanSections(trimmed), key)?.start === start };
 }
 
 /**

@@ -848,6 +848,47 @@ describe('the parser and writer read the same sections', () => {
     expect(withList?.acceptanceCriteria.map((item) => item.text)).toEqual(['One']);
   });
 
+  it('drops a repeated empty heading rather than mark it over the section shown', async () => {
+    const legacy = `${FRONTMATTER}\n## Description\n\nOriginal\n\n## Implementation Notes\n\nNotes.\n\n## Description\n`;
+    const filePath = writeFile('tasks/task-9 - Sections.md', legacy);
+    await writer.updateTask('TASK-9', { acceptanceCriteria: '- [ ] #1 One' } as never, parser);
+    expect(body(fs.readFileSync(filePath, 'utf-8'))).toBe(
+      '\n## Description\n\nOriginal\n\n## Implementation Notes\n\nNotes.\n\n## Acceptance Criteria\n<!-- AC:BEGIN -->\n- [ ] #1 One\n<!-- AC:END -->\n'
+    );
+    const task = await parser.getTask('TASK-9');
+    expect(task?.description).toBe('Original');
+    expect(task?.implementationNotes).toBe('Notes.');
+    expect(task?.acceptanceCriteria.map((item) => item.text)).toEqual(['One']);
+
+    writeFile('tasks/task-9 - Sections.md', legacy);
+    await writer.updateTask('TASK-9', { finalSummary: 'Done.' }, parser);
+    const summed = await parser.getTask('TASK-9');
+    expect(summed?.description).toBe('Original');
+    expect(summed?.finalSummary).toBe('Done.');
+  });
+
+  it('keeps the indentation of the line after a section it adds a section after', async () => {
+    const filePath = writeFile(
+      'tasks/task-9 - Sections.md',
+      `${FRONTMATTER}\n## Acceptance Criteria\n\n<!-- AC:BEGIN -->\n- [ ] #1 One\n<!-- AC:END -->\n    <!-- AC:END -->\n`
+    );
+    await writer.updateTask('TASK-9', { implementationPlan: 'Plan.' }, parser);
+    expect(fs.readFileSync(filePath, 'utf-8')).toContain(
+      '<!-- SECTION:PLAN:END -->\n\n    <!-- AC:END -->\n'
+    );
+    const task = await parser.getTask('TASK-9');
+    expect(task?.acceptanceCriteria.map((item) => item.text)).toEqual(['One']);
+    expect(task?.implementationPlan).toBe('Plan.');
+  });
+
+  it('keeps a code fence open around a quoted checklist block when finding the title', async () => {
+    writeFile(
+      'tasks/task-9 - Sections.md',
+      '---\nid: TASK-9\nstatus: To Do\n---\n\n```md\n<!-- AC:BEGIN -->\n- [ ] #1 X\n<!-- AC:END -->\n# Example\n```\n\n# Actual\n'
+    );
+    expect((await parser.getTask('TASK-9'))?.title).toBe('Actual');
+  });
+
   it('keeps the blank line before the next section when it adds markers', async () => {
     const legacy = '\n## Description\n\nOld.\n\n## Final Summary\n\nDone.\n';
     const filePath = writeFile('tasks/task-9 - Sections.md', `${FRONTMATTER}${legacy}`);

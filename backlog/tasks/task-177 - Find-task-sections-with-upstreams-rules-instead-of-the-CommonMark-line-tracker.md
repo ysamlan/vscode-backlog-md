@@ -6,7 +6,7 @@ title: >-
 status: Done
 assignee: []
 created_date: '2026-12-13T22:24:00Z'
-updated_date: '2026-12-14T02:41:00Z'
+updated_date: '2026-12-14T03:12:00Z'
 labels:
   - upstream-parity
 dependencies:
@@ -71,6 +71,22 @@ Kept divergences (scanner header and AGENTS.md):
 - A decision's BEGIN inside a code fence opens no block.
 
 Unit: 1239 passed; lint, typecheck, depcheck and licenses clean.
+
+Review follow-ups:
+- **/simplify:** these changed no behavior.
+  - One task key list now drives the known titles and TASK_RULES; the per-key title regexes are gone.
+  - The heading lookup runs once per `##` line, and taskTextSections compares stored keys instead of rerunning regexes.
+  - A shared headingSection helper builds heading sections.
+  - legacySectionHeading skips the mdast parse when no line could be a level-2 heading.
+  - The checklist finder applies the ambiguous-marker rule, so a toggle scans once. Saving the (empty) items shown for ambiguous markers is no longer refused.
+- **Skipped from /simplify:** splitting scanBody's decision path out (TASK-178 removes it) and merging the two task walkers (the upstream comparison verified them as they are).
+- **Security review:** no findings.
+- **Local Codex review:**
+  - Fixed: insertSection now strips only blank lines after its anchor, so an indented line after a marked section keeps its indentation.
+  - Fixed: closeEmptySection marks only the empty heading the parser reads for its key. A repeated empty heading is dropped instead, as upstream's writer drops empty sections.
+  - Fixed: a task block quoted in a code fence keeps the fence open for the `# ` title fallback.
+  - Declined: appending a known title such as `## Notes` to an unmarked section that has a real heading keeps it unmarked, and the next read ends the section there. Upstream's mustKeepLegacySection makes the same startsWith check and writes it the same way, so a refusal would be stricter than upstream.
+- After the fixes: 1242 unit tests pass, and the comparisons against upstream give the same results.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
