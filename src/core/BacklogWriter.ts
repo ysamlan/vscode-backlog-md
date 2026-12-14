@@ -322,8 +322,9 @@ function withMilestoneDescription(body: string, description: string): string {
   if (range) {
     return `${body.slice(0, range.start)}\n${content}${body.slice(range.end)}`;
   }
-  const before = body.trimEnd();
-  return `${before ? `${before}\n` : ''}\n## Description\n${content}`;
+  // Keep the body's bytes: add only the line breaks needed for a blank line before the heading
+  const gap = !body || body.endsWith('\n\n') ? '' : body.endsWith('\n') ? '\n' : '\n\n';
+  return `${body || '\n'}${gap}## Description\n${content}`;
 }
 
 /**

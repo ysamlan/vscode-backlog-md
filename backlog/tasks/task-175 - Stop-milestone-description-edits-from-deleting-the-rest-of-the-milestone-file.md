@@ -4,7 +4,7 @@ title: Stop milestone description edits from deleting the rest of the milestone 
 status: Done
 assignee: []
 created_date: '2026-12-13T20:24:00Z'
-updated_date: '2026-12-14T01:38:00Z'
+updated_date: '2026-12-14T01:41:00Z'
 labels:
   - writer
   - upstream
@@ -51,6 +51,8 @@ Unit 1220 passed; lint and typecheck clean.
 /simplify (4 reviewers): fixed the class doc comment the helper displaced; moved the section-break rule (`milestoneHeadingLine`) and the reader (`milestoneDescription`) into sectionScanner so the writer's refusal, insertion and no-op checks follow the parser; the writer converts the description to LF first (CRLF text in a CRLF file got doubled carriage returns); the parser takes the body with `bodyStart`. Skipped: moving normalizeToLF out of the writer (import cycle), building createMilestone's section with the helper (adds the `## ` refusal to create). Security review (/security-review skill, analysis by subagent): no findings; milestone descriptions reach no HTML rendering path.
 
 Local Codex review pass 1, 3 findings, all fixed: (P2) upstream's parseMarkdown trims the body before extractSection, so an indented `## Description` at the body's start counts; the range is now found in the trimmed body with offsets into the original. (P2) a missing Description section was inserted before the first `## ` line, which could be inside a code fence; it is now appended. (P3) an unchanged description that reads as a `## ` line (from an indented line) was refused; the no-op check now runs before the refusal. Unit 1224 passed; lint and typecheck clean.
+
+Local Codex review pass 2: (P3) fixed: the closing heading is now found in the trimmed body too, as upstream does (a body ending `## ` reads its last line as `##` text). (P2) partly fixed: appending a missing section kept the body only after trimEnd; it now adds just the line breaks needed. Declined: `reconstructFile` adding a final newline and `restoreLineEndings` unifying mixed line endings. Every record writer (tasks, decisions, documents) shares that file-level normalization, so it is not specific to milestone descriptions. Unit 1226 passed; lint and typecheck clean.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

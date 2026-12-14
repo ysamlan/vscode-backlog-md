@@ -734,9 +734,9 @@ export function milestoneDescriptionRange(
   const trimmed = body.slice(lead, body.trimEnd().length);
   const heading = /(?:^|\n)## Description[\t ]*(?=\n|$)/i.exec(trimmed);
   if (!heading) return undefined;
-  const start = lead + heading.index + heading[0].length;
-  const next = milestoneHeadingLine(body, start);
-  return { start, end: next === -1 ? body.length : next - 1 };
+  const start = heading.index + heading[0].length;
+  const next = milestoneHeadingLine(trimmed, start);
+  return { start: lead + start, end: next === -1 ? body.length : lead + next - 1 };
 }
 
 /** A milestone's description as the parser shows it: its range, trimmed (undefined with none). */

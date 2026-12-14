@@ -68,6 +68,11 @@ describe('milestoneDescriptionRange', () => {
     );
   });
 
+  it('finds the closing heading in the trimmed body, as upstream does', () => {
+    // upstream trims the trailing space, so the last line is `##`, not a `## ` heading
+    expect(text('## Description\n\nShip\n\n## ')).toBe('Ship\n\n##');
+  });
+
   it('takes the first Description section', () => {
     expect(text('## Description\n\nOne\n\n## Description\n\nTwo\n')).toBe('One');
   });
@@ -150,6 +155,14 @@ describe('milestone description edits', () => {
     await writer.updateMilestone('m-1', { description: 'Added' }, new BacklogParser(backlog));
     expect(fs.readFileSync(filePath, 'utf-8')).toBe(
       '---\nid: m-1\ntitle: Launch\n---\n\nExample:\n```md\n## Heading\n```\n\n## Description\n\nAdded\n'
+    );
+  });
+
+  it('keeps trailing blank lines and spaces when appending a Description section', async () => {
+    const filePath = writeMilestone('---\nid: m-1\ntitle: Launch\n---\n\nProse  \n\n\n');
+    await writer.updateMilestone('m-1', { description: 'Added' }, new BacklogParser(backlog));
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(
+      '---\nid: m-1\ntitle: Launch\n---\n\nProse  \n\n\n## Description\n\nAdded\n'
     );
   });
 
