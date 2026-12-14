@@ -47,7 +47,8 @@
     onToggleChecklistItem: (
       listType: 'acceptanceCriteria' | 'definitionOfDone',
       itemId: number,
-      itemText: string
+      itemText: string,
+      itemChecked: boolean
     ) => void;
   }
 
@@ -292,7 +293,7 @@
               aria-pressed={item.checked}
               disabled={isReadOnly}
               title={isReadOnly ? 'Read-only task' : 'Toggle item'}
-              onclick={() => !isReadOnly && onToggleChecklistItem(listType, item.id, item.text)}
+              onclick={() => !isReadOnly && onToggleChecklistItem(listType, item.id, item.text, item.checked)}
             >
               <span class="compact-checkbox">{item.checked ? '☑' : '☐'}</span>
             </button>

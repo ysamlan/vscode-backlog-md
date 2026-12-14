@@ -490,6 +490,7 @@ test.describe('Task Preview Panel', () => {
         listType: 'acceptanceCriteria',
         itemId: 2,
         itemText: 'Campaign executed',
+        itemChecked: false,
       });
     });
   });

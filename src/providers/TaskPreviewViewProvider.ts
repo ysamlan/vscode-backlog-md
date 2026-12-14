@@ -9,7 +9,7 @@ import {
   isReadOnlyTask,
   getReadOnlyTaskContext,
 } from '../core/types';
-import { BacklogWriter } from '../core/BacklogWriter';
+import { BacklogWriter, shownChecklistItem } from '../core/BacklogWriter';
 import { computeSubtasks } from '../core/BacklogParser';
 import { openWorkspaceFile, isValidLinkString } from '../core/openWorkspaceFile';
 import { createMarkdownRenderer } from './webviewMarkdown';
@@ -215,7 +215,7 @@ export class TaskPreviewViewProvider extends BaseViewProvider {
             message.listType,
             message.itemId,
             this.parser,
-            message.itemText
+            shownChecklistItem(message)
           );
           this.onTaskUpdated?.();
           await this.refresh();

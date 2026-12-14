@@ -6,8 +6,8 @@
     items: ChecklistItem[];
     listType: 'acceptanceCriteria' | 'definitionOfDone';
     taskId: string;
-    /** itemText lets the extension refuse a toggle when the list changed under the view */
-    onToggle: (listType: string, itemId: number, itemText: string) => void;
+    /** The item as shown, so the extension can refuse a toggle when the list changed */
+    onToggle: (listType: string, itemId: number, itemText: string, itemChecked: boolean) => void;
     onUpdateText?: (text: string) => void;
     isReadOnly?: boolean;
   }
@@ -26,11 +26,21 @@
     node.focus();
   }
 
-  let editingItemId: number | null = $state(null);
+  // The item being edited, as it was when editing began. Items are numbered by position, so a
+  // refresh (the file changed on disk) can move it
+  let editing: { id: number; original: string; unique: boolean } | null = $state(null);
   let editingText = $state('');
-  // The edited item's text when editing began. Items are numbered by position, so a refresh
-  // (the file changed on disk) can put another item at editingItemId
-  let editingOriginal = '';
+  // The edited item now: still at its position with its text, else the one item with that
+  // text when only it had that text. None when it is gone or renamed, or when its text named
+  // several items: the edit is dropped rather than saved over another item. (Moving the editor
+  // to another row blurs it, which saves the edit to the item.)
+  const editingItemId = $derived.by(() => {
+    if (!editing) return null;
+    const { id, original, unique } = editing;
+    if (items.find((item) => item.id === id)?.text === original) return id;
+    const matches = items.filter((item) => item.text === original);
+    return unique && matches.length === 1 ? matches[0].id : null;
+  });
   let newItemText = $state('');
   let prevTaskId = '';
 
@@ -38,7 +48,7 @@
   $effect(() => {
     if (taskId !== prevTaskId) {
       prevTaskId = taskId;
-      editingItemId = null;
+      editing = null;
       newItemText = '';
     }
   });
@@ -58,26 +68,23 @@
 
   function startEditing(item: ChecklistItem) {
     if (isReadOnly || !onUpdateText) return;
-    editingItemId = item.id;
+    editing = {
+      id: item.id,
+      original: item.text,
+      unique: items.filter((other) => other.text === item.text).length === 1,
+    };
     editingText = item.text;
-    editingOriginal = item.text;
   }
 
   function saveEdit() {
-    if (editingItemId === null) return;
-    const target =
-      items.find((item) => item.id === editingItemId && item.text === editingOriginal) ??
-      items.find((item) => item.text === editingOriginal);
-    editingItemId = null;
-    // The item is gone or was changed on disk: keep what is there
-    if (!target) return;
-    reconstructAndSave(
-      items.map((item) => (item === target ? { ...item, text: editingText } : item))
-    );
+    const id = editingItemId;
+    editing = null;
+    if (id === null) return;
+    reconstructAndSave(items.map((item) => (item.id === id ? { ...item, text: editingText } : item)));
   }
 
   function cancelEdit() {
-    editingItemId = null;
+    editing = null;
   }
 
   function deleteItem(itemId: number) {
@@ -140,7 +147,12 @@
           <button
             type="button"
             class="checklist-checkbox"
-            onclick={() => !isReadOnly && onToggle(listType, item.id, item.text)}
+            onmousedown={(e) => {
+              // Toggling the item being edited keeps the edit open: saving it on blur first
+              // would change the text the toggle names
+              if (editingItemId === item.id) e.preventDefault();
+            }}
+            onclick={() => !isReadOnly && onToggle(listType, item.id, item.text, item.checked)}
             aria-pressed={item.checked}
             disabled={isReadOnly}
             data-testid="{listType}-toggle-{item.id}"

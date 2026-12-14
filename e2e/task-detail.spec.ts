@@ -829,6 +829,7 @@ test.describe('Task Detail', () => {
         listType: 'acceptanceCriteria',
         itemId: 2,
         itemText: 'Second acceptance criterion',
+        itemChecked: false,
       });
     });
 
@@ -856,13 +857,12 @@ test.describe('Task Detail', () => {
       });
     });
 
-    test('saves an edit to the item it started on after a refresh reorders the list', async ({
-      page,
-    }) => {
-      // Items are numbered by position: a refresh that swaps them must not move the edit
+    test('saves an edit to its item when a refresh reorders the list', async ({ page }) => {
+      // Items are numbered by position: a refresh that swaps them must not move the edit to
+      // the other item. The editor follows its item; moving it blurs the input, which saves
       await page.locator('[data-testid="acceptanceCriteria-item-2"] .checklist-text').click();
-      const input = page.locator('[data-testid="acceptanceCriteria-item-input-2"]');
-      await input.fill('Edited second');
+      await page.locator('[data-testid="acceptanceCriteria-item-input-2"]').fill('Edited second');
+      await clearPostedMessages(page);
       await postMessageToWebview(page, {
         type: 'taskData',
         data: {
@@ -876,15 +876,69 @@ test.describe('Task Detail', () => {
           },
         },
       });
-      await clearPostedMessages(page);
-      await input.press('Enter');
+      const input = page.locator('[data-testid="acceptanceCriteria-item-input-1"]');
+      if (await input.isVisible()) await input.press('Enter');
 
-      const message = await getLastPostedMessage(page);
-      expect(message).toEqual({
-        type: 'updateField',
-        field: 'acceptanceCriteria',
-        value: '- [ ] #1 Edited second\n- [x] #2 First acceptance criterion',
+      await expect
+        .poll(async () => (await getPostedMessages(page)).filter((m) => m.type === 'updateField'))
+        .toEqual([
+          {
+            type: 'updateField',
+            field: 'acceptanceCriteria',
+            value: '- [ ] #1 Edited second\n- [x] #2 First acceptance criterion',
+          },
+        ]);
+      await expect(page.locator('[data-testid="acceptanceCriteria-item-input-2"]')).toHaveCount(0);
+    });
+
+    test('drops an edit when a refresh leaves it no single item to go to', async ({ page }) => {
+      const twins = (second: string) => ({
+        type: 'taskData',
+        data: {
+          ...sampleTaskData,
+          task: {
+            ...sampleTask,
+            acceptanceCriteria: [
+              { id: 1, text: 'Verify', checked: false },
+              { id: 2, text: second, checked: false },
+            ],
+          },
+        },
       });
+      await postMessageToWebview(page, twins('Verify'));
+      await page.locator('[data-testid="acceptanceCriteria-item-2"] .checklist-text').click();
+      await page.locator('[data-testid="acceptanceCriteria-item-input-2"]').fill('Edited');
+      await clearPostedMessages(page);
+      // The edited item is renamed on disk; the other Verify must not take the edit
+      await postMessageToWebview(page, twins('Renamed on disk'));
+
+      await expect(page.locator('.checklist-item-input')).toHaveCount(0);
+      const messages = await getPostedMessages(page);
+      expect(messages.filter((m) => m.type === 'updateField')).toHaveLength(0);
+    });
+
+    test('clicking the checkbox of the item being edited toggles it and keeps the edit open', async ({
+      page,
+    }) => {
+      await page.locator('[data-testid="acceptanceCriteria-item-2"] .checklist-text').click();
+      const input = page.locator('[data-testid="acceptanceCriteria-item-input-2"]');
+      await input.fill('Still typing');
+      await clearPostedMessages(page);
+
+      await page.locator('[data-testid="acceptanceCriteria-toggle-2"]').click();
+
+      // The toggle names the text on disk; the edit is not saved under it
+      const messages = await getPostedMessages(page);
+      expect(messages).toEqual([
+        {
+          type: 'toggleChecklistItem',
+          listType: 'acceptanceCriteria',
+          itemId: 2,
+          itemText: 'Second acceptance criterion',
+          itemChecked: false,
+        },
+      ]);
+      await expect(input).toHaveValue('Still typing');
     });
 
     test('cancels edit on Escape without saving', async ({ page }) => {
@@ -952,6 +1006,7 @@ test.describe('Task Detail', () => {
         listType: 'definitionOfDone',
         itemId: 1,
         itemText: 'Tests pass',
+        itemChecked: false,
       });
     });
 

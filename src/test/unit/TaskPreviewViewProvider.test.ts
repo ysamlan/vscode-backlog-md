@@ -588,9 +588,13 @@ describe('TaskPreviewViewProvider', () => {
       listType: 'acceptanceCriteria',
       itemId: 1,
       itemText: 'Shown text',
+      itemChecked: false,
     });
 
-    expect(toggleSpy).toHaveBeenCalledWith('TASK-1', 'acceptanceCriteria', 1, parser, 'Shown text');
+    expect(toggleSpy).toHaveBeenCalledWith('TASK-1', 'acceptanceCriteria', 1, parser, {
+      text: 'Shown text',
+      checked: false,
+    });
     expect(onTaskUpdated).toHaveBeenCalled();
     expect(webview.postMessage).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -645,16 +649,17 @@ describe('TaskPreviewViewProvider', () => {
       listType: 'acceptanceCriteria',
       itemId: 1,
       itemText: 'Shown text',
+      itemChecked: false,
     });
 
-    expect(toggleSpy).toHaveBeenCalledWith('TASK-A', 'acceptanceCriteria', 1, parser, 'Shown text');
-    expect(toggleSpy).not.toHaveBeenCalledWith(
-      'TASK-B',
-      'acceptanceCriteria',
-      1,
-      parser,
-      'Shown text'
-    );
+    expect(toggleSpy).toHaveBeenCalledWith('TASK-A', 'acceptanceCriteria', 1, parser, {
+      text: 'Shown text',
+      checked: false,
+    });
+    expect(toggleSpy).not.toHaveBeenCalledWith('TASK-B', 'acceptanceCriteria', 1, parser, {
+      text: 'Shown text',
+      checked: false,
+    });
 
     toggleSpy.mockRestore();
   });

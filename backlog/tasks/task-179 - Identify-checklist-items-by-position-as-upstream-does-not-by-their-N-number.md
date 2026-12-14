@@ -4,7 +4,7 @@ title: 'Identify checklist items by position, as upstream does, not by their #N 
 status: Done
 assignee: []
 created_date: '2026-12-14T03:34:00Z'
-updated_date: '2026-12-14T13:36:00Z'
+updated_date: '2026-12-14T13:41:00Z'
 labels:
   - upstream-parity
 dependencies:
@@ -64,6 +64,8 @@ Kept divergence: a toggle flips only that line's checkbox, where upstream's save
 TASK-176 folded in: the positional toggle reaches every item the parser shows, including legacy items without `#N` and indented items. Filed TASK-181 for the remaining difference: the parser reads more lines as items than upstream's pattern does (indented, uppercase X, unspaced).
 
 Local Codex review (2 x P2): with position as the ID, a list that changes on disk before the view refreshes could make a click or an inline edit hit another item (the old #N lookup was stable when numbers were). Fixed: both views send the item's text with toggleChecklistItem (itemText), and the writer flips nothing when the item at that position has other text. Checklist.svelte remembers the edited item's text and saves to the item at that position with that text, else the first item with that text, else drops the edit (the item is gone or changed on disk). Upstream's web UI has the same race; these guards don't change the file format. Tests: two writer tests, provider pass-through, and a Playwright test that reorders the list mid-edit (it fails with the old lookup).
+
+Second local Codex pass (4 x P2), all fixed: (1) an edit whose text named two items could move to the other one after a rename on disk: it now moves only when its original text was unique; (2) the editor stayed drawn on the old row after a reorder: the edited item is resolved on every refresh and the editor renders on its row (moving it blurs the input, which saves the edit to that item); (3) clicking the edited item's checkbox saved the edit on blur first, so the toggle named stale text and was refused: mousedown on that checkbox no longer ends the edit; (4) two items with the same text could swap unnoticed: the toggle also carries the checked state, and the writer refuses when either differs. Tests: a writer test for the checked state, and Playwright tests for the reorder, the ambiguous rename and the checkbox click; each failed without its fix.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

@@ -171,6 +171,21 @@ function removeLinksTo(frontmatter: FrontmatterData, taskId: string, holderId: s
   return changed;
 }
 
+/** A checklist item as a view showed it, sent with a toggle */
+export interface ShownChecklistItem {
+  text: string;
+  checked: boolean;
+}
+
+/** The item a toggle message says the view showed, when it says (older views send none) */
+export function shownChecklistItem(message: {
+  itemText?: string;
+  itemChecked?: boolean;
+}): ShownChecklistItem | undefined {
+  const { itemText: text, itemChecked: checked } = message;
+  return text === undefined || checked === undefined ? undefined : { text, checked };
+}
+
 /**
  * Submitted checklist text's items as the parser would read them (upstream's model, which
  * checklistItemsEqual compares): whether checked, and the text, in order. An item's number is
@@ -1720,9 +1735,9 @@ export class BacklogWriter {
     listType: 'acceptanceCriteria' | 'definitionOfDone',
     itemId: number,
     parser: BacklogParser,
-    /** The item's text as the view showed it: when the item at that position now has other
-     *  text (the list changed on disk before the view refreshed), nothing is toggled */
-    itemText?: string
+    /** The item as the view showed it: when the item at that position now differs (the list
+     *  changed on disk before the view refreshed), nothing is toggled */
+    shown?: ShownChecklistItem
   ): Promise<void> {
     const task = await this.getEditableTask(taskId, parser);
 
@@ -1742,7 +1757,8 @@ export class BacklogWriter {
     // The item at that position, as the parser shows it (upstream numbers items by position,
     // whatever #N they carry)
     const item = checklistItemLines(section, listType)[itemId - 1];
-    if (!item || (itemText !== undefined && item.text !== itemText)) return;
+    if (!item) return;
+    if (shown && (item.text !== shown.text || item.checked !== shown.checked)) return;
     const at = sectionStart + item.checkAt;
     const toggled =
       content.slice(0, at) + (content[at] === ' ' ? 'x' : ' ') + content.slice(at + 1);

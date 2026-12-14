@@ -95,7 +95,8 @@
   function handleToggleChecklistItem(
     listType: 'acceptanceCriteria' | 'definitionOfDone',
     itemId: number,
-    itemText: string
+    itemText: string,
+    itemChecked: boolean
   ) {
     if (!task) return;
     // Send the displayed task's identity so the extension toggles the task whose
@@ -109,6 +110,7 @@
       listType,
       itemId,
       itemText,
+      itemChecked,
     });
   }
 

@@ -1165,7 +1165,35 @@ status: To Do
       vi.mocked(fs.readFileSync).mockReturnValue(content);
       mockReaddirSync(['task-1.md']);
 
-      await writer.toggleChecklistItem('TASK-1', 'acceptanceCriteria', 1, mockParser, 'A clicked');
+      await writer.toggleChecklistItem('TASK-1', 'acceptanceCriteria', 1, mockParser, {
+        text: 'A clicked',
+        checked: false,
+      });
+
+      expect(fs.writeFileSync).not.toHaveBeenCalled();
+    });
+
+    it('refuses a toggle when an item with the same text but another state took its place', async () => {
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [x] #2 Verify
+- [ ] #1 Verify
+<!-- AC:END -->
+`;
+      vi.mocked(fs.readFileSync).mockReturnValue(content);
+      mockReaddirSync(['task-1.md']);
+
+      // The view showed an unchecked Verify first
+      await writer.toggleChecklistItem('TASK-1', 'acceptanceCriteria', 1, mockParser, {
+        text: 'Verify',
+        checked: false,
+      });
 
       expect(fs.writeFileSync).not.toHaveBeenCalled();
     });
@@ -1185,7 +1213,10 @@ status: To Do
       vi.mocked(fs.readFileSync).mockReturnValue(content);
       mockReaddirSync(['task-1.md']);
 
-      await writer.toggleChecklistItem('TASK-1', 'acceptanceCriteria', 1, mockParser, 'A clicked');
+      await writer.toggleChecklistItem('TASK-1', 'acceptanceCriteria', 1, mockParser, {
+        text: 'A clicked',
+        checked: false,
+      });
 
       const writtenContent = vi.mocked(fs.writeFileSync).mock.calls[0][1] as string;
       expect(writtenContent).toContain('- [x] #1 A clicked');

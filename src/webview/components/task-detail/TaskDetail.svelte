@@ -113,8 +113,13 @@
     vscode.postMessage({ type: 'updateField', field: 'description', value: description });
   }
 
-  function handleToggleChecklist(listType: string, itemId: number, itemText: string) {
-    vscode.postMessage({ type: 'toggleChecklistItem', listType, itemId, itemText });
+  function handleToggleChecklist(
+    listType: string,
+    itemId: number,
+    itemText: string,
+    itemChecked: boolean
+  ) {
+    vscode.postMessage({ type: 'toggleChecklistItem', listType, itemId, itemText, itemChecked });
   }
 
   function handleUpdateAcceptanceCriteria(text: string) {
