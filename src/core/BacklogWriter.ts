@@ -14,22 +14,23 @@ import {
   TaskStatus,
 } from './types';
 import { normalizePriorityValue } from './priorityConfig';
-import { ARCHIVED_TASK_FOLDERS, BacklogParser, CHECKLIST_ITEM_PATTERN } from './BacklogParser';
+import { ARCHIVED_TASK_FOLDERS, BacklogParser } from './BacklogParser';
 import { formatUtcTimestamp, normalizeDueDate, normalizeStoredTimestamp } from './utcTimestamp';
 import { FRONTMATTER_SCHEMA, REWRITE_SCHEMA, untagOwnedTimestamps } from './frontmatterSchema';
 import { isDeepStrictEqual } from 'util';
 import {
   bodyStart,
   scanBody,
+  checklistItemLines,
   CHECKLIST_KEYS,
   type BodySection,
   findSection,
-  foreignBlockRanges,
   keepsLegacyText,
   legacySectionHeading,
   milestoneDescription,
   milestoneDescriptionRange,
   milestoneHeadingLine,
+  parseChecklistLine,
   scanSections,
   sectionContent,
   sectionBodyRange,
@@ -170,19 +171,32 @@ function removeLinksTo(frontmatter: FrontmatterData, taskId: string, holderId: s
   return changed;
 }
 
+/** A checklist item as a view showed it, sent with a toggle */
+export interface ShownChecklistItem {
+  text: string;
+  checked: boolean;
+}
+
+/** The item a toggle message says the view showed, when it says (older views send none) */
+export function shownChecklistItem(message: {
+  itemText?: string;
+  itemChecked?: boolean;
+}): ShownChecklistItem | undefined {
+  const { itemText: text, itemChecked: checked } = message;
+  return text === undefined || checked === undefined ? undefined : { text, checked };
+}
+
 /**
- * A checklist's items as the parser reads them (upstream's model, which checklistItemsEqual
- * compares): the #id (or, without one, its position), whether checked, and the text.
+ * Submitted checklist text's items as the parser would read them (upstream's model, which
+ * checklistItemsEqual compares): whether checked, and the text, in order. An item's number is
+ * its position, so a save that only renumbers a list (the editor numbers by position) leaves it
+ * as written.
  */
-function checklistItems(text: string): Array<[number, boolean, string]> {
-  const items: Array<[number, boolean, string]> = [];
-  for (const line of text.split('\n')) {
-    const match = line.trim().match(CHECKLIST_ITEM_PATTERN);
-    if (!match) continue;
-    const id = match[2] ? Number.parseInt(match[2], 10) : items.length + 1;
-    items.push([id, match[1] !== ' ', match[3].trim()]);
-  }
-  return items;
+function checklistItems(text: string): Array<[boolean, string]> {
+  return text.split('\n').flatMap((line) => {
+    const item = parseChecklistLine(line);
+    return item ? [[item.checked, item.text] as [boolean, string]] : [];
+  });
 }
 
 /**
@@ -963,12 +977,9 @@ export class BacklogWriter {
       const raw = (updates as Record<string, unknown>)[listType];
       if (raw === undefined) continue;
       const content = normalizeToLF(String(raw));
-      const range = this.findChecklistSectionRange(updatedBody, listType);
-      // Items in an example block in the section are text, as the parser reads them
-      const current = range
-        ? withoutForeignBlocks(updatedBody.slice(range.start, range.end), listType)
-        : '';
-      if (isDeepStrictEqual(checklistItems(content), checklistItems(current))) continue;
+      if (isDeepStrictEqual(checklistItems(content), this.checklistShown(updatedBody, listType))) {
+        continue;
+      }
       updatedBody = this.updateChecklistInBody(updatedBody, listType, content);
     }
     for (const sectionKey of [
@@ -1434,25 +1445,22 @@ export class BacklogWriter {
           'known section title ends a section. Ask the user to put section markers around ' +
           'each section in the Markdown file, then retry.'
       );
-    const items = (body: string, key: 'acceptanceCriteria' | 'definitionOfDone') => {
-      const range = this.findChecklistSectionRange(body, key);
-      return checklistItems(
-        range ? withoutForeignBlocks(body.slice(range.start, range.end), key) : ''
-      );
-    };
     const raw = updates as Record<string, unknown>;
     // The checklists this edit changes (one sent unchanged is left as it was)
     const editedLists = (['acceptanceCriteria', 'definitionOfDone'] as const).filter(
       (key) =>
         raw[key] !== undefined &&
-        !isDeepStrictEqual(items(before, key), checklistItems(normalizeToLF(String(raw[key]))))
+        !isDeepStrictEqual(
+          this.checklistShown(before, key),
+          checklistItems(normalizeToLF(String(raw[key])))
+        )
     );
     for (const key of ['acceptanceCriteria', 'definitionOfDone'] as const) {
       const expected =
         raw[key] === undefined
-          ? items(before, key)
+          ? this.checklistShown(before, key)
           : checklistItems(normalizeToLF(String(raw[key])));
-      if (!isDeepStrictEqual(items(after, key), expected)) throw refuse(key);
+      if (!isDeepStrictEqual(this.checklistShown(after, key), expected)) throw refuse(key);
     }
     const beforeSections = scanSections(before);
     // The writer never edits comments: the ones shown stay as they are
@@ -1591,16 +1599,16 @@ export class BacklogWriter {
    * anything else in it is the caller's whole section and replaces it as given.
    */
   private static mergeChecklist(existing: string, submitted: string, key: SectionKey): string {
-    const isItem = (line: string) => CHECKLIST_ITEM_PATTERN.test(line.trim());
+    const isItem = (line: string) => parseChecklistLine(line) !== undefined;
     const submittedLines = submitted.split('\n').filter((line) => line.trim() !== '');
     if (!submittedLines.every(isItem)) return submitted;
-    const masked = foreignBlockRanges(existing, key);
+    const itemStarts = new Set(checklistItemLines(existing, key).map((item) => item.start));
     const lines: string[] = [];
     let offset = 0;
     for (const line of existing.split('\n')) {
       const start = offset;
       offset += line.length + 1;
-      if (!isItem(line) || masked.some((range) => start >= range.start && start < range.end)) {
+      if (!itemStarts.has(start)) {
         lines.push(line);
         continue;
       }
@@ -1726,7 +1734,10 @@ export class BacklogWriter {
     taskId: string,
     listType: 'acceptanceCriteria' | 'definitionOfDone',
     itemId: number,
-    parser: BacklogParser
+    parser: BacklogParser,
+    /** The item as the view showed it: when the item at that position now differs (the list
+     *  changed on disk before the view refreshed), nothing is toggled */
+    shown?: ShownChecklistItem
   ): Promise<void> {
     const task = await this.getEditableTask(taskId, parser);
 
@@ -1734,36 +1745,23 @@ export class BacklogWriter {
     const hasCRLF = detectCRLF(rawContent);
     const content = normalizeToLF(rawContent);
 
-    // Find and toggle the specific checklist item by its #id.
-    // This is in the markdown body, not YAML, so regex is appropriate here.
-    const regex = new RegExp(`^(- \\[)([ xX])(\\]\\s*#${itemId}\\s+.*)$`, 'gm');
-    const toggle = (_match: string, prefix: string, check: string, suffix: string) =>
-      `${prefix}${check === ' ' ? 'x' : ' '}${suffix}`;
-
-    // Scope the replace to the targeted section so that, e.g., toggling Acceptance
-    // Criteria #1 never flips Definition of Done #1 (both lists number from #1). The body is
-    // scanned alone, from where the parser splits it, so YAML is never scanned.
+    // Scope the toggle to the targeted section so that, e.g., toggling Acceptance Criteria
+    // item 1 never flips Definition of Done item 1. The body is scanned alone, from where the
+    // parser splits it, so YAML is never scanned.
     const start = bodyStart(content);
     const bodyRange = this.findChecklistSectionRange(content.slice(start), listType);
-    const range = bodyRange && {
-      start: start + bodyRange.start,
-      end: start + bodyRange.end,
-    };
     // No such checklist: nothing the UI showed to toggle
-    if (!range) return;
-    // An item in another family's block in the section (an example) is text
-    const section = content.slice(range.start, range.end);
-    const masked = foreignBlockRanges(section, listType);
-    const isMasked = (at: number) => masked.some((r) => at >= r.start && at < r.end);
+    if (!bodyRange) return;
+    const sectionStart = start + bodyRange.start;
+    const section = content.slice(sectionStart, start + bodyRange.end);
+    // The item at that position, as the parser shows it (upstream numbers items by position,
+    // whatever #N they carry)
+    const item = checklistItemLines(section, listType)[itemId - 1];
+    if (!item) return;
+    if (shown && (item.text !== shown.text || item.checked !== shown.checked)) return;
+    const at = sectionStart + item.checkAt;
     const toggled =
-      content.slice(0, range.start) +
-      section.replace(
-        regex,
-        (match: string, prefix: string, check: string, suffix: string, at: number) =>
-          isMasked(at) ? match : toggle(match, prefix, check, suffix)
-      ) +
-      content.slice(range.end);
-    if (toggled === content) return;
+      content.slice(0, at) + (content[at] === ' ' ? 'x' : ' ') + content.slice(at + 1);
 
     // Only the checkbox and the timestamp lines change, so the rest of the file stays as
     // written. A header whose dates can't be edited in place (a quoted key, an anchor, a
@@ -1838,6 +1836,19 @@ export class BacklogWriter {
    * that section: the section updateChecklistInBody replaces, between its markers or from its
    * heading to the next; null when there is none, or when its markers are ambiguous.
    */
+  /** The items the parser shows for a checklist in `body`, as checklistItems gives them. */
+  private checklistShown(
+    body: string,
+    listType: 'acceptanceCriteria' | 'definitionOfDone'
+  ): Array<[boolean, string]> {
+    const range = this.findChecklistSectionRange(body, listType);
+    if (!range) return [];
+    return checklistItemLines(body.slice(range.start, range.end), listType).map((item) => [
+      item.checked,
+      item.text,
+    ]);
+  }
+
   private findChecklistSectionRange(
     content: string,
     listType: 'acceptanceCriteria' | 'definitionOfDone'

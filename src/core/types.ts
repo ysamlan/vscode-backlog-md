@@ -382,6 +382,9 @@ export type WebviewMessage =
       taskId: string;
       listType: 'acceptanceCriteria' | 'definitionOfDone';
       itemId: number;
+      /** The item as the view showed it; a toggle is refused when it no longer matches */
+      itemText?: string;
+      itemChecked?: boolean;
       filePath?: string;
       source?: TaskSource;
       branch?: string;

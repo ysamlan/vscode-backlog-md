@@ -3,7 +3,12 @@ import { createDependencyLookup, resolveDependencyBlockers } from '../core/depen
 import * as fs from 'fs';
 import * as path from 'path';
 import { BacklogParser, computeSubtasks } from '../core/BacklogParser';
-import { BacklogWriter, computeContentHash, FileConflictError } from '../core/BacklogWriter';
+import {
+  BacklogWriter,
+  computeContentHash,
+  FileConflictError,
+  shownChecklistItem,
+} from '../core/BacklogWriter';
 import {
   isArchivedTask,
   isReadOnlyTask,
@@ -502,6 +507,8 @@ export class TaskDetailProvider {
     milestoneTitle?: string;
     listType?: 'acceptanceCriteria' | 'definitionOfDone';
     itemId?: number;
+    itemText?: string;
+    itemChecked?: boolean;
     field?: string;
     value?: string | string[];
     label?: string;
@@ -563,7 +570,8 @@ export class TaskDetailProvider {
               TaskDetailProvider.currentTaskId,
               message.listType,
               message.itemId,
-              this.parser
+              this.parser,
+              shownChecklistItem(message)
             );
             await this.openTask(
               TaskDetailProvider.currentTaskRef ?? { taskId: TaskDetailProvider.currentTaskId },

@@ -985,6 +985,46 @@ export function sectionContent(text: string): string {
   return text.replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd();
 }
 
+/**
+ * A checklist item line, once trimmed: "- [ ] #1 Item text" or "- [x] Item text". Groups: the
+ * check mark and the text; a leading `#N` is not part of the text.
+ */
+export const CHECKLIST_ITEM_PATTERN = /^-\s*\[([ xX])\]\s*(?:#\d+\s+)?(.+)$/;
+
+/** A line's check mark and text when it is a checklist item. */
+export function parseChecklistLine(line: string): { checked: boolean; text: string } | undefined {
+  const match = line.trim().match(CHECKLIST_ITEM_PATTERN);
+  return match ? { checked: match[1] !== ' ', text: match[2].trim() } : undefined;
+}
+
+/** A checklist item in a section's text: its line's offset and its check mark's. */
+export interface ChecklistLine {
+  start: number;
+  checkAt: number;
+  checked: boolean;
+  text: string;
+}
+
+/**
+ * A checklist section's items in order, as the parser shows them and the writer edits them.
+ * An item is identified by its position in this list, as upstream numbers items
+ * (parseAllCriteria): the `#N` written is not its ID. A line in another family's block (an
+ * example) is text. Offsets are in `text`.
+ */
+export function checklistItemLines(text: string, key: SectionKey): ChecklistLine[] {
+  const masked = foreignBlockRanges(text, key);
+  const items: ChecklistLine[] = [];
+  let offset = 0;
+  for (const line of text.split('\n')) {
+    const start = offset;
+    offset += line.length + 1;
+    if (masked.some((range) => start >= range.start && start < range.end)) continue;
+    const item = parseChecklistLine(line);
+    if (item) items.push({ start, checkAt: start + line.indexOf('[') + 1, ...item });
+  }
+  return items;
+}
+
 /** A section's text without other families' blocks in it (see foreignBlockRanges). */
 export function withoutForeignBlocks(text: string, key: SectionKey): string {
   const kept: string[] = [];

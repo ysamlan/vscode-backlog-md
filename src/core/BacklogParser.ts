@@ -28,12 +28,12 @@ import { FRONTMATTER_SCHEMA } from './frontmatterSchema';
 import { parseCommentsSection } from './taskComments';
 import {
   bodyStart,
+  checklistItemLines,
   findSection,
   milestoneDescription,
   scanBody,
   sectionContent,
   sectionText,
-  withoutForeignBlocks,
   type SectionKey,
 } from './sectionScanner';
 
@@ -167,12 +167,6 @@ export const ARCHIVED_TASK_FOLDERS = ['archive/tasks', 'completed', 'archive/dra
 /**
  * Parses Backlog.md task files from the filesystem
  */
-/**
- * A checklist item line, once trimmed: "- [ ] #1 Item text" or "- [x] Item text". Groups: the
- * check mark, the optional #id, the text. The writer uses it too, to compare checklists.
- */
-export const CHECKLIST_ITEM_PATTERN = /^-\s*\[([ xX])\]\s*(?:#(\d+)\s+)?(.+)$/;
-
 export class BacklogParser {
   private cachedConfig: BacklogConfig | undefined;
   private cachedConfigMtime: number | undefined;
@@ -620,19 +614,16 @@ export class BacklogParser {
     // stays an example when the editor saves it back (upstream trims it)
     const text = (key: SectionKey) =>
       sectionContent(sectionText(body, key, sections) ?? '') || undefined;
-    // Items in another family's block (an example NOTES block in the AC body) are text. With
-    // ambiguous markers (a BEGIN never closed...) there are none, as upstream's parseChecklist
-    const checklist = (key: SectionKey): ChecklistItem[] => {
-      const items: ChecklistItem[] = [];
-      if (malformed.has(key)) return items;
-      for (const line of withoutForeignBlocks(sectionText(body, key, sections) ?? '', key).split(
-        '\n'
-      )) {
-        const item = this.parseChecklistItem(line.trim(), items.length + 1);
-        if (item) items.push(item);
-      }
-      return items;
-    };
+    // Numbered by position, as upstream numbers them. With ambiguous markers (a BEGIN never
+    // closed...) there are none, as upstream's parseChecklist
+    const checklist = (key: SectionKey): ChecklistItem[] =>
+      malformed.has(key)
+        ? []
+        : checklistItemLines(sectionText(body, key, sections) ?? '', key).map((item, i) => ({
+            id: i + 1,
+            checked: item.checked,
+            text: item.text,
+          }));
 
     // Title from the first `# ` heading, when frontmatter has none
     if (!task.title) {
@@ -914,18 +905,6 @@ export class BacklogParser {
     const written = value.trim();
     const stripped = written.replace(/^[○◒●◑]\s*/, '').trim();
     return match(written) ?? match(stripped) ?? stripped;
-  }
-
-  private parseChecklistItem(line: string, fallbackIndex: number): ChecklistItem | undefined {
-    // Match patterns like "- [ ] #1 Item text" or "- [x] Item text"
-    const match = line.match(CHECKLIST_ITEM_PATTERN);
-    if (!match) return undefined;
-
-    return {
-      id: match[2] ? parseInt(match[2], 10) : fallbackIndex,
-      checked: match[1].toLowerCase() === 'x',
-      text: match[3].trim(),
-    };
   }
 
   /**

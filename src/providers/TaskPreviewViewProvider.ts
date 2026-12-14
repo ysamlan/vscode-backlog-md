@@ -9,7 +9,7 @@ import {
   isReadOnlyTask,
   getReadOnlyTaskContext,
 } from '../core/types';
-import { BacklogWriter } from '../core/BacklogWriter';
+import { BacklogWriter, shownChecklistItem } from '../core/BacklogWriter';
 import { computeSubtasks } from '../core/BacklogParser';
 import { openWorkspaceFile, isValidLinkString } from '../core/openWorkspaceFile';
 import { createMarkdownRenderer } from './webviewMarkdown';
@@ -210,7 +210,13 @@ export class TaskPreviewViewProvider extends BaseViewProvider {
 
         try {
           const writer = new BacklogWriter();
-          await writer.toggleChecklistItem(task.id, message.listType, message.itemId, this.parser);
+          await writer.toggleChecklistItem(
+            task.id,
+            message.listType,
+            message.itemId,
+            this.parser,
+            shownChecklistItem(message)
+          );
           this.onTaskUpdated?.();
           await this.refresh();
         } catch (error) {

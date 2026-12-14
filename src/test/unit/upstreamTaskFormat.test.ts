@@ -918,13 +918,14 @@ describe('local Codex review follow-ups, round 10', () => {
     expect(task?.status).toBe('Done');
   });
 
-  it('saves a checklist whose only change is an item number', async () => {
-    const filePath = writeFile(
-      'tasks/task-1 - Ids.md',
-      '---\nid: TASK-1\ntitle: Ids\nstatus: To Do\n---\n\n## Acceptance Criteria\n<!-- AC:BEGIN -->\n- [ ] #2 First\n<!-- AC:END -->\n'
-    );
+  it('leaves a checklist alone when a save only changes an item number (TASK-179)', async () => {
+    // Items are numbered by position, as upstream numbers them; its checklistItemsEqual then
+    // finds the list unchanged and keeps it as written
+    const content =
+      '---\nid: TASK-1\ntitle: Ids\nstatus: To Do\n---\n\n## Acceptance Criteria\n<!-- AC:BEGIN -->\n- [ ] #2 First\n<!-- AC:END -->\n';
+    const filePath = writeFile('tasks/task-1 - Ids.md', content);
     await writer.updateTask('TASK-1', { acceptanceCriteria: '- [ ] #1 First' } as never, parser);
-    expect(fs.readFileSync(filePath, 'utf-8')).toContain('- [ ] #1 First');
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(content);
   });
 });
 

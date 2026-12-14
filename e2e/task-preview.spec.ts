@@ -489,6 +489,8 @@ test.describe('Task Preview Panel', () => {
         taskId: 'TASK-10.1',
         listType: 'acceptanceCriteria',
         itemId: 2,
+        itemText: 'Campaign executed',
+        itemChecked: false,
       });
     });
   });

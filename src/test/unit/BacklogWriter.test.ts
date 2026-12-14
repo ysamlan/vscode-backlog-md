@@ -1031,7 +1031,8 @@ status: To Do
       expect(writtenContent).toContain('- [x] #2 Tests passing');
     });
 
-    it('should handle multiple items with same ID gracefully', async () => {
+    it('toggles only the item at the position given when two items share a #N', async () => {
+      // Upstream addresses items by position (parseAllCriteria, --check-ac, its web UI)
       const content = `---
 id: TASK-1
 title: Test
@@ -1046,12 +1047,199 @@ status: To Do
       vi.mocked(fs.readFileSync).mockReturnValue(content);
       mockReaddirSync(['task-1.md']);
 
+      await writer.toggleChecklistItem('TASK-1', 'acceptanceCriteria', 2, mockParser);
+
+      const writtenContent = vi.mocked(fs.writeFileSync).mock.calls[0][1] as string;
+      expect(writtenContent).toContain('- [ ] #1 First with ID 1');
+      expect(writtenContent).toContain('- [x] #1 Second with same ID 1');
+    });
+
+    it('toggles items by position, whatever #N they carry', async () => {
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #3 First
+- [ ] #1 Second
+<!-- AC:END -->
+`;
+      vi.mocked(fs.readFileSync).mockReturnValue(content);
+      mockReaddirSync(['task-1.md']);
+
       await writer.toggleChecklistItem('TASK-1', 'acceptanceCriteria', 1, mockParser);
 
       const writtenContent = vi.mocked(fs.writeFileSync).mock.calls[0][1] as string;
-      // Both should be toggled since they have the same ID
-      expect(writtenContent).toContain('- [x] #1 First with ID 1');
-      expect(writtenContent).toContain('- [x] #1 Second with same ID 1');
+      expect(writtenContent).toContain('- [x] #3 First');
+      expect(writtenContent).toContain('- [ ] #1 Second');
+    });
+
+    it('toggles a legacy item without #N (TASK-176)', async () => {
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Acceptance Criteria
+
+- [ ] First without a number
+- [ ] Second without a number
+`;
+      vi.mocked(fs.readFileSync).mockReturnValue(content);
+      mockReaddirSync(['task-1.md']);
+
+      await writer.toggleChecklistItem('TASK-1', 'acceptanceCriteria', 2, mockParser);
+
+      const writtenContent = vi.mocked(fs.writeFileSync).mock.calls[0][1] as string;
+      expect(writtenContent).toContain('- [ ] First without a number');
+      expect(writtenContent).toContain('- [x] Second without a number');
+    });
+
+    it('toggles an indented item the parser shows (TASK-176)', async () => {
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Acceptance Criteria
+
+  - [X] #1 Indented and checked
+- [ ] #2 Plain
+`;
+      vi.mocked(fs.readFileSync).mockReturnValue(content);
+      mockReaddirSync(['task-1.md']);
+
+      await writer.toggleChecklistItem('TASK-1', 'acceptanceCriteria', 1, mockParser);
+
+      const writtenContent = vi.mocked(fs.writeFileSync).mock.calls[0][1] as string;
+      expect(writtenContent).toContain('\n  - [ ] #1 Indented and checked\n');
+      expect(writtenContent).toContain('- [ ] #2 Plain');
+    });
+
+    it('does not count items in another family block of the section', async () => {
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+<!-- SECTION:NOTES:BEGIN -->
+- [ ] #1 Example in a notes block
+<!-- SECTION:NOTES:END -->
+- [ ] #1 Real first
+- [ ] #2 Real second
+<!-- AC:END -->
+`;
+      vi.mocked(fs.readFileSync).mockReturnValue(content);
+      mockReaddirSync(['task-1.md']);
+
+      await writer.toggleChecklistItem('TASK-1', 'acceptanceCriteria', 1, mockParser);
+
+      const writtenContent = vi.mocked(fs.writeFileSync).mock.calls[0][1] as string;
+      expect(writtenContent).toContain('- [ ] #1 Example in a notes block');
+      expect(writtenContent).toContain('- [x] #1 Real first');
+      expect(writtenContent).toContain('- [ ] #2 Real second');
+    });
+
+    it('refuses a toggle whose item text no longer matches the item at that position', async () => {
+      // The list changed on disk after the view showed it: the position now names another item
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 B moved up
+- [ ] #2 A clicked
+<!-- AC:END -->
+`;
+      vi.mocked(fs.readFileSync).mockReturnValue(content);
+      mockReaddirSync(['task-1.md']);
+
+      await writer.toggleChecklistItem('TASK-1', 'acceptanceCriteria', 1, mockParser, {
+        text: 'A clicked',
+        checked: false,
+      });
+
+      expect(fs.writeFileSync).not.toHaveBeenCalled();
+    });
+
+    it('refuses a toggle when an item with the same text but another state took its place', async () => {
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [x] #2 Verify
+- [ ] #1 Verify
+<!-- AC:END -->
+`;
+      vi.mocked(fs.readFileSync).mockReturnValue(content);
+      mockReaddirSync(['task-1.md']);
+
+      // The view showed an unchecked Verify first
+      await writer.toggleChecklistItem('TASK-1', 'acceptanceCriteria', 1, mockParser, {
+        text: 'Verify',
+        checked: false,
+      });
+
+      expect(fs.writeFileSync).not.toHaveBeenCalled();
+    });
+
+    it('toggles when the item text sent matches the item at that position', async () => {
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 A clicked
+<!-- AC:END -->
+`;
+      vi.mocked(fs.readFileSync).mockReturnValue(content);
+      mockReaddirSync(['task-1.md']);
+
+      await writer.toggleChecklistItem('TASK-1', 'acceptanceCriteria', 1, mockParser, {
+        text: 'A clicked',
+        checked: false,
+      });
+
+      const writtenContent = vi.mocked(fs.writeFileSync).mock.calls[0][1] as string;
+      expect(writtenContent).toContain('- [x] #1 A clicked');
+    });
+
+    it('leaves the file alone for a position past the last item', async () => {
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Acceptance Criteria
+
+- [ ] #1 Only
+- [ ] #3 Numbered past the count
+`;
+      vi.mocked(fs.readFileSync).mockReturnValue(content);
+      mockReaddirSync(['task-1.md']);
+
+      await writer.toggleChecklistItem('TASK-1', 'acceptanceCriteria', 3, mockParser);
+
+      expect(fs.writeFileSync).not.toHaveBeenCalled();
     });
   });
 
@@ -2670,6 +2858,34 @@ status: To Do
   });
 
   describe('updateTask: checklist text updates', () => {
+    it('leaves a list alone when the save only renumbers it (items compare by position)', async () => {
+      // The editor writes items numbered by position; upstream's checklistItemsEqual compares
+      // the positional index too, so an unchanged list keeps the numbers written
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 First
+- [x] #1 Second
+<!-- AC:END -->
+`;
+      vi.mocked(fs.readFileSync).mockReturnValue(content);
+      mockReaddirSync(['task-1.md']);
+
+      await writer.updateTask(
+        'TASK-1',
+        { acceptanceCriteria: '- [ ] #1 First\n- [x] #2 Second' } as never,
+        mockParser
+      );
+
+      const written = vi.mocked(fs.writeFileSync).mock.calls.at(-1)?.[1] as string | undefined;
+      expect(written ?? content).toContain('- [x] #1 Second');
+    });
+
     it('should update acceptance criteria content between markers', async () => {
       const content = `---
 id: TASK-1
