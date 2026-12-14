@@ -6,7 +6,7 @@ title: >-
 status: Done
 assignee: []
 created_date: '2026-12-13T22:24:00Z'
-updated_date: '2026-12-14T03:23:00Z'
+updated_date: '2026-12-14T03:34:00Z'
 labels:
   - upstream-parity
 dependencies:
@@ -95,6 +95,15 @@ Codex passes 2 and 3:
 - **Fixed:** keepsLegacyText keeps first-line indentation, so indenting a heading into code doesn't count as keeping it.
 - **Root fix for the empty/repeated-heading class:** the writer now re-reads the edited body. A save after which a text section would not read back as sent (or, if unsent, as before) is refused, and nothing is written. This also covers the earlier declined case, a known title appended to kept unmarked text. Upstream's writer would write these; refusing loses nothing.
 - **Write comparison:** 0 mismatches against upstream's reading on 3 seeds × 4,000. About 30 more refusals per 4,000 adversarial bodies.
+
+Codex passes 4 and 5:
+- **Fixed:** the read-back check also covers checklists. A sent checklist must read back as sent, and an unsent one keeps its items, so kept text holding a stray AC marker can no longer empty the AC list.
+- **Fixed:** the read-back check also covers comments: the marked comments shown must stay the same.
+- **Fixed:** an unsent text section that took in an edited checklist may change with it, as a toggle changes it. This applies only when the checklist really changes.
+- **Fixed:** a Comments heading inside a text section's range is that section's text, as upstream's parseComments skips it.
+- **Follow-up TASK-179:** merged legacy lists can share an item `#N`, and a toggle flips both. That is the existing, tested behavior; upstream numbers items by position.
+- **Follow-up TASK-180:** Escape can't revert an autosaved append to an unmarked section with a real heading, because the keep-old-text rule refuses the revert. No data is lost.
+- **Declined:** the quadratic overlap check, which needs thousands of alternating headings in one body to matter.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

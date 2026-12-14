@@ -942,6 +942,29 @@ describe('the parser and writer read the same sections', () => {
     expect(fs.readFileSync(filePath, 'utf-8')).toBe(legacy);
   });
 
+  it('does not let an unchanged checklist sent along excuse hiding text', async () => {
+    const legacy = `${FRONTMATTER}\n## Description\n\n## Acceptance Criteria\n\n- [ ] #1 One\n\n## Extra\n\nDetails\n`;
+    const filePath = writeFile('tasks/task-9 - Sections.md', legacy);
+    await expect(
+      writer.updateTask(
+        'TASK-9',
+        { implementationPlan: 'Plan.', acceptanceCriteria: '- [ ] #1 One' } as never,
+        parser
+      )
+    ).rejects.toThrow('Cannot save: Description would read back differently.');
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(legacy);
+  });
+
+  it('refuses an edit after which the comments shown would change', async () => {
+    const legacy = `${FRONTMATTER}\n## Description\n\n## Comments\n\n<!-- COMMENTS:BEGIN -->\nauthor: @alice\ncreated: 2026-11-21T09:00:00Z\n\n---\n\nHello\n\n---\n<!-- COMMENTS:END -->\n\n## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\nReal\n<!-- SECTION:DESCRIPTION:END -->\n`;
+    const filePath = writeFile('tasks/task-9 - Sections.md', legacy);
+    expect((await parser.getTask('TASK-9'))?.comments?.map((c) => c.body)).toEqual(['Hello']);
+    await expect(writer.updateTask('TASK-9', { finalSummary: 'Done.' }, parser)).rejects.toThrow(
+      'Cannot save: Comments would read back differently.'
+    );
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(legacy);
+  });
+
   it('does not count indenting a heading into code as keeping the old text', async () => {
     const legacy = `${FRONTMATTER}\n## Description\n\n## Background\n\nDetails\n`;
     const filePath = writeFile('tasks/task-9 - Sections.md', legacy);

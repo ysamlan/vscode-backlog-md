@@ -22,6 +22,7 @@ import {
   bodyStart,
   scanBody,
   CHECKLIST_KEYS,
+  type BodySection,
   findSection,
   foreignBlockRanges,
   keepsLegacyText,
@@ -1440,8 +1441,11 @@ export class BacklogWriter {
       );
     };
     const raw = updates as Record<string, unknown>;
+    // The checklists this edit changes (one sent unchanged is left as it was)
     const editedLists = (['acceptanceCriteria', 'definitionOfDone'] as const).filter(
-      (key) => raw[key] !== undefined
+      (key) =>
+        raw[key] !== undefined &&
+        !isDeepStrictEqual(items(before, key), checklistItems(normalizeToLF(String(raw[key]))))
     );
     for (const key of ['acceptanceCriteria', 'definitionOfDone'] as const) {
       const expected =
@@ -1451,6 +1455,14 @@ export class BacklogWriter {
       if (!isDeepStrictEqual(items(after, key), expected)) throw refuse(key);
     }
     const beforeSections = scanSections(before);
+    // The writer never edits comments: the ones shown stay as they are
+    const comments = (body: string, sections: readonly BodySection[]) => {
+      const marked = findSection(sections, 'comments')?.marked;
+      return marked && body.slice(marked.bodyStart, marked.bodyEnd);
+    };
+    if (comments(before, beforeSections) !== comments(after, scanSections(after))) {
+      throw refuse('comments');
+    }
     for (const key of [
       'description',
       'implementationPlan',
@@ -1742,14 +1754,13 @@ export class BacklogWriter {
     // An item in another family's block in the section (an example) is text
     const section = content.slice(range.start, range.end);
     const masked = foreignBlockRanges(section, listType);
+    const isMasked = (at: number) => masked.some((r) => at >= r.start && at < r.end);
     const toggled =
       content.slice(0, range.start) +
       section.replace(
         regex,
         (match: string, prefix: string, check: string, suffix: string, at: number) =>
-          masked.some((r) => at >= r.start && at < r.end)
-            ? match
-            : toggle(match, prefix, check, suffix)
+          isMasked(at) ? match : toggle(match, prefix, check, suffix)
       ) +
       content.slice(range.end);
     if (toggled === content) return;
