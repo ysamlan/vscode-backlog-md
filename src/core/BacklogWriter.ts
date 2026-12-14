@@ -24,7 +24,9 @@ import {
   CHECKLIST_KEYS,
   findSection,
   foreignBlockRanges,
+  milestoneDescription,
   milestoneDescriptionRange,
+  milestoneHeadingLine,
   scanSections,
   sectionContent,
   sectionBodyRange,
@@ -297,38 +299,39 @@ interface FrontmatterData {
 }
 
 /**
- * Writes changes back to Backlog.md task files
- */
-/**
  * A milestone body with its description replaced: only the range the parser reads
  * (`milestoneDescriptionRange`, upstream's rule), so the text around it stays byte-for-byte.
- * With no Description section, one is added before the first `## ` heading, or at the end.
+ * With no Description section, one is added before the first `## ` line, or at the end.
  * Returns the body unchanged when the description already reads as `description`.
  */
 function withMilestoneDescription(body: string, description: string): string {
-  const text = description.replace(/^(?:[\t ]*\n)+/, '').trimEnd();
-  if (/^## /m.test(text)) {
+  const text = normalizeToLF(description)
+    .replace(/^(?:[\t ]*\n)+/, '')
+    .trimEnd();
+  if (milestoneHeadingLine(text) !== -1) {
     throw new Error(
       'A milestone description cannot contain a line starting with "## ": it would read back as a new section'
     );
   }
   const range = milestoneDescriptionRange(body);
   if (range) {
-    if (body.slice(range.start, range.end).trim() === text.trim()) {
+    if (milestoneDescription(body) === text.trim()) {
       return body;
     }
     return `${body.slice(0, range.start)}\n${text ? `\n${text}\n` : ''}${body.slice(range.end)}`;
   }
   const section = `## Description\n${text ? `\n${text}\n` : ''}`;
-  const heading = /(?:^|\n)## /.exec(body);
-  if (heading) {
-    const at = body[heading.index] === '\n' ? heading.index + 1 : heading.index;
+  const at = milestoneHeadingLine(body);
+  if (at !== -1) {
     return `${body.slice(0, at)}${section}\n${body.slice(at)}`;
   }
   const before = body.trimEnd();
   return `${before ? `${before}\n` : ''}\n${section}`;
 }
 
+/**
+ * Writes changes back to Backlog.md task files
+ */
 export class BacklogWriter {
   /**
    * Create a new milestone file in backlog/milestones.

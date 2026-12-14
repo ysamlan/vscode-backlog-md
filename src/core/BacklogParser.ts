@@ -27,8 +27,9 @@ import {
 import { FRONTMATTER_SCHEMA } from './frontmatterSchema';
 import { parseCommentsSection } from './taskComments';
 import {
+  bodyStart,
   findSection,
-  milestoneDescriptionRange,
+  milestoneDescription,
   scanBody,
   sectionContent,
   sectionText,
@@ -817,11 +818,9 @@ export class BacklogParser {
     // The body's Description section, read as upstream does (BacklogWriter.updateMilestone
     // writes the same range). A frontmatter `description`, which upstream ignores, is a
     // fallback for older files with no such section.
-    const body = bodyLines.join('\n');
-    const range = milestoneDescriptionRange(body);
-    const description = range
-      ? body.slice(range.start, range.end).trim()
-      : String(rawFrontmatter?.description || '').trim();
+    const description =
+      milestoneDescription(content.slice(bodyStart(content))) ??
+      String(rawFrontmatter?.description || '').trim();
 
     if (!id || !name) return undefined;
     return {

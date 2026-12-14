@@ -178,6 +178,16 @@ describe('milestone description edits', () => {
     );
   });
 
+  it('writes CRLF description text without doubling carriage returns', async () => {
+    const filePath = writeMilestone(
+      '---\r\nid: m-1\r\ntitle: Launch\r\n---\r\n\r\n## Description\r\n\r\nOld\r\n'
+    );
+    await writer.updateMilestone('m-1', { description: 'A\r\nB' }, new BacklogParser(backlog));
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(
+      '---\r\nid: m-1\r\ntitle: Launch\r\n---\r\n\r\n## Description\r\n\r\nA\r\nB\r\n'
+    );
+  });
+
   it('refuses a description with a ## line, which would read back as a new section', async () => {
     const content = '---\nid: m-1\ntitle: Launch\n---\n\n## Description\n\nOld\n';
     const filePath = writeMilestone(content);
