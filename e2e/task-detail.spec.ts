@@ -939,6 +939,47 @@ test.describe('Task Detail', () => {
       await expect(input).toHaveCount(0);
     });
 
+    test('clicking the edited item checkbox with the text unchanged is a plain toggle', async ({
+      page,
+    }) => {
+      await page.locator('[data-testid="acceptanceCriteria-item-2"] .checklist-text').click();
+      await clearPostedMessages(page);
+
+      await page.locator('[data-testid="acceptanceCriteria-toggle-2"]').click();
+
+      // No rewrite of the list: only that checkbox changes
+      const messages = await getPostedMessages(page);
+      expect(messages).toEqual([
+        {
+          type: 'toggleChecklistItem',
+          listType: 'acceptanceCriteria',
+          itemId: 2,
+          itemText: 'Second acceptance criterion',
+          itemChecked: false,
+        },
+      ]);
+      await expect(page.locator('.checklist-item-input')).toHaveCount(0);
+    });
+
+    test('a toggle right after saving a rename names the saved text', async ({ page }) => {
+      await page.locator('[data-testid="acceptanceCriteria-item-2"] .checklist-text').click();
+      await page.locator('[data-testid="acceptanceCriteria-item-input-2"]').fill('Renamed');
+      await page.locator('[data-testid="acceptanceCriteria-item-input-2"]').press('Enter');
+      await clearPostedMessages(page);
+
+      // The view has not refreshed yet; the file already holds the new text
+      await page.locator('[data-testid="acceptanceCriteria-toggle-2"]').click();
+
+      const message = await getLastPostedMessage(page);
+      expect(message).toEqual({
+        type: 'toggleChecklistItem',
+        listType: 'acceptanceCriteria',
+        itemId: 2,
+        itemText: 'Renamed',
+        itemChecked: false,
+      });
+    });
+
     test('drops an edit when same-text items swap on disk', async ({ page }) => {
       const verify = (firstChecked: boolean) => ({
         type: 'taskData',

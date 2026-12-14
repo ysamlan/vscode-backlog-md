@@ -49,6 +49,9 @@
     const matches = items.filter((item) => item.text === original);
     return matches.length === 1 ? matches[0].id : null;
   });
+  // The last rename saved, until the view refreshes with it: a toggle of that item names the
+  // text the file now holds
+  let savedRename: { taskId: string; id: number; from: string; to: string } | null = null;
   let newItemText = $state('');
   let prevTaskId = '';
 
@@ -88,14 +91,27 @@
 
   function saveEdit() {
     const id = editingItemId;
+    const from = editing?.original;
     editing = null;
-    if (id === null) return;
+    if (id === null || from === undefined) return;
+    if (editingText !== from) savedRename = { taskId, id, from, to: editingText };
     reconstructAndSave(items.map((item) => (item.id === id ? { ...item, text: editingText } : item)));
+  }
+
+  /** The item's text as the file holds it: a rename just saved, else what is shown */
+  function fileText(item: ChecklistItem): string {
+    const rename = savedRename;
+    return rename && rename.taskId === taskId && rename.id === item.id && rename.from === item.text
+      ? rename.to
+      : item.text;
   }
 
   function toggle(item: ChecklistItem) {
     if (isReadOnly) return;
-    if (editingItemId === item.id) {
+    if (editingItemId === item.id && editingText === editing?.original) {
+      // The item being edited, unchanged: close the editor and toggle only its checkbox
+      editing = null;
+    } else if (editingItemId === item.id) {
       // The item being edited: save its text and new state in one write, so neither undoes
       // the other
       editing = null;
@@ -106,7 +122,7 @@
       );
       return;
     }
-    onToggle(listType, item.id, item.text, item.checked);
+    onToggle(listType, item.id, fileText(item), item.checked);
   }
 
   function cancelEdit() {
