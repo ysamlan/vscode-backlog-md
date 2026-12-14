@@ -3057,6 +3057,33 @@ status: To Do
 ## Acceptance Criteria
 
 - [ ] A  
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Done.
+<!-- SECTION:FINAL_SUMMARY:END -->
+`;
+      vi.mocked(fs.readFileSync).mockReturnValue(content);
+      mockReaddirSync(['task-1.md']);
+
+      await writer.updateTask('TASK-1', { implementationNotes: 'Notes.' }, mockParser);
+
+      const written = vi.mocked(fs.writeFileSync).mock.calls[0][1] as string;
+      expect(written).toContain('\n- [ ] A  \n\n## Implementation Notes\n');
+    });
+
+    it('adds a section after a list that ends the body, which upstream reads trimmed', async () => {
+      // Upstream trims the body before reading it, so the last item reads as `A`
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Acceptance Criteria
+
+- [ ] A  
 `;
       vi.mocked(fs.readFileSync).mockReturnValue(content);
       mockReaddirSync(['task-1.md']);
@@ -3064,7 +3091,37 @@ status: To Do
       await writer.updateTask('TASK-1', { implementationPlan: 'Plan.' }, mockParser);
 
       const written = vi.mocked(fs.writeFileSync).mock.calls[0][1] as string;
-      expect(written).toContain('\n- [ ] A  \n\n## Implementation Plan\n');
+      expect(written).toContain('\n- [ ] A\n\n## Implementation Plan\n');
+    });
+
+    it('merges an edited item that ends in a Unicode line separator in place', async () => {
+      // Upstream matches items with /gm, where `$` matches before U+2028: still an item, so
+      // the prose around the list stays
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+Some prose.
+
+- [ ] #1 Foo
+- [ ] #2 Bar
+<!-- AC:END -->
+`;
+      vi.mocked(fs.readFileSync).mockReturnValue(content);
+      mockReaddirSync(['task-1.md']);
+
+      await writer.updateTask(
+        'TASK-1',
+        { acceptanceCriteria: '- [ ] #1 Foo\u2028\n- [x] #2 Bar' } as never,
+        mockParser
+      );
+
+      const written = vi.mocked(fs.writeFileSync).mock.calls[0][1] as string;
+      expect(written).toContain('Some prose.\n\n- [ ] #1 Foo\u2028\n- [x] #2 Bar\n');
     });
 
     it('leaves an unmarked numbered list alone when the editor sends back the items shown', async () => {

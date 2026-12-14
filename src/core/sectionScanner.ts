@@ -990,10 +990,11 @@ export function sectionContent(text: string): string {
  * A checklist item line, as upstream v1.57.4's parseChecklistBody reads one: unindented,
  * `- [ ] ` or `- [x] ` (lowercase x, one space each side). In a marked section a leading `#N `
  * is dropped from the text; in an unmarked (legacy) one it is part of the text. Groups: the
- * check mark and the text, untrimmed. Any other line is text.
+ * check mark and the text, untrimmed. Any other line is text. Multiline, as upstream matches
+ * them (/gm): `$` matches before a CR or a Unicode line separator, `^` after one.
  */
-const MARKED_ITEM = /^- \[([ x])\] (?:#\d+ )?(.+)$/;
-const LEGACY_ITEM = /^- \[([ x])\] (.+)$/;
+const MARKED_ITEM = /^- \[([ x])\] (?:#\d+ )?(.+)$/m;
+const LEGACY_ITEM = /^- \[([ x])\] (.+)$/m;
 /** A row in item form with any check mark, as upstream's assertValidChecklistMarks reads it. */
 const ANY_MARK_ROW = /^- \[([^\]\n])\] (.+)$/;
 
@@ -1011,8 +1012,10 @@ export interface ChecklistSection {
 
 /**
  * The checklist section reads and edits of `key` use, or undefined when there is none or its
- * markers are ambiguous (then upstream's parser shows no items and its writer refuses). Pass
- * `scan` when the body is already scanned.
+ * markers are ambiguous (then upstream's parser shows no items and its writer refuses). A
+ * section that ends the body ends where its text does: upstream's parseMarkdown trims the body
+ * before reading checklists, so the last item's trailing spaces are not text. Pass `scan` when
+ * the body is already scanned.
  */
 export function checklistSection(
   body: string,
@@ -1021,16 +1024,22 @@ export function checklistSection(
 ): ChecklistSection | undefined {
   if (scan.malformed.has(key)) return undefined;
   const section = findSection(scan.sections, key);
-  return section && { ...sectionBodyRange(body, section), marked: !!section.marked };
+  if (!section) return undefined;
+  const range = sectionBodyRange(body, section);
+  const end = Math.max(range.start, Math.min(range.end, body.trimEnd().length));
+  return { start: range.start, end, marked: !!section.marked };
 }
 
-/** A line's check mark and text when it is a checklist item in a marked or unmarked list. */
+/**
+ * A line's check mark and text when it is a checklist item in a marked or unmarked list, and
+ * where in the line the item starts (after a Unicode line separator, upstream reads a new line).
+ */
 export function parseChecklistLine(
   line: string,
   marked: boolean
-): { checked: boolean; text: string } | undefined {
-  const match = line.replace(/\r$/, '').match(marked ? MARKED_ITEM : LEGACY_ITEM);
-  return match ? { checked: match[1] === 'x', text: match[2] } : undefined;
+): { checked: boolean; text: string; at: number } | undefined {
+  const match = (marked ? MARKED_ITEM : LEGACY_ITEM).exec(line);
+  return match ? { checked: match[1] === 'x', text: match[2], at: match.index } : undefined;
 }
 
 /** A checklist item in a section's text: its line's offset and its check mark's. */
@@ -1060,8 +1069,9 @@ export function checklistItemLines(
     offset += line.length + 1;
     if (withinRanges(masked, start)) continue;
     const item = parseChecklistLine(line, marked);
-    // The check mark is the fourth character: `- [x]`
-    if (item) items.push({ start, checkAt: start + 3, ...item });
+    // The check mark is the item's fourth character: `- [x]`
+    if (item)
+      items.push({ start, checkAt: start + item.at + 3, checked: item.checked, text: item.text });
   }
   return items;
 }

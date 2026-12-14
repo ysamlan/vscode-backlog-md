@@ -1440,6 +1440,46 @@ status: To Do
       expect(task?.definitionOfDone.map((item) => item.text)).toEqual(['Marked drops the number']);
     });
 
+    it('reads the last line of a list that ends the body trimmed, as upstream does', () => {
+      // Upstream's parseMarkdown trims the body before reading checklists
+      const parser = new BacklogParser('/fake/path');
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Acceptance Criteria
+
+- [ ] Kept  
+- [ ] Last  
+`;
+      const task = parser.parseTaskContent(content, '/fake/path/task-1.md');
+      expect(task?.acceptanceCriteria.map((item) => item.text)).toEqual(['Kept  ', 'Last']);
+      const blankLast = parser.parseTaskContent(
+        content.replace('- [ ] Last  \n', '- [ ]  \n'),
+        '/fake/path/task-1.md'
+      );
+      expect(blankLast?.acceptanceCriteria.map((item) => item.text)).toEqual(['Kept  ']);
+    });
+
+    it("reads an item ending in a Unicode line separator, as upstream's multiline match does", () => {
+      const parser = new BacklogParser('/fake/path');
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Foo\u2028
+<!-- AC:END -->
+`;
+      const task = parser.parseTaskContent(content, '/fake/path/task-1.md');
+      expect(task?.acceptanceCriteria.map((item) => item.text)).toEqual(['Foo']);
+    });
+
     it('reads checklist items in a CRLF file without the carriage return', () => {
       const parser = new BacklogParser('/fake/path');
       const content =

@@ -1719,9 +1719,11 @@ export class BacklogWriter {
       }
     }
     // Trailing blank lines go; the last line keeps its trailing spaces (a checklist item's
-    // text is untrimmed, as upstream reads it)
+    // text is untrimmed, as upstream reads it), unless it ends the body, which upstream reads
+    // trimmed (checklistSection)
+    const endsBody = body.slice(position).trim() === '';
     const before = BacklogWriter.closeEmptySection(body.slice(0, position), body).replace(
-      /(?:^|\n)\s*$/,
+      endsBody ? /\s+$/ : /(?:^|\n)\s*$/,
       ''
     );
     // Blank lines go; the next line keeps its indentation (an indented example stays one)
