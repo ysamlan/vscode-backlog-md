@@ -1247,6 +1247,30 @@ status: To Do
       expect(writtenContent).toContain('- [x] #1 Valid');
     });
 
+    it('closes a <pre> block only on </pre> when checking marks, as upstream does', async () => {
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Valid
+<pre>
+<script>example</script>
+</pre>
+- [X] #2 Invalid
+<!-- AC:END -->
+`;
+      vi.mocked(fs.readFileSync).mockReturnValue(content);
+      mockReaddirSync(['task-1.md']);
+
+      await expect(
+        writer.toggleChecklistItem('TASK-1', 'acceptanceCriteria', 1, mockParser)
+      ).rejects.toThrow('Invalid Acceptance Criteria checkbox mark in row "- [X] #2 Invalid"');
+    });
+
     it('does not count items in another family block of the section', async () => {
       const content = `---
 id: TASK-1
@@ -3192,6 +3216,59 @@ status: To Do
 
       const written = vi.mocked(fs.writeFileSync).mock.calls[0][1] as string;
       expect(written).toContain('\n- [ ] A\n\n## Definition of Done\n');
+    });
+
+    it("keeps an item's spaces when a repeated empty heading after its list is dropped", async () => {
+      // The list does not end the body (the heading does), so the spaces are item text
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Description
+
+Text
+
+## Acceptance Criteria
+
+- [ ] Foo  
+
+## Description
+`;
+      vi.mocked(fs.readFileSync).mockReturnValue(content);
+      mockReaddirSync(['task-1.md']);
+
+      await writer.updateTask('TASK-1', { definitionOfDone: '- [ ] #1 Done' } as never, mockParser);
+
+      const written = vi.mocked(fs.writeFileSync).mock.calls[0][1] as string;
+      expect(written).toContain('\n- [ ] Foo  \n\n## Definition of Done\n');
+    });
+
+    it("keeps an item's spaces when a section is added after a list and a repeated empty heading", async () => {
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Description
+
+Text
+
+## Acceptance Criteria
+
+- [ ] Foo  
+
+## Description
+`;
+      vi.mocked(fs.readFileSync).mockReturnValue(content);
+      mockReaddirSync(['task-1.md']);
+
+      await writer.updateTask('TASK-1', { implementationPlan: 'Plan.' }, mockParser);
+
+      const written = vi.mocked(fs.writeFileSync).mock.calls[0][1] as string;
+      expect(written).toContain('\n- [ ] Foo  \n\n## Implementation Plan\n');
     });
 
     it('leaves an unmarked numbered list alone when the editor sends back the items shown', async () => {

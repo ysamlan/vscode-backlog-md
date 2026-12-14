@@ -1600,12 +1600,8 @@ export class BacklogWriter {
       section?.marked ?? false
     );
     return BacklogWriter.replaceSectionText(body, listType, merged, '\n', (marked) => {
-      // A list that ends the body is read trimmed (checklistSection): its last line keeps
-      // its text only without the trailing spaces
-      const text = BacklogWriter.closeEmptySection(body);
-      const kept = text.trimEnd();
-      const breaks = text.slice(kept.length).replace(/[^\n]/g, '');
-      return `${kept}${breaks}\n${heading}\n${marked}\n`;
+      const before = BacklogWriter.textBeforeAdded(body, body.length);
+      return `${before ? `${before}\n\n` : '\n'}${heading}\n${marked}\n`;
     });
   }
 
@@ -1722,20 +1718,26 @@ export class BacklogWriter {
         break;
       }
     }
-    // Trailing blank lines go; the last line keeps its trailing spaces (a checklist item's
-    // text is untrimmed, as upstream reads it), unless it ends the body, which upstream reads
-    // trimmed (checklistSection)
-    const endsBody = body.slice(position).trim() === '';
-    const before = BacklogWriter.closeEmptySection(body.slice(0, position), body).replace(
-      endsBody ? /\s+$/ : /(?:^|\n)\s*$/,
-      ''
-    );
+    const before = BacklogWriter.textBeforeAdded(body, position);
     // Blank lines go; the next line keeps its indentation (an indented example stays one)
     const after = body
       .slice(position)
       .replace(/^(?:[\t ]*\n)+/, '')
       .replace(/^[\t ]+$/, '');
     return `${before}\n\n${block}\n${after ? `\n${after}` : ''}`;
+  }
+
+  /**
+   * The body up to `position`, where a section is added, made safe to add it after
+   * (closeEmptySection), without its trailing blank lines. The last line keeps its trailing
+   * spaces (a checklist item's text is untrimmed, as upstream reads it), unless it ends the
+   * body, which upstream reads trimmed (checklistSection).
+   */
+  private static textBeforeAdded(body: string, position: number): string {
+    const upTo = body.slice(0, position);
+    const text = BacklogWriter.closeEmptySection(upTo, body);
+    const endsBody = text === upTo && body.slice(position).trim() === '';
+    return text.replace(endsBody ? /\s+$/ : /(?:^|\n)\s*$/, '');
   }
 
   /**
@@ -1750,7 +1752,8 @@ export class BacklogWriter {
     const empty = trailingEmptyTextSection(text, body);
     if (!empty) return text;
     if (!empty.shown) {
-      const before = text.slice(0, empty.start).trimEnd();
+      // Blank lines go; an item's trailing spaces above the heading are its text
+      const before = text.slice(0, empty.start).replace(/(?:^|\n)\s*$/, '');
       const rest = body.slice(text.length);
       return before ? BacklogWriter.closeEmptySection(`${before}\n`, `${before}\n${rest}`) : '';
     }

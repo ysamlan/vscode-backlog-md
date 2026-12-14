@@ -4,7 +4,7 @@ title: Read checklist item lines with upstream's pattern
 status: Done
 assignee: []
 created_date: '2026-12-14T13:14:00Z'
-updated_date: '2026-12-14T16:16:00Z'
+updated_date: '2026-12-14T16:19:00Z'
 labels:
   - upstream-parity
 dependencies:
@@ -62,6 +62,8 @@ Local Codex review, pass 1 (2 x P2), both fixed: (1) adding a section after an u
 Local Codex review, pass 2. Fixed (P2): an item line ending in a Unicode line separator (U+2028/2029, e.g. pasted into the inline editor) was not an item, so a list save fell back to replacing the whole section and dropped its prose. Upstream matches items with /gm, where `$` matches before such a separator (and before a CR): the item patterns are now multiline too, and an item's offset comes from the match. Fixed (P3): upstream's parseMarkdown trims the body before reading checklists, so the last line of a list that ends the body loses its trailing spaces (and `- [ ]  ` there is no item): checklistSection now ends such a section where its text does, and adding a section after it trims as before (the earlier insert fix applies only where the list is followed by more text). Declined (P2): validating marks again after a merge. Upstream checks only the checklist before the edit, so it has the same case: deleting an item can expose an unindented `- [X]` row that a four-space fence only hid while the list item above it existed. The input is contrived, and refusing the deletion would not leave the list any more editable. Tests for each fix failed before it.
 
 Local Codex review, pass 3 (2 x P2, 1 x P3), all fixed: (1) the pass-2 multiline patterns made part of a line an item (`- [ ] #1 First - [ ] #2 Second` showed First only), and a merge replaces whole lines, so Second was lost. Reverted to whole-line items: a line holding a Unicode line separator is text (documented divergence; upstream's /gm reads it as a line break). The pass-2 problem is fixed at its root instead: mergeChecklist decides the editor sent only items by each line's `- [ ] ` start (hasChecklistItemForm), so a line it can't read back still takes an item's place rather than replace the section; (2) adding a missing checklist after a list that ends the body kept its last item's trailing spaces, which the trimmed read had dropped, so the read-back refused: the append strips them, keeping the line breaks; (3) the invalid-mark check read the whole last line of a list that ends the body, past the trimmed end: it now reads only the section's text. Tests for each failed before the fix.
+
+Local Codex review, pass 4 (1 x P2, 1 x P3), both fixed: (1) the invalid-mark check closed a `<pre>`-style raw HTML block on any of the four end tags (CommonMark, htmlBlockStart), so `<pre>`, `<script>x</script>`, `</pre>`, `- [X] row` let the row through; upstream's matchHtmlBlockStart needs the opening tag's own end tag, and htmlBlockStart now takes that rule for the mark check (this was the small difference noted after pass 1); (2) when a repeated empty heading followed a list, dropping it (closeEmptySection) and the missing-checklist append trimmed the last item's spaces, though the list did not end the body: one helper, textBeforeAdded, now serves insertSection and the append, and trims the last line only when it really ends the body; closeEmptySection drops blank lines only. Tests for each (the insert case already passed and stays as a guard).
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

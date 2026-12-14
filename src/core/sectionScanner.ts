@@ -114,14 +114,17 @@ const HTML_BLOCK_OPENING =
 function htmlBlockStart(
   line: string,
   containers: readonly number[],
-  afterParagraph = false
+  afterParagraph = false,
+  /** 'same': only the opening tag's own end tag closes a `<pre>`-style block, as upstream's
+   *  matchHtmlBlockStart has it; 'any': any of the four, as CommonMark has it */
+  rawEnd: 'any' | 'same' = 'any'
 ): HtmlBlock | undefined {
   const base = containers[containers.length - 1] ?? 0;
   const text = base > 0 && leadingSpaces(line) >= base ? line.slice(base) : line;
   const type1 = /^ {0,3}<(script|pre|style|textarea)(?=[\t />]|$)/i.exec(text);
   if (type1) {
-    // Any of the four end tags closes it, whichever opened it (CommonMark)
-    const endRegex = /<\/(?:script|pre|style|textarea)>/i;
+    const endRegex =
+      rawEnd === 'same' ? new RegExp(`</${type1[1]}>`, 'i') : /<\/(?:script|pre|style|textarea)>/i;
     return endRegex.test(text) ? undefined : { endRegex, endsOnBlankLine: false };
   }
   const unterminated = (opening: RegExp, end: RegExp): HtmlBlock | undefined | false =>
@@ -1131,7 +1134,7 @@ export function invalidChecklistMark(
     if (item) containers.push(item[0].length);
     fence = withinContainer(indent) ? fenceOpener(line.slice(indent)) : undefined;
     if (fence) continue;
-    htmlBlock = htmlBlockStart(line, containers);
+    htmlBlock = htmlBlockStart(line, containers, false, 'same');
     if (htmlBlock || start < section.start) continue;
     const mark = ANY_MARK_ROW.exec(line)?.[1];
     if (mark !== undefined && mark !== ' ' && mark !== 'x') return line;
