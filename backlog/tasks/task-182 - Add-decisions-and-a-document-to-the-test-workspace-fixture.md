@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-14T19:59:00Z'
-updated_date: '2026-12-14T20:02:00Z'
+updated_date: '2026-12-14T20:05:00Z'
 labels: []
 dependencies: []
 priority: medium
@@ -25,6 +25,7 @@ The e2e/CDP test workspace (src/test/e2e/fixtures/test-workspace) has tasks, dra
 - [x] #3 One document written by upstream v1.57.4's CLI
 - [x] #4 The parser reads every section of both decisions and the document (unit test against the fixture files)
 - [x] #5 Existing CDP/e2e tests and screenshot script are unaffected
+- [x] #6 The fixture keeps LF line endings in every checkout (.gitattributes), so the byte-exact tests also pass on Windows with core.autocrlf=true
 <!-- AC:END -->
 
 ## Implementation Notes
@@ -35,6 +36,8 @@ The e2e/CDP test workspace (src/test/e2e/fixtures/test-workspace) has tasks, dra
 - Dropped the planned setext Consequences heading: upstream v1.57.4's getDecisionSections only names a section by an exact `## Title` line, so a setext heading ends the previous section and its text is never read (an edit then adds a second Consequences). Upstream-faithful, already unit-tested in TASK-178, but in a manual-testing fixture it would look broken.
 - Expected values in testWorkspaceFixture.test.ts are upstream v1.57.4's getDecisionSections / updateDecisionSections output for these files (run on the fixture files directly).
 - test:cdp (12/12) passes with the new files; test:e2e does not open the fixture; scripts/screenshots/generate.ts uses it but never opens Docs or Decisions.
+
+Local Codex review (P2): on a Windows checkout with core.autocrlf=true the fixture would be CRLF, and the writer keeps a file's line endings, so the byte-exact edit assertion and the mermaid assertion would fail. Added .gitattributes `src/test/e2e/fixtures/test-workspace/** text eol=lf` (the fixture stands for upstream's LF files; scoped to the fixture only). Verified with a core.autocrlf=true clone: fixture files have no CR, other sources are CRLF as before.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
