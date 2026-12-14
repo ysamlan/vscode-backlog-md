@@ -7,6 +7,39 @@ and (from v0.3.7 onward) this project adheres to [Semantic Versioning](https://s
 
 ## [Unreleased]
 
+This release brings the extension in line with upstream [Backlog.md](https://github.com/MrLesk/Backlog.md) v1.57.4, so the extension, the CLI, the MCP server and the web UI read and write the same files the same way. It changes how tasks leave the board: **Complete is gone, and Archive replaces it**, as in upstream.
+
+### Added
+
+- **Tasks board in an editor tab** — Open the Kanban/List board as a full-width editor tab, beside the sidebar board (new view-title button and `Backlog: Open Board in Editor Tab` command). Both boards stay in sync and keep their own view mode and filters. Clicking a task in the editor-tab board opens its details in a tab next to it. ([#32](https://github.com/ysamlan/vscode-backlog-md/pull/32), closes [#28](https://github.com/ysamlan/vscode-backlog-md/issues/28))
+- **Upstream v1.57.4 task fields** — `due_date`, `modified_files`, `type` and `project` are read and kept in upstream's field order on save (not shown in the UI yet). ([#39](https://github.com/ysamlan/vscode-backlog-md/pull/39))
+- **Configured priorities** — Priority menus, filters, sorting and the dashboard follow the `priorities` list in `config.yml` (default High, Medium, Low), so a `critical` priority is no longer dropped. ([#41](https://github.com/ysamlan/vscode-backlog-md/pull/41))
+- **Task comments and decision section markers** — Task `## Comments` blocks (upstream v1.46+) are kept byte-for-byte on save, and a heading inside a comment is no longer mistaken for a task section (comments aren't shown in the UI yet). Decision `<!-- SECTION:… -->` markers (v1.56+) are read and written, and a decision's `updated_date` and `superseded_by` are kept. ([#42](https://github.com/ysamlan/vscode-backlog-md/pull/42))
+
+### Changed
+
+- **Archive replaces Complete** — As in upstream v1.54+, Archive is the only way off the board. Archived tasks keep their ID and every link other tasks hold to them, and are read-only until restored. Drafts archive to `archive/drafts/`. Existing `completed/` files are read as archived; nothing writes there any more. ([#38](https://github.com/ysamlan/vscode-backlog-md/pull/38))
+- **Delete is for archived tasks only** — Archive a task first, then delete it permanently. Delete and Demote remove links to the freed ID from other tasks, and Delete refuses a task that others name as their parent. ([#38](https://github.com/ysamlan/vscode-backlog-md/pull/38))
+- **IDs are never reused** — New task, draft, document and decision IDs skip IDs held by archived files. ([#38](https://github.com/ysamlan/vscode-backlog-md/pull/38))
+- **The last configured status is "done"** — Only the final status in `config.yml` counts as done (milestone progress, dashboard counts, dependency readiness, the newest-first column). Statuses are kept as written instead of being rewritten to `Done`; a status the config doesn't list gets its own column. An archived dependency counts as met only in the final status. ([#41](https://github.com/ysamlan/vscode-backlog-md/pull/41), [#38](https://github.com/ysamlan/vscode-backlog-md/pull/38))
+- **Upstream v1.57.4 file format** — Timestamps are written as quoted UTC (`'2026-11-20T23:18:43Z'`), and older values are rewritten on the next save. New records get `created_date` only, and `updated_date` changes only when something really changed. Files written by upstream round-trip byte-for-byte. ([#39](https://github.com/ysamlan/vscode-backlog-md/pull/39))
+- **Body sections are found as upstream finds them** — Task sections, checklists, decision sections and milestone descriptions are read and edited with upstream's rules, quirks included, so an edit replaces exactly the text the panel showed. Only full titles are sections (`## Plan` and `## Notes` are not), checklist items must be written `- [ ] ` or `- [x] `, and a checklist item is identified by its position. Edits upstream would refuse, or that wouldn't read back as shown, are refused with upstream's messages. ([#43](https://github.com/ysamlan/vscode-backlog-md/pull/43), [#44](https://github.com/ysamlan/vscode-backlog-md/pull/44), [#45](https://github.com/ysamlan/vscode-backlog-md/pull/45), [#46](https://github.com/ysamlan/vscode-backlog-md/pull/46), [#47](https://github.com/ysamlan/vscode-backlog-md/pull/47), [#49](https://github.com/ysamlan/vscode-backlog-md/pull/49))
+- **Done column order** — Sorted by ordinal, then most recently changed, so drags within Done stick. ([#39](https://github.com/ysamlan/vscode-backlog-md/pull/39))
+
+### Fixed
+
+- **Markdown images** render in task, document and decision views. Paths resolve relative to the file, and `assets/` paths resolve to `backlog/assets`, as in upstream. Webviews no longer reload while you work in them. ([#36](https://github.com/ysamlan/vscode-backlog-md/pull/36))
+- **Checklist toggles** flip only the item clicked. Before, toggling `#1` flipped every item written `#1`, and items without `#N` couldn't be toggled. A click on a list that changed on disk is refused instead of hitting another item. ([#46](https://github.com/ysamlan/vscode-backlog-md/pull/46))
+- **Editing a section that holds a `##` heading** — Escape and typo fixes after an autosave are no longer refused. ([#48](https://github.com/ysamlan/vscode-backlog-md/pull/48))
+- **Dates** — Date-only values no longer show as the previous day west of UTC. ([#39](https://github.com/ysamlan/vscode-backlog-md/pull/39))
+- A `default_assignee` given as a list now gives new tasks a flat assignee list, and quotes inside a task's `onStatusChange` command survive a save. ([#38](https://github.com/ysamlan/vscode-backlog-md/pull/38), [#39](https://github.com/ysamlan/vscode-backlog-md/pull/39))
+
+### Internal
+
+- Toolchain refresh: Vite 8, Vitest 5, TypeScript 6, current GitHub Actions, and vendored agent skills with `bun run update:skills`. `tiny-markdown-editor` is pinned at 0.2.28, because 0.2.35 flips checkboxes when you place the caret. ([#37](https://github.com/ysamlan/vscode-backlog-md/pull/37))
+- New runtime dependency `mdast-util-from-markdown`, pinned to upstream's version. ([#45](https://github.com/ysamlan/vscode-backlog-md/pull/45))
+- The test workspace has decisions and a document, and CDP tests provision VS Code on macOS. ([#32](https://github.com/ysamlan/vscode-backlog-md/pull/32), [#50](https://github.com/ysamlan/vscode-backlog-md/pull/50))
+
 ## [0.3.9] - 2026-06-18
 
 ### Added
