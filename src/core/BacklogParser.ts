@@ -169,7 +169,9 @@ export const ARCHIVED_TASK_FOLDERS = ['archive/tasks', 'completed', 'archive/dra
  */
 /**
  * A checklist item line, once trimmed: "- [ ] #1 Item text" or "- [x] Item text". Groups: the
- * check mark, the optional #id, the text. The writer uses it too, to compare checklists.
+ * check mark, the optional #N, the text. An item is numbered by its position in the list, as
+ * upstream numbers it (parseAllCriteria): the #N written is not its ID. The writer uses the
+ * pattern too, to compare and toggle items.
  */
 export const CHECKLIST_ITEM_PATTERN = /^-\s*\[([ xX])\]\s*(?:#(\d+)\s+)?(.+)$/;
 
@@ -916,13 +918,14 @@ export class BacklogParser {
     return match(written) ?? match(stripped) ?? stripped;
   }
 
-  private parseChecklistItem(line: string, fallbackIndex: number): ChecklistItem | undefined {
+  private parseChecklistItem(line: string, position: number): ChecklistItem | undefined {
     // Match patterns like "- [ ] #1 Item text" or "- [x] Item text"
     const match = line.match(CHECKLIST_ITEM_PATTERN);
     if (!match) return undefined;
 
     return {
-      id: match[2] ? parseInt(match[2], 10) : fallbackIndex,
+      // Its position, as upstream numbers items: two items written `#1` stay apart
+      id: position,
       checked: match[1].toLowerCase() === 'x',
       text: match[3].trim(),
     };

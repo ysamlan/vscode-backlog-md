@@ -1,13 +1,21 @@
 ---
 id: TASK-179
 title: 'Identify checklist items by position, as upstream does, not by their #N number'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-14T03:34:00Z'
+updated_date: '2026-12-14T13:15:00Z'
 labels:
   - upstream-parity
 dependencies:
   - TASK-177
+modified_files:
+  - src/core/BacklogParser.ts
+  - src/core/BacklogWriter.ts
+  - src/test/unit/BacklogParser.test.ts
+  - src/test/unit/BacklogWriter.test.ts
+  - src/test/unit/upstreamTaskFormat.test.ts
+  - AGENTS.md
 type: bug
 ---
 
@@ -23,7 +31,38 @@ Research upstream first: how its parser, `task edit --check-ac N` and its web UI
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Upstream's item numbering and addressing (parser, CLI check/uncheck, web UI) is researched and written down in the task notes
-- [ ] #2 Two items in one checklist with the same #N can be shown and toggled independently, or the behavior is documented as matching upstream
-- [ ] #3 The webview never renders duplicate keys for checklist items
+- [x] #1 Upstream's item numbering and addressing (parser, CLI check/uncheck, web UI) is researched and written down in the task notes
+- [x] #2 Two items in one checklist with the same #N can be shown and toggled independently, or the behavior is documented as matching upstream
+- [x] #3 The webview never renders duplicate keys for checklist items
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Upstream v1.57.4 research (src/markdown/structured-sections.ts, src/core/backlog.ts, src/web/components/TaskDetailsModal.tsx):
+- Parser: the task's items come from parseAllCriteria / parseAllChecklistItems, which number items by position (index = i + 1). The `#N` written is dropped from the text in marked sections and ignored for numbering. (parseChecklist, which does read `#N`, is not what the task model uses.)
+- CLI and MCP: `--check-ac N` / acceptanceCriteriaCheck find the item whose positional index is N (updateTask's toggleCriteria), set it, and save. The serializer rewrites the list only when checklistItemsEqual (index, checked, text, by position) finds a change; composeChecklistBody then writes `#1..#n` in order. Removing an item renumbers the rest.
+- Web UI: items are keyed by c.index (positional), shown as `#${c.index}`, and toggled with acceptanceCriteriaCheck [index].
+- So duplicate and missing `#N` never matter upstream: two items written `#1` are items 1 and 2.
+
+Change: the parser numbers items by position; the toggle flips the checkbox of the item at that position, counted as the parser counts (same section range, other-family example blocks skipped). The writer's checklist comparison (the skip for unchanged lists and the read-back guard) compares by position, as checklistItemsEqual does, so a save that only renumbers a list leaves it as written. The webview already keys by item.id and renumbers by position on add and delete, so its keys are now unique with no webview change.
+
+Kept divergence: a toggle flips only that line's checkbox, where upstream's save rewrites the whole list renumbered `#1..#n`. That keeps a toggle's diff to one character plus updated_date, as before.
+
+TASK-176 folded in: the positional toggle reaches every item the parser shows, including legacy items without `#N` and indented items. Filed TASK-181 for the remaining difference: the parser reads more lines as items than upstream's pattern does (indented, uppercase X, unspaced).
+<!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Checklist items are identified by their position in the list, as upstream does, instead of by the `#N` written in the line.
+
+- Parser: item IDs are positions, so two items written `#1` are items 1 and 2 and the webview never gets duplicate keys.
+- Toggle: flips only the checkbox of the item at that position, counted as the parser counts. It now also reaches legacy items without `#N` and indented items (TASK-176).
+- Save: checklists compare by position, as upstream's checklistItemsEqual does, so a save that only renumbers a list leaves the file as written. The earlier test that pinned the opposite (from the #id model) now expects this.
+- AGENTS.md documents the model.
+
+Tests: parser positional numbering; toggles by position with duplicate, out-of-order, missing and indented numbers; example blocks skipped; out-of-range positions leave the file alone; renumber-only saves. bun run test (1261), lint and typecheck pass; the write comparison against upstream still shows 0 bad (seeds 5 and 17).
+
+Follow-up: TASK-181 (read item lines with upstream's narrower pattern).
+<!-- SECTION:FINAL_SUMMARY:END -->

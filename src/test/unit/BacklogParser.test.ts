@@ -1440,6 +1440,30 @@ status: To Do
       expect(task?.acceptanceCriteria[0].text).toBe(longText);
     });
 
+    it('numbers checklist items by position, as upstream does, whatever #N they carry', () => {
+      const parser = new BacklogParser('/fake/path');
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Acceptance Criteria
+
+- [ ] #3 Third written first
+- [x] #1 Duplicate one
+- [ ] #1 Duplicate two
+- [ ] No number
+`;
+      const task = parser.parseTaskContent(content, '/fake/path/task-1.md');
+      expect(task?.acceptanceCriteria.map((item) => [item.id, item.text])).toEqual([
+        [1, 'Third written first'],
+        [2, 'Duplicate one'],
+        [3, 'Duplicate two'],
+        [4, 'No number'],
+      ]);
+    });
+
     it('should parse checklist items without #id prefix', () => {
       const parser = new BacklogParser('/fake/path');
       const content = `---

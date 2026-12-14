@@ -172,15 +172,14 @@ function removeLinksTo(frontmatter: FrontmatterData, taskId: string, holderId: s
 
 /**
  * A checklist's items as the parser reads them (upstream's model, which checklistItemsEqual
- * compares): the #id (or, without one, its position), whether checked, and the text.
+ * compares): whether checked, and the text, in order. An item's number is its position, so a
+ * save that only renumbers a list (the editor numbers by position) leaves it as written.
  */
-function checklistItems(text: string): Array<[number, boolean, string]> {
-  const items: Array<[number, boolean, string]> = [];
+function checklistItems(text: string): Array<[boolean, string]> {
+  const items: Array<[boolean, string]> = [];
   for (const line of text.split('\n')) {
     const match = line.trim().match(CHECKLIST_ITEM_PATTERN);
-    if (!match) continue;
-    const id = match[2] ? Number.parseInt(match[2], 10) : items.length + 1;
-    items.push([id, match[1] !== ' ', match[3].trim()]);
+    if (match) items.push([match[1] !== ' ', match[3].trim()]);
   }
   return items;
 }
@@ -1734,35 +1733,37 @@ export class BacklogWriter {
     const hasCRLF = detectCRLF(rawContent);
     const content = normalizeToLF(rawContent);
 
-    // Find and toggle the specific checklist item by its #id.
-    // This is in the markdown body, not YAML, so regex is appropriate here.
-    const regex = new RegExp(`^(- \\[)([ xX])(\\]\\s*#${itemId}\\s+.*)$`, 'gm');
-    const toggle = (_match: string, prefix: string, check: string, suffix: string) =>
-      `${prefix}${check === ' ' ? 'x' : ' '}${suffix}`;
-
-    // Scope the replace to the targeted section so that, e.g., toggling Acceptance
-    // Criteria #1 never flips Definition of Done #1 (both lists number from #1). The body is
-    // scanned alone, from where the parser splits it, so YAML is never scanned.
+    // Scope the toggle to the targeted section so that, e.g., toggling Acceptance Criteria
+    // item 1 never flips Definition of Done item 1. The body is scanned alone, from where the
+    // parser splits it, so YAML is never scanned.
     const start = bodyStart(content);
     const bodyRange = this.findChecklistSectionRange(content.slice(start), listType);
-    const range = bodyRange && {
-      start: start + bodyRange.start,
-      end: start + bodyRange.end,
-    };
     // No such checklist: nothing the UI showed to toggle
-    if (!range) return;
-    // An item in another family's block in the section (an example) is text
-    const section = content.slice(range.start, range.end);
+    if (!bodyRange) return;
+    const sectionStart = start + bodyRange.start;
+    const section = content.slice(sectionStart, start + bodyRange.end);
+    // The item at that position, counted as the parser counts them (upstream numbers items by
+    // position, whatever #N they carry). An item in another family's block in the section (an
+    // example) is text.
     const masked = foreignBlockRanges(section, listType);
-    const isMasked = (at: number) => masked.some((r) => at >= r.start && at < r.end);
+    let position = 0;
+    let offset = 0;
+    let checkAt: number | undefined;
+    for (const line of section.split('\n')) {
+      const lineStart = offset;
+      offset += line.length + 1;
+      if (masked.some((r) => lineStart >= r.start && lineStart < r.end)) continue;
+      if (!CHECKLIST_ITEM_PATTERN.test(line.trim())) continue;
+      if (++position === itemId) {
+        checkAt = sectionStart + lineStart + line.indexOf('[') + 1;
+        break;
+      }
+    }
+    if (checkAt === undefined) return;
     const toggled =
-      content.slice(0, range.start) +
-      section.replace(
-        regex,
-        (match: string, prefix: string, check: string, suffix: string, at: number) =>
-          isMasked(at) ? match : toggle(match, prefix, check, suffix)
-      ) +
-      content.slice(range.end);
+      content.slice(0, checkAt) +
+      (content[checkAt] === ' ' ? 'x' : ' ') +
+      content.slice(checkAt + 1);
     if (toggled === content) return;
 
     // Only the checkbox and the timestamp lines change, so the rest of the file stays as
