@@ -573,17 +573,20 @@ export interface DecisionSectionRange {
 export function decisionSectionRanges(body: string): DecisionSectionRange[] {
   const blocks = decisionBlocks(body);
   const headings: Array<{ start: number; end: number }> = [];
-  let offset = 0;
-  while (offset < body.length) {
-    const position = fromMarkdown(body.slice(offset)).children.find(
-      (node) => node.type === 'heading' && node.depth === 2
-    )?.position;
-    if (!position) break;
-    const start = offset + (position.start.offset ?? 0);
-    const end = offset + (position.end.offset ?? 0);
-    headings.push({ start, end });
-    // A marked body owns its Markdown, including unfinished fences: resume after its END
-    offset = blocks.find((block) => block.start === start)?.end ?? end;
+  // Upstream parses again after each heading; after a top-level heading the parser is back at
+  // the top level, so one parse yields the same headings up to the next marked body. A marked
+  // body owns its Markdown, including unfinished fences: parsing starts again after its END
+  let offset: number | undefined = 0;
+  while (offset !== undefined && offset < body.length) {
+    const from: number = offset;
+    offset = undefined;
+    for (const node of fromMarkdown(body.slice(from)).children) {
+      if (node.type !== 'heading' || node.depth !== 2 || !node.position) continue;
+      const start = from + (node.position.start.offset ?? 0);
+      headings.push({ start, end: from + (node.position.end.offset ?? 0) });
+      offset = blocks.find((block) => block.start === start)?.end;
+      if (offset !== undefined) break;
+    }
   }
   const ranges: DecisionSectionRange[] = [];
   headings.forEach(({ start, end }, i) => {
@@ -722,21 +725,19 @@ export function scanSections(body: string): BodySection[] {
  * The first top-level ATX `# ` heading that mdast-util-from-markdown finds outside marked
  * blocks, trimmed: a task's or decision's title when its frontmatter has none. Upstream leaves
  * such a title empty; this fallback is the extension's own, so call it only when it is needed.
+ * Marked blocks (each family paired as the task scan pairs it) are blanked out before the
+ * parse, offsets kept, so a block owns its Markdown: an unfinished fence in it hides nothing.
  */
 export function titleHeading(body: string): string | undefined {
   if (!/^ {0,3}#[\t ]+\S/m.test(body)) return undefined;
   const lines = body.split('\n');
-  const offsets = lineOffsets(lines);
-  // Every marked block, each family paired as the task scan pairs it
-  const blocks = [...blockEnds(lines).ends].map(([begin, end]) => ({
-    start: offsets[begin],
-    end: offsets[end] + lines[end].length,
-  }));
-  for (const node of fromMarkdown(body).children) {
+  const masked = [...lines];
+  for (const [begin, end] of blockEnds(lines).ends) {
+    for (let i = begin; i <= end; i++) masked[i] = ' '.repeat(lines[i].length);
+  }
+  for (const node of fromMarkdown(masked.join('\n')).children) {
     if (node.type !== 'heading' || node.depth !== 1 || !node.position) continue;
-    const start = node.position.start.offset ?? 0;
-    if (withinRanges(blocks, start)) continue;
-    const text = body.slice(start, node.position.end.offset).trim();
+    const text = body.slice(node.position.start.offset, node.position.end.offset).trim();
     if (/^#[\t ]+\S/.test(text)) return text;
   }
   return undefined;

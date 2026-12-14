@@ -216,6 +216,10 @@ describe('scanSections', () => {
     ['list items', '- # Item heading\n\n# Architecture choice\n'],
     ['blockquotes', '> # Quoted\n\n# Architecture choice\n'],
     [
+      'an unfinished fence in a marked block',
+      '## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\n```\nunclosed\n<!-- SECTION:DESCRIPTION:END -->\n\n# Architecture choice\n',
+    ],
+    [
       'marked blocks',
       '## Context\n\n<!-- SECTION:CONTEXT:BEGIN -->\n# Example\n<!-- SECTION:CONTEXT:END -->\n\n# Architecture choice\n',
     ],

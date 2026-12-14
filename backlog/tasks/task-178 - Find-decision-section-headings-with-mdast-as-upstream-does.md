@@ -4,7 +4,7 @@ title: Find decision section headings with mdast as upstream does
 status: Done
 assignee: []
 created_date: '2026-12-13T22:24:00Z'
-updated_date: '2026-12-14T19:02:00Z'
+updated_date: '2026-12-14T19:45:00Z'
 labels:
   - upstream-parity
 dependencies:
@@ -52,6 +52,16 @@ AC5 (scope added mid-task): with decisions on mdast, the CommonMark line tracker
 - `BodyScan.titleHeading` is gone.
 
 The existing duplicate-section and marker-line refusal tests still pass unchanged.
+
+/simplify (8bf3fcd):
+- Decisions now have upstream's own API, `decisionSectionRanges(body)` returning `{key, bodyStart, bodyEnd, marked}`. The parser reads the first of each key, as `getDecisionSections` does, and the writer is keyed by section key. Decisions no longer pass through `scanBody` (the `rules` parameter, findSection's decision branch and the optional `BodySection.key` are gone).
+- `BacklogParser` caches parsed decisions by file text, not mtime, so a same-millisecond edit is never missed.
+- Skipped: reusing `familyPairs` in `decisionBlocks`, to keep that function a line-for-line port of upstream.
+
+Local Codex review (3 × P2):
+- **Fixed:** an unfinished fence inside a marked block hid the fallback `# ` title, so a title-less task vanished. Marked blocks are now blanked, offsets kept, before the title parse.
+- **Fixed:** reparsing the rest of the body once per heading was quadratic (1280 ms for a 17 KB decision with 400 headings). `decisionSectionRanges` now takes every heading from one parse and parses again only after a marked body's END; the same case takes 14 ms. Offsets are identical: a top-level heading leaves the parser at top level. A differential fuzz against upstream's own functions confirmed it: 320k short bodies and 24k long ones, no differences.
+- **Declined:** a decision whose heading is indented (` ## Context`) gets markers on its first edit, but upstream's `findSentinelBlocks` needs an unindented heading, so the next read shows the markers as text and the next edit is refused. Upstream v1.57.4 behaves identically (checked with its own `updateDecisionSections` twice). Per the match-upstream policy this is kept; nothing is lost, as the second edit is refused rather than written.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
