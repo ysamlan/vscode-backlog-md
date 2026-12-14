@@ -4,7 +4,7 @@ title: 'Identify checklist items by position, as upstream does, not by their #N 
 status: Done
 assignee: []
 created_date: '2026-12-14T03:34:00Z'
-updated_date: '2026-12-14T13:15:00Z'
+updated_date: '2026-12-14T13:36:00Z'
 labels:
   - upstream-parity
 dependencies:
@@ -12,9 +12,20 @@ dependencies:
 modified_files:
   - src/core/BacklogParser.ts
   - src/core/BacklogWriter.ts
+  - src/core/sectionScanner.ts
+  - src/core/types.ts
+  - src/providers/TaskDetailProvider.ts
+  - src/providers/TaskPreviewViewProvider.ts
+  - src/webview/components/task-detail/Checklist.svelte
+  - src/webview/components/task-detail/TaskDetail.svelte
+  - src/webview/components/tasks/CompactTaskDetails.svelte
+  - src/webview/components/tasks/TaskPreviewView.svelte
   - src/test/unit/BacklogParser.test.ts
   - src/test/unit/BacklogWriter.test.ts
+  - src/test/unit/TaskPreviewViewProvider.test.ts
   - src/test/unit/upstreamTaskFormat.test.ts
+  - e2e/task-detail.spec.ts
+  - e2e/task-preview.spec.ts
   - AGENTS.md
 type: bug
 ---
@@ -34,6 +45,7 @@ Research upstream first: how its parser, `task edit --check-ac N` and its web UI
 - [x] #1 Upstream's item numbering and addressing (parser, CLI check/uncheck, web UI) is researched and written down in the task notes
 - [x] #2 Two items in one checklist with the same #N can be shown and toggled independently, or the behavior is documented as matching upstream
 - [x] #3 The webview never renders duplicate keys for checklist items
+- [x] #4 A toggle or inline edit that the view sent before a refresh never changes a different item than the one the user clicked or edited
 <!-- AC:END -->
 
 ## Implementation Notes
@@ -50,6 +62,8 @@ Change: the parser numbers items by position; the toggle flips the checkbox of t
 Kept divergence: a toggle flips only that line's checkbox, where upstream's save rewrites the whole list renumbered `#1..#n`. That keeps a toggle's diff to one character plus updated_date, as before.
 
 TASK-176 folded in: the positional toggle reaches every item the parser shows, including legacy items without `#N` and indented items. Filed TASK-181 for the remaining difference: the parser reads more lines as items than upstream's pattern does (indented, uppercase X, unspaced).
+
+Local Codex review (2 x P2): with position as the ID, a list that changes on disk before the view refreshes could make a click or an inline edit hit another item (the old #N lookup was stable when numbers were). Fixed: both views send the item's text with toggleChecklistItem (itemText), and the writer flips nothing when the item at that position has other text. Checklist.svelte remembers the edited item's text and saves to the item at that position with that text, else the first item with that text, else drops the edit (the item is gone or changed on disk). Upstream's web UI has the same race; these guards don't change the file format. Tests: two writer tests, provider pass-through, and a Playwright test that reorders the list mid-edit (it fails with the old lookup).
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
@@ -65,4 +79,6 @@ Checklist items are identified by their position in the list, as upstream does, 
 Tests: parser positional numbering; toggles by position with duplicate, out-of-order, missing and indented numbers; example blocks skipped; out-of-range positions leave the file alone; renumber-only saves. bun run test (1261), lint and typecheck pass; the write comparison against upstream still shows 0 bad (seeds 5 and 17).
 
 Follow-up: TASK-181 (read item lines with upstream's narrower pattern).
+
+Review follow-up: a click or inline edit sent before the view refreshed can no longer change another item. Toggles carry the item's text and are refused when it no longer matches; an inline edit saves to the item it began on, found by its text. bun run test (1263), lint, typecheck and the task-detail/task-preview Playwright specs (129) pass.
 <!-- SECTION:FINAL_SUMMARY:END -->

@@ -210,7 +210,13 @@ export class TaskPreviewViewProvider extends BaseViewProvider {
 
         try {
           const writer = new BacklogWriter();
-          await writer.toggleChecklistItem(task.id, message.listType, message.itemId, this.parser);
+          await writer.toggleChecklistItem(
+            task.id,
+            message.listType,
+            message.itemId,
+            this.parser,
+            message.itemText
+          );
           this.onTaskUpdated?.();
           await this.refresh();
         } catch (error) {

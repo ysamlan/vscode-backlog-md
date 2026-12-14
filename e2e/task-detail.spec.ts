@@ -828,6 +828,7 @@ test.describe('Task Detail', () => {
         type: 'toggleChecklistItem',
         listType: 'acceptanceCriteria',
         itemId: 2,
+        itemText: 'Second acceptance criterion',
       });
     });
 
@@ -852,6 +853,37 @@ test.describe('Task Detail', () => {
         type: 'updateField',
         field: 'acceptanceCriteria',
         value: '- [x] #1 First acceptance criterion\n- [ ] #2 Updated criterion',
+      });
+    });
+
+    test('saves an edit to the item it started on after a refresh reorders the list', async ({
+      page,
+    }) => {
+      // Items are numbered by position: a refresh that swaps them must not move the edit
+      await page.locator('[data-testid="acceptanceCriteria-item-2"] .checklist-text').click();
+      const input = page.locator('[data-testid="acceptanceCriteria-item-input-2"]');
+      await input.fill('Edited second');
+      await postMessageToWebview(page, {
+        type: 'taskData',
+        data: {
+          ...sampleTaskData,
+          task: {
+            ...sampleTask,
+            acceptanceCriteria: [
+              { id: 1, text: 'Second acceptance criterion', checked: false },
+              { id: 2, text: 'First acceptance criterion', checked: true },
+            ],
+          },
+        },
+      });
+      await clearPostedMessages(page);
+      await input.press('Enter');
+
+      const message = await getLastPostedMessage(page);
+      expect(message).toEqual({
+        type: 'updateField',
+        field: 'acceptanceCriteria',
+        value: '- [ ] #1 Edited second\n- [x] #2 First acceptance criterion',
       });
     });
 
@@ -919,6 +951,7 @@ test.describe('Task Detail', () => {
         type: 'toggleChecklistItem',
         listType: 'definitionOfDone',
         itemId: 1,
+        itemText: 'Tests pass',
       });
     });
 

@@ -6,7 +6,8 @@
     items: ChecklistItem[];
     listType: 'acceptanceCriteria' | 'definitionOfDone';
     taskId: string;
-    onToggle: (listType: string, itemId: number) => void;
+    /** itemText lets the extension refuse a toggle when the list changed under the view */
+    onToggle: (listType: string, itemId: number, itemText: string) => void;
     onUpdateText?: (text: string) => void;
     isReadOnly?: boolean;
   }
@@ -27,6 +28,9 @@
 
   let editingItemId: number | null = $state(null);
   let editingText = $state('');
+  // The edited item's text when editing began. Items are numbered by position, so a refresh
+  // (the file changed on disk) can put another item at editingItemId
+  let editingOriginal = '';
   let newItemText = $state('');
   let prevTaskId = '';
 
@@ -56,15 +60,20 @@
     if (isReadOnly || !onUpdateText) return;
     editingItemId = item.id;
     editingText = item.text;
+    editingOriginal = item.text;
   }
 
   function saveEdit() {
     if (editingItemId === null) return;
-    const modified = items.map((item) =>
-      item.id === editingItemId ? { ...item, text: editingText } : item
-    );
+    const target =
+      items.find((item) => item.id === editingItemId && item.text === editingOriginal) ??
+      items.find((item) => item.text === editingOriginal);
     editingItemId = null;
-    reconstructAndSave(modified);
+    // The item is gone or was changed on disk: keep what is there
+    if (!target) return;
+    reconstructAndSave(
+      items.map((item) => (item === target ? { ...item, text: editingText } : item))
+    );
   }
 
   function cancelEdit() {
@@ -131,7 +140,7 @@
           <button
             type="button"
             class="checklist-checkbox"
-            onclick={() => !isReadOnly && onToggle(listType, item.id)}
+            onclick={() => !isReadOnly && onToggle(listType, item.id, item.text)}
             aria-pressed={item.checked}
             disabled={isReadOnly}
             data-testid="{listType}-toggle-{item.id}"

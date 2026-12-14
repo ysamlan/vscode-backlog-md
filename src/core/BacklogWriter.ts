@@ -1719,7 +1719,10 @@ export class BacklogWriter {
     taskId: string,
     listType: 'acceptanceCriteria' | 'definitionOfDone',
     itemId: number,
-    parser: BacklogParser
+    parser: BacklogParser,
+    /** The item's text as the view showed it: when the item at that position now has other
+     *  text (the list changed on disk before the view refreshed), nothing is toggled */
+    itemText?: string
   ): Promise<void> {
     const task = await this.getEditableTask(taskId, parser);
 
@@ -1739,7 +1742,7 @@ export class BacklogWriter {
     // The item at that position, as the parser shows it (upstream numbers items by position,
     // whatever #N they carry)
     const item = checklistItemLines(section, listType)[itemId - 1];
-    if (!item) return;
+    if (!item || (itemText !== undefined && item.text !== itemText)) return;
     const at = sectionStart + item.checkAt;
     const toggled =
       content.slice(0, at) + (content[at] === ' ' ? 'x' : ' ') + content.slice(at + 1);

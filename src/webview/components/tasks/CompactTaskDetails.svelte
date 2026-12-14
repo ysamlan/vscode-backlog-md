@@ -46,7 +46,8 @@
     onOpenWorkspaceFile: (relativePath: string, fragment: string | null) => void;
     onToggleChecklistItem: (
       listType: 'acceptanceCriteria' | 'definitionOfDone',
-      itemId: number
+      itemId: number,
+      itemText: string
     ) => void;
   }
 
@@ -291,7 +292,7 @@
               aria-pressed={item.checked}
               disabled={isReadOnly}
               title={isReadOnly ? 'Read-only task' : 'Toggle item'}
-              onclick={() => !isReadOnly && onToggleChecklistItem(listType, item.id)}
+              onclick={() => !isReadOnly && onToggleChecklistItem(listType, item.id, item.text)}
             >
               <span class="compact-checkbox">{item.checked ? '☑' : '☐'}</span>
             </button>

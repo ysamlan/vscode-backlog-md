@@ -94,7 +94,8 @@
 
   function handleToggleChecklistItem(
     listType: 'acceptanceCriteria' | 'definitionOfDone',
-    itemId: number
+    itemId: number,
+    itemText: string
   ) {
     if (!task) return;
     // Send the displayed task's identity so the extension toggles the task whose
@@ -107,6 +108,7 @@
       branch: task.branch,
       listType,
       itemId,
+      itemText,
     });
   }
 

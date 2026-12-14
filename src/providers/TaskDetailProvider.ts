@@ -502,6 +502,7 @@ export class TaskDetailProvider {
     milestoneTitle?: string;
     listType?: 'acceptanceCriteria' | 'definitionOfDone';
     itemId?: number;
+    itemText?: string;
     field?: string;
     value?: string | string[];
     label?: string;
@@ -563,7 +564,8 @@ export class TaskDetailProvider {
               TaskDetailProvider.currentTaskId,
               message.listType,
               message.itemId,
-              this.parser
+              this.parser,
+              message.itemText
             );
             await this.openTask(
               TaskDetailProvider.currentTaskRef ?? { taskId: TaskDetailProvider.currentTaskId },

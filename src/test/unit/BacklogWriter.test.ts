@@ -1148,6 +1148,49 @@ status: To Do
       expect(writtenContent).toContain('- [ ] #2 Real second');
     });
 
+    it('refuses a toggle whose item text no longer matches the item at that position', async () => {
+      // The list changed on disk after the view showed it: the position now names another item
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 B moved up
+- [ ] #2 A clicked
+<!-- AC:END -->
+`;
+      vi.mocked(fs.readFileSync).mockReturnValue(content);
+      mockReaddirSync(['task-1.md']);
+
+      await writer.toggleChecklistItem('TASK-1', 'acceptanceCriteria', 1, mockParser, 'A clicked');
+
+      expect(fs.writeFileSync).not.toHaveBeenCalled();
+    });
+
+    it('toggles when the item text sent matches the item at that position', async () => {
+      const content = `---
+id: TASK-1
+title: Test
+status: To Do
+---
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 A clicked
+<!-- AC:END -->
+`;
+      vi.mocked(fs.readFileSync).mockReturnValue(content);
+      mockReaddirSync(['task-1.md']);
+
+      await writer.toggleChecklistItem('TASK-1', 'acceptanceCriteria', 1, mockParser, 'A clicked');
+
+      const writtenContent = vi.mocked(fs.writeFileSync).mock.calls[0][1] as string;
+      expect(writtenContent).toContain('- [x] #1 A clicked');
+    });
+
     it('leaves the file alone for a position past the last item', async () => {
       const content = `---
 id: TASK-1
