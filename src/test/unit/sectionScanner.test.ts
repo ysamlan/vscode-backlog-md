@@ -918,6 +918,30 @@ describe('the parser and writer read the same sections', () => {
     expect(fs.readFileSync(filePath, 'utf-8')).toBe(legacy);
   });
 
+  it('lets a checklist an empty section took in be edited, as a toggle can', async () => {
+    writeFile(
+      'tasks/task-9 - Sections.md',
+      `${FRONTMATTER}\n## Description\n\n## Acceptance Criteria\n\n- [ ] #1 One\n`
+    );
+    await writer.updateTask('TASK-9', { acceptanceCriteria: '- [x] #1 One' } as never, parser);
+    const task = await parser.getTask('TASK-9');
+    expect(task?.acceptanceCriteria.map((item) => item.checked)).toEqual([true]);
+    expect(task?.description).toContain('- [x] #1 One');
+  });
+
+  it('refuses kept text that would make an unsent checklist ambiguous', async () => {
+    const legacy = `${FRONTMATTER}\n## Description\n\nIntro\n\n## Background\n\nMore\n\n## Acceptance Criteria\n\n<!-- AC:BEGIN -->\n- [ ] #1 One\n<!-- AC:END -->\n`;
+    const filePath = writeFile('tasks/task-9 - Sections.md', legacy);
+    await expect(
+      writer.updateTask(
+        'TASK-9',
+        { description: 'Intro\n\n## Background\n\nMore\n\n```\n<!-- AC:BEGIN -->\n```' },
+        parser
+      )
+    ).rejects.toThrow('Cannot save: Acceptance Criteria would read back differently.');
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(legacy);
+  });
+
   it('does not count indenting a heading into code as keeping the old text', async () => {
     const legacy = `${FRONTMATTER}\n## Description\n\n## Background\n\nDetails\n`;
     const filePath = writeFile('tasks/task-9 - Sections.md', legacy);
@@ -957,6 +981,17 @@ describe('the parser and writer read the same sections', () => {
     );
     const task = await parser.getTask('TASK-9');
     expect(task?.comments?.map((comment) => comment.body)).toEqual(['Hello']);
+  });
+
+  it('skips a Comments heading inside a text section, as upstream parseComments does', async () => {
+    const comment = (text: string) =>
+      `<!-- COMMENTS:BEGIN -->\nauthor: @alice\ncreated: 2026-11-21T09:00:00Z\n\n---\n\n${text}\n\n---\n<!-- COMMENTS:END -->`;
+    writeFile(
+      'tasks/task-9 - Sections.md',
+      `${FRONTMATTER}\n## Implementation Notes\n\nExample:\n\n\`\`\`md\n## Description\n\n## Comments\n\n${comment('Example')}\n\`\`\`\n\n## Comments\n\n${comment('Real')}\n`
+    );
+    const task = await parser.getTask('TASK-9');
+    expect(task?.comments?.map((c) => c.body)).toEqual(['Real']);
   });
 
   it('sees a heading after a byte order mark, as mdast does', () => {

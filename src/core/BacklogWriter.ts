@@ -1418,12 +1418,39 @@ export class BacklogWriter {
    * without markers, from its heading to the next heading); '' when the section is absent.
    */
   /**
-   * Refuse a body edit after which a text section would not read back as sent, or (one not
-   * sent) as it read before: nothing is written then. Upstream's reading lets an empty or
-   * repeated heading take in the text after it, and a known title in kept unmarked text end
-   * it, so an edit or an added section could hide text (upstream's writer would write it).
+   * Refuse a body edit after which a section would not read back as sent, or (one not sent) as
+   * it read before: nothing is written then. Upstream's reading lets an empty or repeated
+   * heading take in the text after it, a known title end kept unmarked text, and a stray
+   * checklist marker in kept text make a checklist ambiguous, so an edit or an added section
+   * could hide text (upstream's writer would write it). An unsent text section that holds an
+   * edited checklist (an empty one took in its heading) changes with it, as a toggle does.
    */
   private checkSectionsReadBack(before: string, after: string, updates: Partial<Task>): void {
+    const refuse = (key: SectionKey) =>
+      new Error(
+        `Cannot save: ${sectionHeading(key)} would read back differently. Without section ` +
+          'markers, an empty or repeated section heading takes in the text after it, and a ' +
+          'known section title ends a section. Ask the user to put section markers around ' +
+          'each section in the Markdown file, then retry.'
+      );
+    const items = (body: string, key: 'acceptanceCriteria' | 'definitionOfDone') => {
+      const range = this.findChecklistSectionRange(body, key);
+      return checklistItems(
+        range ? withoutForeignBlocks(body.slice(range.start, range.end), key) : ''
+      );
+    };
+    const raw = updates as Record<string, unknown>;
+    const editedLists = (['acceptanceCriteria', 'definitionOfDone'] as const).filter(
+      (key) => raw[key] !== undefined
+    );
+    for (const key of ['acceptanceCriteria', 'definitionOfDone'] as const) {
+      const expected =
+        raw[key] === undefined
+          ? items(before, key)
+          : checklistItems(normalizeToLF(String(raw[key])));
+      if (!isDeepStrictEqual(items(after, key), expected)) throw refuse(key);
+    }
+    const beforeSections = scanSections(before);
     for (const key of [
       'description',
       'implementationPlan',
@@ -1434,12 +1461,15 @@ export class BacklogWriter {
       const expected =
         sent === undefined ? this.sectionText(before, key) : sectionContent(normalizeToLF(sent));
       if (this.sectionText(after, key) === expected) continue;
-      throw new Error(
-        `Cannot save: ${sectionHeading(key)} would read back differently. Without section ` +
-          'markers, an empty or repeated section heading takes in the text after it, and a ' +
-          'known section title ends a section. Ask the user to put section markers around ' +
-          'each section in the Markdown file, then retry.'
-      );
+      const held = findSection(beforeSections, key);
+      const holdsEditedList =
+        sent === undefined &&
+        held !== undefined &&
+        editedLists.some((list) => {
+          const inner = findSection(beforeSections, list);
+          return inner !== undefined && inner.start > held.start && inner.start < held.end;
+        });
+      if (!holdsEditedList) throw refuse(key);
     }
   }
 

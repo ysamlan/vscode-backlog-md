@@ -612,7 +612,10 @@ const isLine = (entry: ScanEntry | undefined): entry is LineEntry =>
  *   start inside another key's collected range (`extractStructuredSection`).
  * A block owns its text: no line in it is a heading (upstream's regexes see through blocks).
  */
-function taskTextSections(entries: readonly ScanEntry[], length: number): BodySection[] {
+function taskTextSections(
+  entries: readonly ScanEntry[],
+  length: number
+): { chosen: BodySection[]; collected: BodySection[] } {
   type Candidate = BodySection & { key: TaskKey };
   const candidates = TEXT_KEY_LIST.map((key) => {
     const { ends } = TASK_RULES[key];
@@ -670,7 +673,7 @@ function taskTextSections(entries: readonly ScanEntry[], length: number): BodySe
     const section = marked.find(free) ?? unmarked.find(free);
     if (section) chosen.push(section);
   }
-  return chosen;
+  return { chosen, collected };
 }
 
 /**
@@ -807,7 +810,18 @@ export function scanBody(body: string, rules: SectionRules = 'task'): BodyScan {
     offset += line.length + 1;
   }
   if (rules === 'task') {
-    sections.push(...taskTextSections(entries, body.length));
+    const { chosen, collected } = taskTextSections(entries, body.length);
+    // A Comments heading in a text section's range is its text: upstream's parseComments skips
+    // matches inside getStructuredSectionRanges
+    const inText = (section: BodySection) =>
+      section.key === 'comments' &&
+      collected.some((range) => section.start >= range.start && section.start < range.end);
+    sections.splice(
+      0,
+      sections.length,
+      ...sections.filter((section) => !inText(section)),
+      ...chosen
+    );
     sections.sort((a, b) => a.start - b.start);
   }
   const malformed = new Map<SectionKey, ChecklistIssue>();
