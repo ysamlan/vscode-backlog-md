@@ -123,6 +123,17 @@ describe('task comments', () => {
     expect((await parser.getTask('TASK-9'))?.comments).toHaveLength(1);
   });
 
+  it('leaves the file byte-for-byte when saved with every section it reads', async () => {
+    const filePath = writeFile('tasks/task-9 - With-comments.md', UPSTREAM_TASK_WITH_COMMENTS);
+    const task = await parser.getTask('TASK-9');
+    await writer.updateTask(
+      'TASK-9',
+      { description: task?.description, finalSummary: task?.finalSummary },
+      parser
+    );
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(UPSTREAM_TASK_WITH_COMMENTS);
+  });
+
   it('adds implementation notes before the comments, as upstream does', async () => {
     const filePath = writeFile('tasks/task-9 - With-comments.md', UPSTREAM_TASK_WITH_COMMENTS);
     await writer.updateTask('TASK-9', { implementationNotes: 'Added notes.' }, parser);
@@ -336,6 +347,22 @@ describe('decision section markers', () => {
     expect(decision.context).toContain('Lead-in.');
     expect(decision.context).toContain('More.');
     expect(decision.decision).toBe('Kept.');
+  });
+
+  it('leaves an upstream decision byte-for-byte when saved with the sections it reads', async () => {
+    const filePath = writeFile('decisions/decision-3 - Use-Svelte.md', UPSTREAM_DECISION);
+    const decision = await parser.getDecision('DECISION-3');
+    await writer.updateDecision(
+      'DECISION-3',
+      {
+        context: decision?.context,
+        decision: decision?.decision,
+        consequences: decision?.consequences,
+        alternatives: decision?.alternatives,
+      },
+      parser
+    );
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(UPSTREAM_DECISION);
   });
 
   it('replaces only the edited body between its markers and stamps updated_date', async () => {

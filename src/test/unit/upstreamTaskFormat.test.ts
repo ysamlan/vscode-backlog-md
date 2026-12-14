@@ -261,6 +261,26 @@ describe('writing upstream-format tasks', () => {
     expect(fs.readFileSync(filePath, 'utf-8')).toBe(UPSTREAM_FULL_TASK);
   });
 
+  it('leaves an upstream-written file byte-for-byte unchanged when saved with every section it reads', async () => {
+    const filePath = writeFile('tasks/task-42 - Full-upstream-task.md', UPSTREAM_FULL_TASK);
+    const task = await parser.getTask('TASK-42');
+    const checklist = (items: { id: number; checked: boolean; text: string }[] = []) =>
+      items.map((item) => `- [${item.checked ? 'x' : ' '}] #${item.id} ${item.text}`).join('\n');
+    await writer.updateTask(
+      'TASK-42',
+      {
+        description: task?.description,
+        implementationPlan: task?.implementationPlan,
+        implementationNotes: task?.implementationNotes,
+        finalSummary: task?.finalSummary,
+        acceptanceCriteria: checklist(task?.acceptanceCriteria),
+        definitionOfDone: checklist(task?.definitionOfDone),
+      } as never,
+      parser
+    );
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(UPSTREAM_FULL_TASK);
+  });
+
   it('keeps upstream field order when a field changes', async () => {
     const filePath = writeFile('tasks/task-42 - Full-upstream-task.md', UPSTREAM_FULL_TASK);
     await writer.updateTask('TASK-42', { title: 'Renamed' }, parser);

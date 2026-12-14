@@ -1,10 +1,10 @@
 ---
 id: TASK-155
 title: Align frontmatter serializer with canonical backlog.md format
-status: In Progress
+status: Done
 assignee: []
-created_date: '2026-04-18 13:49'
-updated_date: '2026-04-21'
+created_date: 2026-04-18 13:49
+updated_date: '2026-12-13T20:05:00Z'
 labels:
   - parser
   - writer
@@ -116,3 +116,9 @@ A single unified order works if `date` is placed before `status` and `type`
 before `created_date`. Tasks have neither `type` nor `date`, so those slots are
 harmlessly skipped.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Closed 2026-12-13 during housekeeping: all 11 ACs were already checked and the work shipped in PR #15; later superseded by TASK-167.2's v1.57.4 serializer alignment (PR #39).
+<!-- SECTION:NOTES:END -->
