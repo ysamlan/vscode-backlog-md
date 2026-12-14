@@ -109,13 +109,13 @@
     vscode.postMessage({ type: 'createMilestone' });
   }
 
-  /** Save a text section; an Escape revert says so, so the writer can take autosaves back. */
-  function updateTextField(field: string, value: string, revert?: boolean) {
-    vscode.postMessage({ type: 'updateField', field, value, ...(revert ? { revert } : {}) });
+  /** Save a text section with the text its editing session started from (autosaves). */
+  function updateTextField(field: string, value: string, base: string) {
+    vscode.postMessage({ type: 'updateField', field, value, base });
   }
 
-  function handleUpdateDescription(description: string, revert?: boolean) {
-    updateTextField('description', description, revert);
+  function handleUpdateDescription(description: string, base: string) {
+    updateTextField('description', description, base);
   }
 
   function handleToggleChecklist(
@@ -135,16 +135,16 @@
     vscode.postMessage({ type: 'updateField', field: 'definitionOfDone', value: text });
   }
 
-  function handleUpdatePlan(value: string, revert?: boolean) {
-    updateTextField('implementationPlan', value, revert);
+  function handleUpdatePlan(value: string, base: string) {
+    updateTextField('implementationPlan', value, base);
   }
 
-  function handleUpdateImplementationNotes(value: string, revert?: boolean) {
-    updateTextField('implementationNotes', value, revert);
+  function handleUpdateImplementationNotes(value: string, base: string) {
+    updateTextField('implementationNotes', value, base);
   }
 
-  function handleUpdateFinalSummary(value: string, revert?: boolean) {
-    updateTextField('finalSummary', value, revert);
+  function handleUpdateFinalSummary(value: string, base: string) {
+    updateTextField('finalSummary', value, base);
   }
 
   function handleOpenTask(taskId: string) {

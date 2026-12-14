@@ -4,8 +4,8 @@
   interface Props {
     content: string;
     placeholder?: string;
-    /** `revert`: the value is the content editing started from (Escape). */
-    onUpdate: (value: string, revert?: boolean) => void;
+    /** `base`: the content editing started from, which the writer checks some saves against. */
+    onUpdate: (value: string, base: string) => void;
     onExit: () => void;
     isReadOnly?: boolean;
     showToolbar?: boolean;
@@ -29,7 +29,8 @@
   let commandBar: import('tiny-markdown-editor').CommandBar | null = null;
   let debounceTimeout: ReturnType<typeof setTimeout> | null = null;
   let hasPendingChanges = false;
-  // The content when the user started editing — used for Escape revert.
+  // The content when the user started editing — used for Escape revert, and sent with every
+  // save as its base (the writer checks a section's heading safeguard against it).
   // Set once in onMount. NOT updated on echo-backs from the extension.
   let originalContent = '';
 
@@ -81,7 +82,7 @@
       hasPendingChanges = true;
       debounceTimeout = setTimeout(() => {
         hasPendingChanges = false;
-        onUpdate(e.content);
+        onUpdate(e.content, originalContent);
       }, 1000);
     });
 
@@ -139,7 +140,7 @@
     }
     hasPendingChanges = false;
     if (editor) {
-      onUpdate(editor.getContent());
+      onUpdate(editor.getContent(), originalContent);
     }
     onExit();
   }
@@ -161,9 +162,7 @@
         debounceTimeout = null;
       }
       hasPendingChanges = false;
-      // Marked as a revert: autosaves may have written edits the writer would not let a plain
-      // save take back
-      onUpdate(originalContent, true);
+      onUpdate(originalContent, originalContent);
       onExit();
     }
   }
@@ -173,7 +172,7 @@
       clearTimeout(debounceTimeout);
     }
     if (hasPendingChanges && editor) {
-      onUpdate(editor.getContent());
+      onUpdate(editor.getContent(), originalContent);
     }
   });
 </script>

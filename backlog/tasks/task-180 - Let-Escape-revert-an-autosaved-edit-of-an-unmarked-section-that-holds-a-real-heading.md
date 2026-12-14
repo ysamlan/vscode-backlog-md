@@ -6,7 +6,7 @@ title: >-
 status: Done
 assignee: []
 created_date: '2026-12-14T03:34:00Z'
-updated_date: '2026-12-14T17:58:00Z'
+updated_date: '2026-12-14T18:26:00Z'
 labels:
   - writer
 dependencies:
@@ -37,25 +37,34 @@ Cover the choice with a debounce/revert test.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Upstream v1.57.4's web editor (TaskDetailsModal) writes only on Save, and cancelling discards, so upstream never writes an append it would then need to take back. The extension autosaves after a second, so the fix is ours to choose.
+Upstream v1.57.4's web editor (TaskDetailsModal) writes only on Save, and cancelling discards, so its mustKeepLegacySection check always compares against the text the editor loaded. The extension autosaves after a second, so each autosave became the new baseline the check compared against.
 
-Chosen: the writer accepts a revert to the text the editing session started from (option 2), flagged as such.
-- MarkdownEditor's Escape calls onUpdate(original, true); TaskDetail sends `revert: true` on the updateField message; TaskDetailProvider passes `{ revert: true }` to BacklogWriter.updateTask (and on Overwrite Anyway after a conflict).
-- In replaceSectionText's mustKeepLegacySection branch, a revert is accepted when the section's current text starts with the revert text (keepsLegacyText(old, text)). Every autosave in the session kept the starting text (otherwise it was refused), so a revert only drops what the session added. The section stays unmarked, so the original bytes come back.
-- Not chosen: holding autosave for such sections (a panel closed or switched mid-edit would lose the whole session's typing, since MarkdownSection suppresses saves across a task switch), or prompting to add markers (more UI for a rare case).
+First version (74d22f8): Escape's save carried a `revert` flag, and the writer accepted it when the section's current text started with it. The /simplify altitude review found that this fixed only one symptom: a typo fix after an autosave (type " More.", wait, Backspace) was refused the same way, because "…More" doesn't start with the autosaved "…More.".
 
-Found while writing the Playwright test: Escape called editor.setContent after clearing the debounce, and setContent fires a change event, so the editor queued a save and onDestroy then flushed a second, plain save of the original text. That save is now dropped by restoring the content before clearing the pending save.
+Final design: every save from a text editor carries `base`, the text its editing session started from.
+- MarkdownEditor passes originalContent with each autosave, flush, Escape and destroy flush. TaskDetail sends `base` on updateField. TaskDetailProvider passes `{ sectionBases: { [field]: base } }` to BacklogWriter.updateTask, on Overwrite Anyway too.
+- replaceSectionText's mustKeepLegacySection branch then requires keepsLegacyText(text, base) && keepsLegacyText(old, base): the new text keeps the session's starting text, and the file still starts with it. That is upstream's one Save against its loaded text. Escape sends the base, so the revert writes the section back unmarked with its original bytes. A save without a base (every other caller) is still checked against the file's text.
+- Not chosen: holding autosave for such sections (a panel closed or switched mid-edit would lose the session's typing, since MarkdownSection suppresses saves across a task switch), or prompting to add markers (more UI for a rare case).
+
+Found while writing the Playwright test: Escape called editor.setContent after clearing the debounce. setContent fires a change event, so the editor queued a save, and onDestroy flushed a second save after Escape's. Escape now restores the content before clearing the pending save.
+
+/simplify also: the provider makes one updateTask call (the first version branched), and handleConflict no longer has an unused default.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Escape now reverts an autosaved edit of an unmarked text section that holds a real `##` heading.
+Escape, and a typo fix after an autosave, now work in an unmarked text section that holds a real `##` heading.
 
-- The editor's Escape save is marked as a revert (`revert: true` on updateField, `{ revert: true }` to BacklogWriter.updateTask).
-- The heading safeguard accepts a revert when the section's current text starts with it, and writes the section unmarked, so the file goes back to its original bytes. Any other save that drops text after the heading is still refused, as upstream's mustKeepLegacySection does. A revert that isn't such a start is refused too.
-- Escape no longer queues a second, plain save after the revert: TinyMDE's setContent fired a change event after the debounce was cleared.
-- AGENTS.md documents the exception. Upstream writes on Save only, so it has no autosave to take back.
+- Every save from the task panel's text editor carries `base`, the text its editing session started from (updateField `base`, BacklogWriter.updateTask `{ sectionBases }`).
+- The heading safeguard checks such a save against the base, as upstream's one Save checks against the text it loaded: the new text must keep the base, and the section on disk must still start with it. Escape sends the base back, and the file returns to its original bytes. A save that drops text after the heading is still refused, as upstream's mustKeepLegacySection does. Saves without a base are checked against the file as before.
+- Escape no longer queues a second save after its own: TinyMDE's setContent fired a change event after the debounce was cleared.
+- AGENTS.md documents the rule.
 
-Tests: writer tests for autosave then revert restoring the file, and for refusing a revert that isn't the section's start; a provider test that passes the flag through; a Playwright test that Escape after an autosave posts a single updateField with `revert: true` and the original text. 1287 unit tests, lint, typecheck, and 310 Playwright tests pass.
+Tests:
+- Writer: an autosave, then a typo fix, then Escape restores the file. The typo fix is refused without a base. A save that drops the base, or whose base the file no longer starts with, is refused.
+- Provider: the base is passed on to the writer.
+- Playwright: each save carries the starting text, and Escape after an autosave posts one save of that text.
+
+1287 unit tests, lint, typecheck, and 310 Playwright tests pass.
 <!-- SECTION:FINAL_SUMMARY:END -->

@@ -1424,11 +1424,12 @@ describe('TaskDetailProvider', () => {
         'TASK-1',
         { milestone: 'm-1' },
         mockParser,
-        expect.any(String)
+        expect.any(String),
+        {}
       );
     });
 
-    it('passes an Escape revert of a text section on to the writer', async () => {
+    it('passes the text an editing session started from on to the writer', async () => {
       const currentTask = {
         id: 'TASK-1',
         title: 'Current Task',
@@ -1451,25 +1452,16 @@ describe('TaskDetailProvider', () => {
       mockWriter.updateTask.mockClear();
       await messageHandler({
         type: 'updateField',
-        field: 'description',
-        value: 'Old',
-        revert: true,
+        field: 'implementationNotes',
+        value: 'Old. New',
+        base: 'Old.',
       });
       expect(mockWriter.updateTask).toHaveBeenCalledWith(
         'TASK-1',
-        { description: 'Old' },
+        { implementationNotes: 'Old. New' },
         mockParser,
         expect.any(String),
-        { revert: true }
-      );
-
-      mockWriter.updateTask.mockClear();
-      await messageHandler({ type: 'updateField', field: 'description', value: 'New' });
-      expect(mockWriter.updateTask).toHaveBeenCalledWith(
-        'TASK-1',
-        { description: 'New' },
-        mockParser,
-        expect.any(String)
+        { sectionBases: { implementationNotes: 'Old.' } }
       );
     });
 
