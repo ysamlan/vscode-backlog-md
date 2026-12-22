@@ -164,6 +164,76 @@ describe('webview Markdown images', () => {
     expect(panel.dispose).toHaveBeenCalled();
   });
 
+  it('listens immediately to workspace Markdown edits inside the current backlink scopes only', () => {
+    const provider = new ContentDetailProvider(extensionUri, undefined);
+    const refresh = vi.spyOn(provider, 'refresh').mockImplementation(() => {});
+    const create = vi.mocked(vscode.workspace.createFileSystemWatcher);
+    create.mockClear();
+    provider['watch'](['/repo/backlog', '/repo/api/backlog']);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(create).toHaveBeenCalledWith('**/*.{md,mD,Md,MD}');
+    const watcher = create.mock.results[0].value as vscode.FileSystemWatcher;
+    const change = vi.mocked(watcher.onDidChange).mock.calls[0][0];
+    change(vscode.Uri.file('/repo/api/backlog/tasks/task-1.md'));
+    expect(refresh).toHaveBeenCalledTimes(1);
+    change(vscode.Uri.file('/repo/api/backlog-copy/tasks/task-1.md'));
+    change(vscode.Uri.file('/other/backlog/tasks/task-1.md'));
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    provider['watch'](['/repo/backlog']);
+    change(vscode.Uri.file('/repo/api/backlog/tasks/task-1.md'));
+    expect(refresh).toHaveBeenCalledTimes(1);
+    vi.mocked(watcher.onDidDelete).mock.calls[0][0](vscode.Uri.file('/repo/backlog/docs/note.MD'));
+    vi.mocked(watcher.onDidCreate).mock.calls[0][0](vscode.Uri.file('/repo/backlog/docs/new.md'));
+    expect(refresh).toHaveBeenCalledTimes(3);
+    expect(create).toHaveBeenCalledTimes(1);
+    provider['watch']([]);
+    expect(watcher.dispose).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the prior selection live after a failed jump and replays changes during a slow refresh', async () => {
+    vi.useFakeTimers();
+    try {
+      const parser = new BacklogParser('/repo/backlog');
+      vi.spyOn(parser.format, 'resolve').mockReturnValue('2.x');
+      const doc = {
+        id: 'doc-1',
+        title: 'Original',
+        filePath: '/repo/backlog/docs/file.md',
+        content: '',
+        tags: [],
+      };
+      const read = vi.spyOn(parser, 'getDocument').mockResolvedValue(doc);
+      vi.mocked(vscode.window.createWebviewPanel).mockReturnValue({
+        webview,
+        reveal: vi.fn(),
+        onDidDispose: vi.fn(),
+      } as unknown as vscode.WebviewPanel);
+      const provider = new ContentDetailProvider(extensionUri, parser, () => []);
+      await provider.openDocument('doc-1');
+      read.mockResolvedValueOnce(undefined);
+      await provider.openDocument('doc-2');
+      expect(provider['selected']?.version).toBe(provider['request']);
+      expect(read).toHaveBeenLastCalledWith('doc-1');
+      let resume!: (value: typeof doc) => void;
+      read.mockReturnValueOnce(
+        new Promise((resolve) => {
+          resume = resolve;
+        })
+      );
+      const pending = provider.openDocument('doc-1');
+      provider.refresh();
+      await vi.advanceTimersByTimeAsync(450);
+      resume(doc);
+      await pending;
+      const count = read.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(450);
+      expect(read).toHaveBeenCalledTimes(count + 1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('revalidates a decision successor and refuses a stale link', async () => {
     const parser = new BacklogParser('/repo/backlog');
     const decision = {
