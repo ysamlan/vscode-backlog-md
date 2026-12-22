@@ -4,9 +4,9 @@ title: Rename and remove milestones
 status: To Do
 assignee: []
 created_date: '2026-12-13T15:56:00Z'
-updated_date: '2026-12-22T14:09:57Z'
+updated_date: '2026-12-22T18:34:23Z'
 field_updated_at:
-  content: '2026-12-22T14:09:57.592Z'
+  content: '2026-12-22T18:34:23.967Z'
 labels: []
 dependencies: []
 references:
@@ -15,6 +15,8 @@ references:
   - >-
     https://github.com/MrLesk/Backlog.md/blob/v2.0.5/src/core/milestone-lifecycle.ts
   - https://github.com/MrLesk/Backlog.md/blob/v2.0.5/src/core/backlog.ts
+  - >-
+    https://github.com/MrLesk/Backlog.md/blob/v2.0.5/src/file-system/operations.ts#L2747
 priority: low
 type: feature
 ---
@@ -34,4 +36,11 @@ Research upstream first (AGENTS.md behavior alignment policy): at the `v1.57.4` 
 - [ ] #3 Milestone files keep upstream's format (id, title, optional due_date)
 - [ ] #4 Unit tests on a temporary backlog cover rename and remove side effects; Playwright tests cover the UI; bun run test, lint, typecheck and test:playwright pass
 - [ ] #5 For 2.x distinguish removal, archive and deletion. Verify BACK-1060 cleanup of milestone links across active and historical tasks and drafts on deletion. Name changed and skipped files if interrupted.
+- [ ] #6 Support explicit 2.x milestone creation using the CLI-compatible creation lock. Allocate a fresh ID across active and archived milestones, validate the due date and test competing creates and CLI readback. Retain 1.x creation.
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+TASK-184 compatibility review found that Create Milestone currently works only for 1.x. 2.x needs its own safe creation path. Compare createMilestone in the v2.0.5 tag.
+<!-- SECTION:NOTES:END -->

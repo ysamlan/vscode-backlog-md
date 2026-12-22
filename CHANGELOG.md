@@ -7,6 +7,22 @@ and (from v0.3.7 onward) this project adheres to [Semantic Versioning](https://s
 
 ## [Unreleased]
 
+This version supports **Backlog.md 1.x and 2.x**, tested against 1.57.4 and 2.0.5. Opening a project never upgrades it. See the [optional upgrade steps](https://github.com/ysamlan/vscode-backlog-md#upgrading-a-1x-project-by-choice) before running a 2.x CLI on 1.x files.
+
+### Added
+
+- Switch between the root and configured child projects in trusted 2.x workspaces. Initialize new 2.x projects with Git or in filesystem-only mode. The 1.x setup option remains available.
+- Ask and answer task questions in 2.x. Filter Kanban and List by **Needs feedback** and jump to the latest unanswered question.
+- Browse ordinary Markdown in 2.x Docs. Follow governing decisions, related records, source answers and replacement decisions. Browsing leaves files without IDs untouched.
+- Expand multiple levels of subtasks in Kanban, List and task detail. Find matching descendants even when a parent is filtered out or in another column.
+
+### Changed
+
+- In 2.x, archiving a task in the final status sends it to **Completed**. Other tasks go to **Archived**. Both histories support restore. Deleting completed work takes an extra confirmation.
+- 2.x edits record field timestamps and workflow changes, preserve Q&A and retarget task links when moving drafts. Review unchecked acceptance criteria before finishing and confirm reassignment of claimed work.
+- In 2.x, check file revisions and conflicting IDs before saving, coordinate writes with the CLI and resolve task fields across Git branches and worktrees. Foreign content stays read-only.
+- Agent setup shows the CLI and its effects before running. Backlog.md 2.x uses CLI instructions and has retired its MCP server.
+
 ## [0.4.0] - 2026-12-14
 
 This release brings the extension in line with upstream [Backlog.md](https://github.com/MrLesk/Backlog.md) v1.57.4, so the extension, the CLI, the MCP server and the web UI read and write the same files the same way. It changes how tasks leave the board: **Complete is gone, and Archive replaces it**, as in upstream.
