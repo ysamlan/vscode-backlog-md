@@ -15,9 +15,11 @@ import {
   TaskPriority,
   TaskStatus,
 } from './types';
-import { ProjectFormat } from './projectFormat';
+import { ProjectFormat, ownerOf } from './projectFormat';
 import { GitBranchService } from './GitBranchService';
-import { readFieldTimes, recordTaskEdit, type TaskState } from './taskHistory';
+import { TaskLocks, publishTask } from './taskLocks';
+import { nextTaskId, refreshTaskRefs, reserveTasks } from './taskAllocation';
+import { boardHistory, readFieldTimes, recordTaskEdit, type TaskState } from './taskHistory';
 import { parseQuestionsSection } from './taskQuestions';
 import { normalizePriorityValue } from './priorityConfig';
 import { ARCHIVED_TASK_FOLDERS, BacklogParser } from './BacklogParser';
@@ -377,6 +379,7 @@ const TASK_2_ORDER = [
 ];
 
 interface TaskEditContext {
+  verify: () => void;
   committed: string | null;
   statuses: string[];
 }
@@ -999,28 +1002,79 @@ export class BacklogWriter {
     expectedHash?: string,
     options: TaskUpdateOptions = {}
   ): Promise<void> {
-    const { task, context } = await this.loadTaskEdit(taskId, parser);
-    this.writeTaskUpdates(task, updates, parser, context, expectedHash, options);
+    return this.withTaskEdit(taskId, parser, updates, (task, context) =>
+      this.writeTaskUpdates(task, updates, parser, context, expectedHash, options)
+    );
   }
 
-  private async loadTaskEdit(taskId: string, parser: BacklogParser) {
+  private async withTaskEdit(
+    taskId: string,
+    parser: BacklogParser,
+    updates: Partial<Task>,
+    apply: (task: Task, context?: TaskEditContext) => void
+  ): Promise<void> {
     const format = parser.format.taskEditFormat();
+    if (format === '1.x') return apply(await this.getEditableTask(taskId, parser));
+    const config = await parser.getConfig();
+    const locks = await TaskLocks.forProject(parser.getBacklogPath(), config);
     const task = await this.getEditableTask(taskId, parser);
-    let context: TaskEditContext | undefined;
-    if (format === '2.x') {
-      // Read the committed copy before the local bytes. No async steps between
-      // checking those bytes and writing them. A filesystem-only project has no HEAD.
-      const config = await parser.getConfig();
-      const committed =
-        config.filesystem_only || task.folder === 'drafts'
-          ? null
-          : await new GitBranchService(path.dirname(task.filePath)).readFileFromBranch(
-              'HEAD',
-              './' + path.basename(task.filePath)
-            );
-      context = { committed, statuses: [...effectiveStatuses(config.statuses)] };
+    parser.format.taskEditFormat(task.filePath, format);
+    if (
+      updates.project !== undefined ||
+      (updates.status !== undefined &&
+        (task.folder === 'drafts' || updates.status.trim().toLowerCase() === 'draft'))
+    ) {
+      parser.format.assertLegacyWrite(task.filePath);
     }
-    return { task, context };
+    const original = fs.readFileSync(task.filePath, 'utf8');
+    const shared =
+      updates.status !== undefined ||
+      updates.assignee !== undefined ||
+      updates.labels !== undefined;
+    return locks.run(
+      {
+        fields: shared && task.folder !== 'drafts' ? [task.id] : [],
+        dependencies: updates.dependencies !== undefined || updates.references !== undefined,
+        tasks: [task],
+      },
+      async (verify) => {
+        const committed =
+          !locks.usesGit || task.folder === 'drafts'
+            ? null
+            : await new GitBranchService(path.dirname(task.filePath)).readFileFromBranch(
+                'HEAD',
+                './' + path.basename(task.filePath)
+              );
+        parser.invalidateTaskCache(task.filePath);
+        const current = await parser.getTask(taskId);
+        const settings = await parser.getConfig();
+        verify();
+        if (task.folder === 'drafts') {
+          const drafts = this.listMarkdownFiles([path.dirname(task.filePath)]);
+          const matches = drafts.filter((file) => {
+            const name = path.basename(file).match(/^draft-\d+(?:\.\d+)*/i)?.[0];
+            const id = this.readFrontmatterId(file);
+            return (name && taskIdsEqual(name, task.id)) || (id && taskIdsEqual(id, task.id));
+          });
+          if (matches.length !== 1 || matches[0] !== task.filePath)
+            throw new Error('The draft ID is ambiguous. Run backlog doctor and retry.');
+        }
+        if (
+          !current ||
+          current.filePath !== task.filePath ||
+          current.id !== task.id ||
+          current.folder !== task.folder ||
+          !isDeepStrictEqual(config, settings) ||
+          !fs.existsSync(task.filePath)
+        ) {
+          throw new Error('The task or its project changed. Refresh and retry the edit.');
+        }
+        const latest = fs.readFileSync(task.filePath, 'utf8');
+        if (original !== latest)
+          throw new FileConflictError('File has been modified externally', latest);
+        apply(current, { committed, statuses: [...effectiveStatuses(config.statuses)], verify });
+      }
+    );
   }
 
   /**
@@ -1050,13 +1104,6 @@ export class BacklogWriter {
     const before = context ? undefined : this.updatedDateComparable(frontmatter, body);
     const original = { ...frontmatter };
     if (context) {
-      if (
-        updates.project !== undefined ||
-        (updates.status !== undefined &&
-          (task.folder === 'drafts' || updates.status.trim().toLowerCase() === 'draft'))
-      ) {
-        parser.format.assertLegacyWrite(task.filePath);
-      }
       for (const key of [
         'description',
         'implementationPlan',
@@ -1302,7 +1349,12 @@ export class BacklogWriter {
       if (!changed && original.ordinal === data.ordinal) return;
     }
     const output = this.serializeTaskEdit(data, updatedBody, normalizeToLF(rawContent));
-    fs.writeFileSync(task.filePath, restoreLineEndings(output, detectCRLF(rawContent)), 'utf8');
+    publishTask(
+      task.filePath,
+      restoreLineEndings(output, detectCRLF(rawContent)),
+      context.verify,
+      rawContent
+    );
     parser.invalidateTaskCache(task.filePath);
   }
 
@@ -1373,6 +1425,123 @@ export class BacklogWriter {
     return JSON.stringify([owned, body]);
   }
 
+  private boardProject(backlogPath: string, parser?: BacklogParser): BacklogParser | undefined {
+    const format = parser?.format ?? new ProjectFormat(backlogPath);
+    if (format.resolve() !== '2.x') return;
+    return parser ?? new BacklogParser(backlogPath, undefined, ownerOf(backlogPath));
+  }
+
+  /** Share reservations with promotion. Allocation and the exclusive file
+   * creation must be covered by the same project-wide lock. */
+  private async allocateBoardTask<T>(
+    parser: BacklogParser,
+    parentTaskId: string | undefined,
+    create: (id: string, ordinal: number | undefined, verify: () => void, parent?: string) => T
+  ): Promise<T> {
+    const dir = parser.getBacklogPath();
+    const config = await parser.getConfig();
+    parser.format.taskEditFormat(undefined, '2.x');
+    fs.mkdirSync(dir, { recursive: true });
+    const locks = await TaskLocks.forProject(dir, config);
+    if (locks.usesGit) await refreshTaskRefs(dir, config, parser.trusted);
+    return locks.run({ allocate: true }, async (verify) => {
+      const { ids, ordinal } = await reserveTasks(
+        dir,
+        config,
+        locks.usesGit,
+        (raw) => this.extractFrontmatter(normalizeToLF(raw), 'read').frontmatter
+      );
+      const parent = parentTaskId ? await parser.getTask(parentTaskId) : undefined;
+      if (parentTaskId && (!parent || parent.folder !== 'tasks'))
+        throw new Error('Select an unambiguous active parent before adding a subtask.');
+      const id = nextTaskId(ids, config, parent?.id);
+      if (!isDeepStrictEqual(config, await parser.getConfig()))
+        throw new Error('Project settings changed. Try creating the task again.');
+      parser.format.taskEditFormat(undefined, '2.x');
+      verify();
+      return create(id, ordinal, verify, parent?.id);
+    });
+  }
+
+  private async createBoardTask(
+    backlogPath: string,
+    options: CreateTaskOptions,
+    parser: BacklogParser,
+    parentTaskId?: string
+  ) {
+    if (path.resolve(parser.getBacklogPath()) !== path.resolve(backlogPath))
+      throw new Error('The selected backlog changed.');
+    const config = await parser.getConfig();
+    const title = options.title.trim();
+    if (!title || /[\r\n]/.test(title)) throw new Error('Provide a single-line task title.');
+    const status = options.status || config.default_status || effectiveStatuses(config.statuses)[0];
+    if (status.trim().toLowerCase() === 'draft')
+      throw new Error('Use the draft workflow to create a draft.');
+    const description = normalizeToLF(options.description ?? '').trim();
+    if (
+      description
+        .split(/[\n\r\u2028\u2029]/)
+        .some((line) => /^<!-- SECTION:DESCRIPTION:(BEGIN|END) -->$/.test(line.trimEnd()))
+    )
+      throw new Error('Description contains a reserved marker line.');
+    const done = config.definition_of_done ?? [];
+    if (done.some((item) => /[\r\n]/.test(item)))
+      throw new Error('Check the configured definition of done.');
+    const body = [
+      '',
+      '## Description',
+      '',
+      '<!-- SECTION:DESCRIPTION:BEGIN -->',
+      ...(description ? [description] : []),
+      '<!-- SECTION:DESCRIPTION:END -->',
+      '',
+      '## Acceptance Criteria',
+      '<!-- AC:BEGIN -->',
+      '<!-- AC:END -->',
+      ...(done.length
+        ? [
+            '',
+            '## Definition of Done',
+            '<!-- DOD:BEGIN -->',
+            ...done.map((item, i) => `- [ ] #${i + 1} ${item}`),
+            '<!-- DOD:END -->',
+          ]
+        : []),
+      '',
+    ].join('\n');
+    return this.allocateBoardTask(parser, parentTaskId, (id, ordinal, verify, parent) => {
+      const data: FrontmatterData = {
+        id,
+        title,
+        status,
+        assignee: options.assignee ?? defaultAssignees(config.default_assignee),
+        reporter: config.default_reporter,
+        created_date: nowTimestamp(),
+        labels: options.labels ?? [],
+        milestone: options.milestone,
+        dependencies: [],
+        parent_task_id: parent,
+        priority: normalizePriorityValue(options.priority),
+        ordinal,
+        workflow_history: boardHistory([], status),
+      };
+      const text = this.serializeTaskEdit(data, body, '');
+      const slug = title
+        .replace(/[<>:"/\\|?*'(),!@#$%^&+=[\]{}]/g, '')
+        .replace(/[\s-]+/g, '-')
+        .slice(0, 80);
+      const directory = path.join(backlogPath, 'tasks');
+      const filePath = path.join(directory, id.toLowerCase() + ' - ' + slug + '.md');
+      if (path.dirname(path.resolve(filePath)) !== path.resolve(directory)) {
+        throw new Error('Check the task ID and title before creating a file.');
+      }
+      fs.mkdirSync(directory, { recursive: true });
+      publishTask(filePath, text, verify);
+      parser.invalidateTaskCache(filePath);
+      return { id, filePath };
+    });
+  }
+
   /**
    * Create a new task file
    * @param backlogPath - Path to the backlog directory
@@ -1386,6 +1555,8 @@ export class BacklogWriter {
     crossBranchIds?: string[]
   ): Promise<{ id: string; filePath: string }> {
     // Get config for prefix, padding, and defaults
+    const project = this.boardProject(backlogPath, parser);
+    if (project) return this.createBoardTask(backlogPath, options, project);
     const config = parser ? await parser.getConfig() : {};
     checkCreate(backlogPath, parser);
     const tasksDir = path.join(backlogPath, 'tasks');
@@ -1529,6 +1700,9 @@ export class BacklogWriter {
     backlogPath: string,
     parser?: BacklogParser
   ): Promise<{ id: string; filePath: string }> {
+    const project = this.boardProject(backlogPath, parser);
+    if (project)
+      return this.createBoardTask(backlogPath, { title: 'Untitled' }, project, parentTaskId);
     // Get config defaults
     const config = parser ? await parser.getConfig() : {};
     checkCreate(backlogPath, parser);
@@ -2156,7 +2330,19 @@ export class BacklogWriter {
      *  changed on disk before the view refreshed), nothing is toggled */
     shown?: ShownChecklistItem
   ): Promise<void> {
-    const { task, context } = await this.loadTaskEdit(taskId, parser);
+    return this.withTaskEdit(taskId, parser, {}, (task, context) =>
+      this.writeChecklistToggle(task, parser, context, listType, itemId, shown)
+    );
+  }
+
+  private writeChecklistToggle(
+    task: Task,
+    parser: BacklogParser,
+    context: TaskEditContext | undefined,
+    listType: 'acceptanceCriteria' | 'definitionOfDone',
+    itemId: number,
+    shown?: ShownChecklistItem
+  ): void {
     parser.format.taskEditFormat(task.filePath, context ? '2.x' : '1.x');
     const rawContent = fs.readFileSync(task.filePath, 'utf-8');
     const hasCRLF = detectCRLF(rawContent);

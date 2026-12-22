@@ -228,14 +228,12 @@ describe('project data format', () => {
     expect(parser.format.resolve()).toBe('2.x');
   });
 
-  it('blocks creates, moves and deletes before making a directory or writing data', async () => {
+  it('blocks unsupported creates, moves and deletes before making a directory or writing data', async () => {
     const { backlog, parser } = project('new', 'backlog_data_version: 2');
     const before = snapshot();
     for (const attempt of [
       () => writer.createDraft(backlog, parser),
-      () => writer.createTask(backlog, { title: 'Create' }),
       () => writer.createMilestone(backlog, 'Next'),
-      () => writer.createSubtask('TASK-1', backlog, parser),
       () => writer.createDocument(backlog, 'Doc'),
       () => writer.createDecision(backlog, 'Decision'),
       () => writer.archiveTask('TASK-1', parser),

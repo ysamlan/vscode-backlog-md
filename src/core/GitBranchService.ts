@@ -51,7 +51,7 @@ export class GitBranchService {
       'for-each-ref',
       '--format=%(objectname) %(refname) %(committerdate:unix) %(symref)',
       'refs/heads/',
-      ...(includeRemote ? ['refs/remotes/'] : []),
+      ...(includeRemote ? ['refs/remotes/origin/'] : []),
     ]);
     for (const line of refs.split('\n')) {
       const [head, ref, at, symbolic] = line.split(' ');

@@ -232,6 +232,7 @@
     "@types/js-yaml": "^4.0.9",
     "@types/mocha": "^10.0.10",
     "@types/node": "^25.9.12",
+    "@types/proper-lockfile": "^4.1.4",
     "@types/vscode": "1.110.0",
     "backlog.md": "2.0.5",
     "chai": "^6.3.0",
@@ -261,6 +262,7 @@
     "marked": "^18",
     "mdast-util-from-markdown": "2.1.0",
     "mermaid": "^11.17.2",
+    "proper-lockfile": "^4.1.2",
     "svelte": "^5.60.2",
     "tiny-markdown-editor": "0.2.28"
   }
