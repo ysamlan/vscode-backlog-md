@@ -147,6 +147,9 @@ export interface Task {
   onStatusChange?: string;
   /** Upstream `## Comments` (v1.46+), oldest first; absent when the task has none */
   comments?: TaskComment[];
+  questions?: TaskQuestion[];
+  /** Keep malformed files visible but do not offer structured question edits. */
+  questionError?: string;
   /** Upstream `due_date` (v1.51+): a calendar day, `YYYY-MM-DD` */
   dueDate?: string;
   parentTaskId?: string;
@@ -252,6 +255,20 @@ export type DocumentType = 'readme' | 'guide' | 'specification' | 'other';
  * Decision status for ADR-style decisions
  */
 export type DecisionStatus = 'proposed' | 'accepted' | 'rejected' | 'superseded';
+
+export interface TaskQuestionMessage {
+  author?: string;
+  createdDate: string;
+  body: string;
+}
+
+export interface TaskQuestion extends TaskQuestionMessage {
+  index: number;
+  answer?: TaskQuestionMessage;
+  decisionId?: string;
+  pendingDecisionId?: string;
+  promotionId?: string;
+}
 
 /** A comment in a task's `## Comments` section (upstream v1.46+) */
 export interface TaskComment {

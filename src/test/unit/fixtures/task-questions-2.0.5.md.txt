@@ -1,0 +1,49 @@
+---
+id: TASK-1
+title: Pick a format
+status: To Do
+assignee: []
+created_date: '2026-12-22T14:49:47Z'
+updated_date: '2026-12-22T14:49:47Z'
+field_updated_at:
+  content: '2026-12-22T14:49:47.269Z'
+labels: []
+dependencies: []
+ordinal: 1000
+workflow_history:
+  - at: '2026-12-22T14:49:47Z'
+    status: To Do
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+First line
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Check it
+<!-- AC:END -->
+
+## Questions & answers
+
+<!-- SECTION:QUESTIONS:BEGIN -->
+### Q1
+
+Asked 2026-12-22T14:49:47Z by @alex
+
+> Which format?
+>
+> Include examples.
+
+Answered 2026-12-22T14:49:47Z by @bea
+
+> Use Markdown.
+
+### Q2
+
+Asked 2026-12-22T14:49:47Z by @alex
+
+> Where?
+<!-- SECTION:QUESTIONS:END -->
