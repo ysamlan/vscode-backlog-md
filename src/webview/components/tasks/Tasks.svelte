@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { getReadOnlyTaskContext, type Task, type Milestone, type TaskStatus, type DashboardStats, type TabMode, type BacklogDocument, type BacklogDecision, type TaskIdDisplayMode, type PriorityOption } from '../../lib/types';
+  import { getReadOnlyTaskContext, type Task, type TaskConflict, type Milestone, type TaskStatus, type DashboardStats, type TabMode, type BacklogDocument, type BacklogDecision, type TaskIdDisplayMode, type PriorityOption } from '../../lib/types';
   import { DEFAULT_PRIORITY_OPTIONS } from '../../../core/priorityConfig';
   import { vscode, onMessage } from '../../stores/vscode.svelte';
   import KanbanBoard from '../kanban/KanbanBoard.svelte';
@@ -8,6 +8,7 @@
   import DocumentsList from '../docs/DocumentsList.svelte';
   import DecisionsList from '../decisions/DecisionsList.svelte';
   import TabBar from '../shared/TabBar.svelte';
+  import TaskConflictWarning from './TaskConflictWarning.svelte';
   import AgentSetupBanner from '../shared/AgentSetupBanner.svelte';
   import Toast from '../shared/Toast.svelte';
   import KeyboardShortcutsPopup from '../shared/KeyboardShortcutsPopup.svelte';
@@ -21,6 +22,7 @@
 
   // State
   let activeTab = $state<TabMode>('kanban');
+  let conflicts = $state<TaskConflict[]>([]);
   let tasks = $state<TaskWithBlocks[]>([]);
   let columns = $state<StatusColumn[]>([
     { status: 'To Do', label: 'To Do' },
@@ -83,6 +85,7 @@
         break;
 
       case 'tasksUpdated':
+        conflicts = message.conflicts ?? [];
         tasks = message.tasks;
         noBacklog = false;
         break;
@@ -456,6 +459,10 @@
 
 {#if integrationPrompt && !noBacklog}
   <AgentSetupBanner prompt={integrationPrompt} />
+{/if}
+
+{#if !noBacklog && conflicts.length && ['kanban', 'list', 'archived'].includes(activeTab)}
+  <TaskConflictWarning {conflicts} />
 {/if}
 
 {#if noBacklog}

@@ -3,10 +3,12 @@ import * as path from 'path';
 import * as yaml from 'js-yaml';
 import {
   canonicalTaskId,
+  taskIdsEqual,
   Task,
   TaskStatus,
   effectiveStatuses,
   TaskFolder,
+  TaskConflict,
   ChecklistItem,
   Milestone,
   BacklogConfig,
@@ -17,6 +19,7 @@ import {
 } from './types';
 import { GitBranchService } from './GitBranchService';
 import { ProjectFormat } from './projectFormat';
+import { TASK_FOLDERS, taskConflicts } from './taskConflicts';
 import { resolveBacklogDirectory } from './resolveBacklogDirectory';
 import { CrossBranchTaskLoader } from './CrossBranchTaskLoader';
 import { normalizeDueDate } from './utcTimestamp';
@@ -176,6 +179,14 @@ export function computeSubtasks(tasks: Task[]): void {
  */
 export const ARCHIVED_TASK_FOLDERS = ['archive/tasks', 'completed', 'archive/drafts'];
 
+interface TaskIndex {
+  claimed: Set<string>;
+  conflicts: TaskConflict[];
+  folders: Map<string, Task[]>;
+  ambiguous: Set<string>;
+  prefix: string;
+}
+
 /**
  * Parses Backlog.md task files from the filesystem
  */
@@ -185,6 +196,8 @@ export class BacklogParser {
   private cachedConfigMtime: number | undefined;
   private cachedConfigFilePath: string | undefined;
   private taskCache = new Map<string, { mtimeMs: number; task: Task }>();
+  private pendingIndex?: Promise<TaskIndex>;
+  private indexRevision = 0;
   /**
    * Parsed decisions by file, kept while the file's text is the same: reading a decision is
    * cheap, finding its sections (an mdast parse per heading, as upstream) is not. Keyed by
@@ -219,6 +232,7 @@ export class BacklogParser {
    * Invalidate the config cache, forcing the next getConfig() call to re-read from disk.
    */
   invalidateConfigCache(): void {
+    this.invalidateIndex();
     this.format.invalidateRecords();
     this.cachedConfig = undefined;
     this.cachedConfigMtime = undefined;
@@ -231,6 +245,7 @@ export class BacklogParser {
    *                   Otherwise, clear the entire task cache.
    */
   invalidateTaskCache(filePath?: string): void {
+    this.invalidateIndex();
     if (filePath) {
       this.taskCache.delete(filePath);
     } else {
@@ -258,6 +273,67 @@ export class BacklogParser {
    * Get tasks from a specific subfolder within the backlog directory
    */
   async getTasksFromFolder(folderName: string): Promise<Task[]> {
+    if (this.format.resolve() === '2.x' && TASK_FOLDERS.includes(folderName)) {
+      return (await this.taskIndex()).folders.get(folderName) ?? [];
+    }
+    const tasks = await this.readTaskFolder(folderName);
+    // Keep 1.x display behavior. The warning always uses the full collection.
+    const seenIds = new Map<string, number>();
+    tasks.forEach((task, i) => {
+      if (seenIds.has(task.id))
+        console.warn(
+          `[Backlog.md Parser] Duplicate task ID "${task.id}" in ${folderName}/, keeping latest file`
+        );
+      seenIds.set(task.id, i);
+    });
+    return seenIds.size === tasks.length ? tasks : [...seenIds.values()].map((i) => tasks[i]);
+  }
+
+  /** Share simultaneous board, history and warning reads but never retain a
+   * resolved index across refreshes. Other worktrees have no local watcher. */
+  private invalidateIndex(): void {
+    this.indexRevision++;
+    this.pendingIndex = undefined;
+  }
+
+  private async taskIndex(): Promise<TaskIndex> {
+    const pending = (this.pendingIndex ??= this.collectTaskIndex());
+    const revision = this.indexRevision;
+    try {
+      const index = await pending;
+      return revision === this.indexRevision ? index : this.taskIndex();
+    } finally {
+      if (this.pendingIndex === pending) this.pendingIndex = undefined;
+    }
+  }
+
+  private async collectTaskIndex(): Promise<TaskIndex> {
+    const modern = this.format.resolve() === '2.x';
+    const config = await this.getConfig();
+    const prefix = config.task_prefix || 'TASK';
+    const groups = await Promise.all(TASK_FOLDERS.map((folder) => this.readTaskFolder(folder)));
+    const { conflicts, claimed } = await taskConflicts(
+      this.backlogPath,
+      groups.flat(),
+      config,
+      modern,
+      (content, file) => this.parseTaskContent(content, file)
+    );
+    const ambiguous = new Set(conflicts.map((group) => group.id));
+    const folders = new Map(
+      TASK_FOLDERS.map((folder, i) => [
+        folder,
+        groups[i].filter((t) => !ambiguous.has(canonicalTaskId(t.id, prefix))),
+      ])
+    );
+    return { conflicts, folders, ambiguous, prefix, claimed };
+  }
+
+  async getTaskConflicts(): Promise<TaskConflict[]> {
+    return (await this.taskIndex()).conflicts;
+  }
+
+  private async readTaskFolder(folderName: string): Promise<Task[]> {
     const folderPath = path.join(this.backlogPath, folderName);
     console.log(`[Backlog.md Parser] Looking for tasks in: ${folderPath}`);
 
@@ -309,24 +385,7 @@ export class BacklogParser {
       }
     }
 
-    // Deduplicate by task ID (keep last occurrence — matches upstream ContentStore behavior)
-    const seenIds = new Map<string, number>();
-    for (let i = 0; i < tasks.length; i++) {
-      const prevIdx = seenIds.get(tasks[i].id);
-      if (prevIdx !== undefined) {
-        console.warn(
-          `[Backlog.md Parser] Duplicate task ID "${tasks[i].id}" in ${folderName}/, keeping latest file`
-        );
-      }
-      seenIds.set(tasks[i].id, i);
-    }
-    const dedupedTasks =
-      seenIds.size === tasks.length ? tasks : [...seenIds.values()].map((idx) => tasks[idx]);
-
-    console.log(
-      `[Backlog.md Parser] Successfully parsed ${dedupedTasks.length} tasks from ${folderName}`
-    );
-    return dedupedTasks;
+    return tasks;
   }
 
   /**
@@ -363,6 +422,13 @@ export class BacklogParser {
    * Get a single task by ID, searching tasks/, then drafts/, then the archived folders
    */
   async getTask(taskId: string): Promise<Task | undefined> {
+    if (this.format.resolve() === '2.x' && !/^draft-/i.test(taskId)) {
+      const { folders, ambiguous, claimed } = await this.taskIndex();
+      const ids = [...claimed].filter((id) => taskIdsEqual(id, taskId));
+      if (ids.length !== 1 || ambiguous.has(ids[0])) return;
+      const matches = [...folders.values()].flat().filter((t) => taskIdsEqual(t.id, taskId));
+      return matches.length === 1 ? matches[0] : undefined;
+    }
     const folders = ['tasks', 'drafts', ...ARCHIVED_TASK_FOLDERS];
     for (const folder of folders) {
       const tasks = await this.getTasksFromFolder(folder);
@@ -553,7 +619,7 @@ export class BacklogParser {
     const config = await this.getConfig();
 
     // Check if cross-branch features are enabled
-    if (!config.check_active_branches) {
+    if (!config.check_active_branches || config.filesystem_only) {
       // Local-only mode (default)
       return this.getTasks();
     }
@@ -571,7 +637,10 @@ export class BacklogParser {
     try {
       const backlogDir = path.relative(wsRoot, this.backlogPath);
       const loader = new CrossBranchTaskLoader(gitService, this, config, wsRoot, backlogDir);
-      return await loader.loadTasksAcrossBranches();
+      const tasks = await loader.loadTasksAcrossBranches();
+      if (this.format.resolve() !== '2.x') return tasks;
+      const { ambiguous, prefix } = await this.taskIndex();
+      return tasks.filter((t) => !ambiguous.has(canonicalTaskId(t.id, prefix)));
     } catch (error) {
       // Fallback to local-only on git errors
       console.error(

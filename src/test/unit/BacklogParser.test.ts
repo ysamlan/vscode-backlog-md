@@ -1,4 +1,5 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+import { ProjectFormat } from '../../core/projectFormat';
 import { BacklogParser, computeSubtasks } from '../../core/BacklogParser';
 import type { Task } from '../../core/types';
 import * as fs from 'fs';
@@ -3176,7 +3177,12 @@ Some context.
   });
 
   describe('Task file caching', () => {
+    beforeEach(() => {
+      // Count Markdown reads only, independently of checking config files.
+      vi.spyOn(ProjectFormat.prototype, 'resolve').mockReturnValue('1.x');
+    });
     afterEach(() => {
+      vi.mocked(ProjectFormat.prototype.resolve).mockRestore();
       vi.clearAllMocks();
     });
 

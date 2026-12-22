@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { conflictUri } from './ConflictFileProvider';
 import { createDependencyLookup, resolveDependencyBlockers } from '../core/dependencyReadiness';
 import {
   WebviewMessage,
@@ -205,15 +206,19 @@ export class TasksController {
         taskLoader = this.parser.getTasks();
       }
 
-      const [tasks, statuses, milestones, draftCountFromFolder, archivedTasks] = await Promise.all([
-        taskLoader,
-        this.parser.getStatuses(),
-        this.parser.getMilestones(),
-        this.viewMode !== 'drafts'
-          ? this.parser.getDrafts().then((d) => d.length)
-          : Promise.resolve(0),
-        archivedLoader,
-      ]);
+      const parser = this.parser;
+      const [tasks, statuses, milestones, draftCountFromFolder, archivedTasks, conflicts] =
+        await Promise.all([
+          taskLoader,
+          this.parser.getStatuses(),
+          this.parser.getMilestones(),
+          this.viewMode !== 'drafts'
+            ? this.parser.getDrafts().then((d) => d.length)
+            : Promise.resolve(0),
+          archivedLoader,
+          parser.getTaskConflicts(),
+        ]);
+      if (parser !== this.parser) return;
 
       // Compute subtask relationships from parentTaskId fields
       computeSubtasks(tasks);
@@ -286,7 +291,7 @@ export class TasksController {
       this.host.postMessage({ type: 'milestoneGroupingChanged', enabled: this.milestoneGrouping });
       this.host.postMessage({ type: 'statusesUpdated', statuses });
       this.host.postMessage({ type: 'milestonesUpdated', milestones });
-      this.host.postMessage({ type: 'tasksUpdated', tasks: tasksWithBlocks });
+      this.host.postMessage({ type: 'tasksUpdated', tasks: tasksWithBlocks, conflicts });
 
       // Send draft count for tab badge
       const draftCount = this.viewMode === 'drafts' ? tasks.length : draftCountFromFolder;
@@ -299,6 +304,17 @@ export class TasksController {
 
   async handleMessage(message: WebviewMessage): Promise<void> {
     switch (message.type) {
+      case 'openConflictFile': {
+        const parser = this.parser;
+        if (!parser) break;
+        // A stale or forged webview message cannot select an arbitrary file.
+        const groups = await parser.getTaskConflicts();
+        const group = groups.find((group) => group.id === message.id);
+        const file = group?.files.find((file) => file.path === message.path);
+        if (parser === this.parser && file)
+          await vscode.commands.executeCommand('vscode.open', conflictUri(file));
+        break;
+      }
       case 'refresh':
         await this.refresh();
         await this.checkAndSendIntegrationState();
