@@ -15,6 +15,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import {
   sleep,
+  cdpEval,
   cdpScreenshot,
   executeCommand,
   dismissNotifications,
@@ -213,6 +214,39 @@ describe('Cross-view CDP tests', () => {
     // Preview should still show TASK-3
     const previewFinal = await getWebviewTextContent(instance.cdp, 'preview');
     expect(previewFinal).toContain('TASK-3');
+  }, 45_000);
+
+  it('refuses a board move after an external config upgrade to an unsupported format', async () => {
+    const config = path.join(workspacePath, 'backlog', 'config.yml');
+    const previous = fs.readFileSync(config, 'utf8');
+    const task = taskFilePath(workspacePath, 'task-1 - Test-task-for-e2e.md');
+    const original = fs.readFileSync(task, 'utf8');
+    try {
+      fs.writeFileSync(config, previous + '\nbacklog_data_version: v3.0.0\n');
+      await executeCommand(instance.cdp, 'backlog.openKanban');
+      await waitForWebviewContent(instance.cdp, 'tasks', 'TASK-1', { timeoutMs: 10_000 });
+      expect(
+        await dragAndDropInWebview(
+          instance.cdp,
+          'tasks',
+          '[data-task-id="TASK-1"]',
+          '.task-list[data-status="In Progress"]'
+        )
+      ).toBe(true);
+      await expect
+        .poll(
+          () =>
+            cdpEval(
+              instance.cdp,
+              "document.body.innerText.includes('Unsupported Backlog.md data version')"
+            ),
+          { timeout: 10000 }
+        )
+        .toBe(true);
+      expect(fs.readFileSync(task, 'utf8')).toBe(original);
+    } finally {
+      fs.writeFileSync(config, previous);
+    }
   }, 45_000);
 
   it('drag-and-drop in kanban updates file on disk', async () => {

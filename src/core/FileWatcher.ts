@@ -4,7 +4,7 @@ import * as vscode from 'vscode';
  * Watches the backlog folder for file changes and notifies listeners
  */
 export class FileWatcher implements vscode.Disposable {
-  private watcher: vscode.FileSystemWatcher;
+  private watchers: vscode.FileSystemWatcher[];
   private _onDidChange = new vscode.EventEmitter<vscode.Uri>();
 
   /**
@@ -12,27 +12,24 @@ export class FileWatcher implements vscode.Disposable {
    */
   readonly onDidChange = this._onDidChange.event;
 
-  constructor(backlogPath: string) {
-    // Watch for all markdown files in the backlog folder
-    const pattern = new vscode.RelativePattern(backlogPath, '**/*.md');
-    this.watcher = vscode.workspace.createFileSystemWatcher(pattern);
-
-    // Forward all change events
-    this.watcher.onDidChange((uri) => {
-      this._onDidChange.fire(uri);
-    });
-
-    this.watcher.onDidCreate((uri) => {
-      this._onDidChange.fire(uri);
-    });
-
-    this.watcher.onDidDelete((uri) => {
-      this._onDidChange.fire(uri);
+  constructor(backlogPath: string, projectRoot: string) {
+    const patterns = [
+      new vscode.RelativePattern(backlogPath, '**/*.md'),
+      new vscode.RelativePattern(backlogPath, 'config.{yml,yaml}'),
+      new vscode.RelativePattern(projectRoot, 'backlog.config.yml'),
+    ];
+    this.watchers = patterns.map((pattern) => {
+      const watcher = vscode.workspace.createFileSystemWatcher(pattern);
+      const forward = (uri: vscode.Uri) => this._onDidChange.fire(uri);
+      watcher.onDidChange(forward);
+      watcher.onDidCreate(forward);
+      watcher.onDidDelete(forward);
+      return watcher;
     });
   }
 
   dispose() {
-    this.watcher.dispose();
+    for (const watcher of this.watchers) watcher.dispose();
     this._onDidChange.dispose();
   }
 }

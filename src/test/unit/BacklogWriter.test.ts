@@ -8,6 +8,7 @@ import {
   restoreLineEndings,
 } from '../../core/BacklogWriter';
 import { BacklogParser } from '../../core/BacklogParser';
+import { ProjectFormat } from '../../core/projectFormat';
 import * as fs from 'fs';
 import * as yaml from 'js-yaml';
 
@@ -48,6 +49,9 @@ describe('BacklogWriter', () => {
   let mockParser: BacklogParser;
 
   beforeEach(() => {
+    // These 1.x fixtures mock all reads as a single Markdown file, including config reads.
+    // projectFormat.test.ts exercises the writer with real mixed-version directories.
+    vi.spyOn(ProjectFormat.prototype, 'resolve').mockReturnValue('1.x');
     writer = new BacklogWriter();
     mockParser = new BacklogParser('/fake/backlog');
     vi.mocked(fs.existsSync).mockReturnValue(true);
@@ -838,6 +842,7 @@ Old description
           definitionOfDone: [],
         }),
         getConfig: vi.fn().mockResolvedValue({ default_status: 'Backlog' }),
+        format: mockParser.format,
         getBacklogPath: () => '/fake/backlog',
         invalidateTaskCache: vi.fn(),
       } as unknown as BacklogParser;

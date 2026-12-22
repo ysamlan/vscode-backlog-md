@@ -1,5 +1,4 @@
 import * as vscode from 'vscode';
-import * as fs from 'fs';
 import { BacklogParser } from '../core/BacklogParser';
 import { BacklogWriter } from '../core/BacklogWriter';
 import { TaskDetailProvider } from './TaskDetailProvider';
@@ -24,6 +23,7 @@ export class TaskCreatePanel {
   private readonly providers: ViewProviders;
 
   private draftId: string | undefined;
+  private draftFilePath: string | undefined;
   private hasContent = false;
   private closedIntentionally = false;
 
@@ -97,6 +97,7 @@ export class TaskCreatePanel {
       // Panel may have been disposed during the async init
       if (this.closedIntentionally) return;
       this.draftId = result.id;
+      this.draftFilePath = result.filePath;
     } catch {
       // Draft creation failed — submit will still work by creating inline
     }
@@ -307,8 +308,8 @@ export class TaskCreatePanel {
     try {
       const task = await this.parser.getTask(this.draftId);
       // Only the panel's own draft: once archived (from the detail view) it is kept
-      if (task?.folder === 'drafts' && task.filePath && fs.existsSync(task.filePath)) {
-        fs.unlinkSync(task.filePath);
+      if (task?.folder === 'drafts' && task.filePath === this.draftFilePath) {
+        this.writer.discardDraft(task.filePath, this.parser);
       }
     } catch {
       // Best-effort cleanup

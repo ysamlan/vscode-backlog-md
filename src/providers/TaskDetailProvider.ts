@@ -733,10 +733,11 @@ export class TaskDetailProvider {
 
       case 'discardDraft': {
         if (!TaskDetailProvider.currentTaskId || !this.parser) break;
+        const owner = this.parser;
 
         const draftTask = await this.getCurrentTaskFromContext();
         if (this.blockReadOnlyMutation(draftTask, 'discard this draft')) break;
-        if (!draftTask) break;
+        if (draftTask?.folder !== 'drafts' || this.parser !== owner) break;
 
         const discardConfirmation = await vscode.window.showWarningMessage(
           `Discard draft "${draftTask.title}"? This will permanently delete the file.`,
@@ -744,11 +745,13 @@ export class TaskDetailProvider {
           'Discard'
         );
 
-        if (discardConfirmation === 'Discard') {
+        if (
+          discardConfirmation === 'Discard' &&
+          this.parser === owner &&
+          TaskDetailProvider.currentTaskId === draftTask.id
+        ) {
           try {
-            if (draftTask.filePath && fs.existsSync(draftTask.filePath)) {
-              fs.unlinkSync(draftTask.filePath);
-            }
+            this.writer.discardDraft(draftTask.filePath, owner);
             vscode.window.showInformationMessage('Draft discarded');
             TaskDetailProvider.currentPanel?.dispose();
           } catch (error) {

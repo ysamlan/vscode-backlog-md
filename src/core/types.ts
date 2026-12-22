@@ -320,7 +320,8 @@ export interface BacklogConfig {
   priorities?: string[];
   /** Task types (upstream v1.48+); defaults to bug/feature/enhancement/task/chore/docs/spike */
   types?: string[];
-  /** Projects a task can belong to (upstream v1.51+) */
+  backlog_data_version?: string | number;
+  /** Task categories on 1.x, child project directories on 2.x. */
   projects?: string[];
   labels?: string[];
   milestones?: Milestone[];

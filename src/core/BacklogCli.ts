@@ -22,6 +22,18 @@ export class BacklogCli {
   private static cacheTimestamp: number = 0;
   private static readonly CACHE_TTL_MS = 60000; // 1 minute cache
 
+  /** Discovery must never run Backlog against an unopened or legacy project. */
+  static async findOnPath(): Promise<string | undefined> {
+    try {
+      const { stdout } = await execAsync(
+        process.platform === 'win32' ? 'where backlog' : 'which backlog'
+      );
+      return stdout.trim().split('\n')[0]?.trim() || undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   /**
    * Check if the backlog CLI is available on the system PATH
    * Results are cached for performance
@@ -34,12 +46,8 @@ export class BacklogCli {
       return this.cachedAvailability;
     }
 
-    try {
-      // Try to find the backlog binary
-      const whichCommand = process.platform === 'win32' ? 'where backlog' : 'which backlog';
-      const { stdout: pathOutput } = await execAsync(whichCommand);
-      const cliPath = pathOutput.trim().split('\n')[0]; // Take first result on Windows
-
+    const cliPath = await this.findOnPath();
+    if (cliPath) {
       // Try to get version
       let version: string | undefined;
       try {
@@ -54,7 +62,7 @@ export class BacklogCli {
         version,
         path: cliPath,
       };
-    } catch {
+    } else {
       this.cachedAvailability = {
         available: false,
         error: 'backlog CLI not found on PATH',
