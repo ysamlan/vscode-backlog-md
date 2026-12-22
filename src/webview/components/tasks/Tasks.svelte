@@ -217,7 +217,7 @@
   });
 
   function focusSibling(selector: string, direction: 1 | -1) {
-    const elements = Array.from(document.querySelectorAll(selector)) as HTMLElement[];
+    const elements = Array.from(document.querySelectorAll<HTMLElement>(selector)).filter(el=>!el.classList.contains('ghost-parent-row'));
     if (elements.length === 0) return;
     const focused = document.activeElement as HTMLElement;
     const currentIndex = elements.indexOf(focused?.closest<HTMLElement>(selector) ?? focused);

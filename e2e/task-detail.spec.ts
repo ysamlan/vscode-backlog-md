@@ -251,6 +251,32 @@ test.describe('Task Detail', () => {
     await expect(governing.getByRole('button', { name: /Current decision/ })).toBeVisible();
   });
 
+  test('expands grandchildren while reporting progress for direct children only', async ({
+    page,
+  }) => {
+    const direct = { id: 'TASK-1.2', title: 'Review', status: 'Done' };
+    const child = {
+      id: 'TASK-1.2.3',
+      title: 'Check comments',
+      status: 'Released',
+      parentTaskId: 'task-01.02',
+    };
+    await postMessageToWebview(page, {
+      type: 'taskData',
+      data: {
+        ...sampleTaskData,
+        statuses: ['Done', 'Released'],
+        subtaskSummaries: [direct],
+        nestedSubtasks: [direct, child],
+      },
+    });
+    const section = page.getByTestId('subtasks-section');
+    await expect(section.locator('.section-title')).toContainText('(0/1)');
+    await expect(page.getByTestId('subtask-item-TASK-1.2')).toContainText('(1/1)');
+    await section.getByRole('button', { name: /Expand subtasks/ }).press('Enter');
+    await page.getByTestId('subtask-item-TASK-1.2.3').click();
+    expect(await getLastPostedMessage(page)).toEqual({ type: 'openTask', taskId: 'TASK-1.2.3' });
+  });
   test('shows open questions first, sanitizes messages and keeps read-only answers visible', async ({
     page,
   }) => {

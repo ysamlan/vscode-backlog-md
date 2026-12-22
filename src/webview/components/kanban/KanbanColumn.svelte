@@ -1,5 +1,6 @@
 <script lang="ts">
   import { isReadOnlyTask, type PriorityOption, type Task, type TaskIdDisplayMode } from '../../lib/types';
+  import { treeRows } from '../../../core/taskHierarchy';
   import TaskCard from '../shared/TaskCard.svelte';
   import { sortCardsByOrdinal, type CardData } from '../../../core/ordinalUtils';
   import { sortCompletedTasks } from '../../../core/utcTimestamp';
@@ -19,6 +20,7 @@
     collapsed: boolean;
     milestone?: string;
     mini?: boolean;
+    feedbackOnly?: boolean;
     onToggleCollapse: (status: string) => void;
     onSelectTask: (taskId: string, taskMeta?: Pick<Task, 'filePath' | 'source' | 'branch'>) => void;
     onOpenTask: (taskId: string, taskMeta?: Pick<Task, 'filePath' | 'source' | 'branch'>) => void;
@@ -37,6 +39,7 @@
     collapsed,
     milestone,
     mini = false,
+    feedbackOnly = false,
     onToggleCollapse,
     onSelectTask,
     onOpenTask,
@@ -60,20 +63,33 @@
     return sortedData.map((cd) => tasks.find((t) => t.id === cd.taskId)!);
   });
 
+  let levels = $state<Record<string, boolean>>({});
+  let rows = $derived(treeRows(sortedTasks, task =>
+    levels[JSON.stringify([feedbackOnly,task.id])] ?? feedbackOnly, undefined, true));
+
   function handleHeaderClick(e: MouseEvent) {
     // Don't collapse when clicking on task cards
     if ((e.target as HTMLElement).closest('.task-card')) return;
     onToggleCollapse(status);
   }
 
+  function draggedCardInGroup() {
+    const card = document.querySelector<HTMLElement>('.task-card.dragging');
+    return card?.closest<HTMLElement>('.task-list')?.dataset.milestone === milestone ? card : null;
+  }
+
   function handleDragOver(e: DragEvent) {
+    const draggingCard = draggedCardInGroup();
+    if (!draggingCard) {
+      clearDropIndicators();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'none';
+      return;
+    }
     e.preventDefault();
     if (e.dataTransfer) {
       e.dataTransfer.dropEffect = 'move';
     }
 
-    const draggingCard = document.querySelector('.task-card.dragging');
-    if (!draggingCard) return;
     const taskListElement = e.currentTarget as HTMLElement | null;
     if (!taskListElement) return;
 
@@ -103,8 +119,8 @@
       return;
     }
 
-    const draggingCard = document.querySelector('.task-card.dragging');
-    if (!draggingCard) return;
+    const draggingCard = draggedCardInGroup();
+    if (!draggingCard || draggingCard.dataset.taskId !== taskId) return;
 
     const dropTarget = getDropTarget(taskListElement, e, draggingCard as HTMLElement);
     const dropIndex = getDropIndex(taskListElement, dropTarget);
@@ -129,7 +145,7 @@
   }
 
   function getDropIndex(taskListElement: HTMLElement, dropTarget: HTMLElement | null): number {
-    if (!dropTarget) return sortedTasks.length;
+    if (!dropTarget) return rows.length;
     const cards = [...taskListElement.querySelectorAll('.task-card:not(.dragging)')];
     return cards.indexOf(dropTarget);
   }
@@ -176,13 +192,15 @@
     ondrop={handleDrop}
     role="list"
   >
-    {#each sortedTasks as task, index (task.id)}
+    {#each rows as {task,depth,hasChildren,expanded}, index (task.id)}
       {#if dropIndicatorIndex === index}
         <div class="drop-indicator"></div>
       {/if}
-      <TaskCard {task} {taskIdDisplay} isActiveEdited={activeEditedTaskId === task.id} {onSelectTask} {onOpenTask} {onReadOnlyDragAttempt} />
+      <TaskCard {task} {taskIdDisplay} {depth} {expanded}
+        onToggleChildren={hasChildren ? () => levels[JSON.stringify([feedbackOnly,task.id])] = !expanded : undefined}
+        isActiveEdited={activeEditedTaskId === task.id} {onSelectTask} {onOpenTask} {onReadOnlyDragAttempt} />
     {/each}
-    {#if dropIndicatorIndex === sortedTasks.length}
+    {#if dropIndicatorIndex === rows.length}
       <div class="drop-indicator"></div>
     {/if}
   </div>

@@ -12,7 +12,7 @@ import {
   getReadOnlyTaskContext,
 } from '../core/types';
 import { BacklogWriter, shownChecklistItem } from '../core/BacklogWriter';
-import { computeSubtasks } from '../core/BacklogParser';
+import { createTaskHierarchy } from '../core/taskHierarchy';
 import { openWorkspaceFile, isValidLinkString } from '../core/openWorkspaceFile';
 import { createMarkdownRenderer } from './webviewMarkdown';
 
@@ -312,21 +312,11 @@ export class TaskPreviewViewProvider extends BaseViewProvider {
   ): SubtaskSummary[] | undefined {
     if (!this.parser) return undefined;
 
-    // Preserve explicit frontmatter subtasks before computeSubtasks() derives parent links.
-    const explicitSubtasksByTaskId = new Map<string, string[]>();
-
-    for (const contextTask of contextTasks) {
-      if (contextTask.subtasks && contextTask.subtasks.length > 0) {
-        explicitSubtasksByTaskId.set(contextTask.id, [...contextTask.subtasks]);
-      }
-    }
-
-    computeSubtasks(contextTasks);
     const contextTask = this.resolveTaskFromCollection(contextTasks, taskRef) ?? task;
-
+    const direct = createTaskHierarchy(contextTasks).childrenOf(contextTask);
     const subtaskIds = new Set<string>([
-      ...(explicitSubtasksByTaskId.get(contextTask.id) ?? []),
-      ...(contextTask.subtasks ?? []),
+      ...(this.parser.format?.resolve() === '2.x' ? [] : (contextTask.subtasks ?? [])),
+      ...direct.map((child) => child.id),
     ]);
 
     if (subtaskIds.size === 0) return undefined;

@@ -42,6 +42,7 @@
   // Archived tasks are read-only (upstream Backlog.md v1.54+): restore one to edit it.
   const isLocked = $derived(isReadOnly || isArchived || viewState==='error');
   let parentTask: { id: string; title: string } | undefined = $state(undefined);
+  let nestedSubtasks = $state<TaskDetailData['nestedSubtasks']>();
   let subtaskSummaries: Array<{ id: string; title: string; status: string }> | undefined = $state(undefined);
 
   // Handle messages from extension
@@ -88,6 +89,7 @@
           readOnlyReason = data.readOnlyReason ?? '';
           parentTask = data.parentTask;
           subtaskSummaries = data.subtaskSummaries;
+          nestedSubtasks = data.nestedSubtasks;
           viewState = 'ready';
         }
         break;
@@ -320,13 +322,16 @@
   {/if}
 
   {#if subtaskSummaries && subtaskSummaries.length > 0}
+    {#key task.filePath}
     <SubtasksSection
       subtasks={subtaskSummaries}
+      {nestedSubtasks}
       {statuses}
       onOpenTask={handleOpenTask}
       onCreateSubtask={handleCreateSubtask}
       isReadOnly={isLocked}
     />
+    {/key}
   {/if}
 
   <MarkdownSection
