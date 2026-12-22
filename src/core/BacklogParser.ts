@@ -16,6 +16,8 @@ import {
   DecisionStatus,
 } from './types';
 import { GitBranchService } from './GitBranchService';
+import { ProjectFormat } from './projectFormat';
+import { resolveBacklogDirectory } from './resolveBacklogDirectory';
 import { CrossBranchTaskLoader } from './CrossBranchTaskLoader';
 import { normalizeDueDate } from './utcTimestamp';
 import {
@@ -173,6 +175,7 @@ export const ARCHIVED_TASK_FOLDERS = ['archive/tasks', 'completed', 'archive/dra
  * Parses Backlog.md task files from the filesystem
  */
 export class BacklogParser {
+  readonly format: ProjectFormat;
   private cachedConfig: BacklogConfig | undefined;
   private cachedConfigMtime: number | undefined;
   private cachedConfigFilePath: string | undefined;
@@ -190,7 +193,15 @@ export class BacklogParser {
     private backlogPath: string,
     private resolvedConfigPath?: string,
     private workspaceRoot?: string
-  ) {}
+  ) {
+    this.format = new ProjectFormat(
+      backlogPath,
+      workspaceRoot ??
+        (resolvedConfigPath && path.basename(resolvedConfigPath) === 'backlog.config.yml'
+          ? path.dirname(resolvedConfigPath)
+          : undefined)
+    );
+  }
 
   /**
    * Get the backlog directory path.
@@ -203,6 +214,7 @@ export class BacklogParser {
    * Invalidate the config cache, forcing the next getConfig() call to re-read from disk.
    */
   invalidateConfigCache(): void {
+    this.format.invalidateRecords();
     this.cachedConfig = undefined;
     this.cachedConfigMtime = undefined;
     this.cachedConfigFilePath = undefined;
@@ -406,6 +418,10 @@ export class BacklogParser {
    * Get the backlog configuration from config.yml
    */
   private resolveConfigFilePath(): string | undefined {
+    if (this.workspaceRoot) {
+      const project = resolveBacklogDirectory(this.workspaceRoot);
+      if (project.backlogPath === this.backlogPath) return project.configPath ?? undefined;
+    }
     if (this.resolvedConfigPath && fs.existsSync(this.resolvedConfigPath)) {
       return this.resolvedConfigPath;
     }
@@ -417,11 +433,12 @@ export class BacklogParser {
   }
 
   async getConfig(): Promise<BacklogConfig> {
-    // Resolve config path once, then reuse (invalidateConfigCache resets it)
-    if (this.cachedConfigFilePath === undefined) {
-      this.cachedConfigFilePath = this.resolveConfigFilePath() ?? '';
+    const configPath = this.resolveConfigFilePath() ?? '';
+    if (this.cachedConfigFilePath !== configPath) {
+      this.invalidateConfigCache();
+      this.taskCache.clear();
+      this.cachedConfigFilePath = configPath;
     }
-    const configPath = this.cachedConfigFilePath;
 
     if (!configPath) {
       return {};
@@ -450,9 +467,13 @@ export class BacklogParser {
     }
   }
 
-  /**
-   * Get all milestones, using milestone files as source-of-truth with config fallback.
-   */
+  /** In 2.x the raw projects setting lists child folders, never task categories. */
+  async getProjectCategories(): Promise<string[]> {
+    const { projects } = await this.getConfig();
+    return this.format.resolve() === '1.x' && Array.isArray(projects) ? projects : [];
+  }
+
+  /** Get all milestones, using milestone files as source-of-truth with config fallback. */
   async getMilestones(): Promise<Milestone[]> {
     const fileMilestones = this.getMilestonesFromFiles();
     if (fileMilestones.length > 0) {

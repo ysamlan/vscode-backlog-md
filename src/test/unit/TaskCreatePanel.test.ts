@@ -68,6 +68,7 @@ describe('TaskCreatePanel', () => {
     } as unknown as BacklogParser;
 
     mockWriter = {
+      discardDraft: vi.fn(),
       createDraft: vi
         .fn()
         .mockResolvedValue({ id: 'DRAFT-1', filePath: '/test/backlog/drafts/draft-1.md' }),
@@ -456,6 +457,28 @@ describe('TaskCreatePanel', () => {
       await vi.waitFor(() => {
         expect(mockWriter.createDraft).toHaveBeenCalled();
       });
+    });
+
+    it('uses the guarded writer on passive close and keeps a replacement file', async () => {
+      (mockParser.getTask as Mock).mockResolvedValue({
+        id: 'DRAFT-1',
+        folder: 'drafts',
+        filePath: '/test/backlog/drafts/draft-1.md',
+      });
+      disposeCallback();
+      await vi.waitFor(() =>
+        expect(mockWriter.discardDraft).toHaveBeenCalledWith(
+          '/test/backlog/drafts/draft-1.md',
+          mockParser
+        )
+      );
+      (mockParser.getTask as Mock).mockResolvedValue({
+        id: 'DRAFT-1',
+        folder: 'drafts',
+        filePath: '/test/backlog/drafts/draft-1 - Replacement.md',
+      });
+      await messageHandler({ type: 'discardDraft' });
+      expect(mockWriter.discardDraft).toHaveBeenCalledTimes(1);
     });
 
     it('should delete draft and dispose panel', async () => {

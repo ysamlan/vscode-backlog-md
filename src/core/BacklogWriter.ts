@@ -13,6 +13,7 @@ import {
   TaskPriority,
   TaskStatus,
 } from './types';
+import { ProjectFormat } from './projectFormat';
 import { normalizePriorityValue } from './priorityConfig';
 import { ARCHIVED_TASK_FOLDERS, BacklogParser } from './BacklogParser';
 import { formatUtcTimestamp, normalizeDueDate, normalizeStoredTimestamp } from './utcTimestamp';
@@ -368,10 +369,29 @@ function withMilestoneDescription(body: string, description: string): string {
   return `${body || '\n'}${gap}## Description\n${content}`;
 }
 
+/** Creation APIs also accept a standalone backlog path. Guard it before creating directories. */
+function checkCreate(backlogPath: string, parser?: BacklogParser): void {
+  const format = parser?.format ?? new ProjectFormat(backlogPath);
+  if (path.resolve(format.backlogPath) !== path.resolve(backlogPath)) {
+    throw new Error('The selected backlog changed. Reopen the project before creating a record.');
+  }
+  format.assertLegacyWrite();
+}
+
 /**
  * Writes changes back to Backlog.md task files
  */
 export class BacklogWriter {
+  /** Both explicit discard and cleanup of an empty create panel use this path. */
+  discardDraft(filePath: string, parser: BacklogParser): void {
+    if (path.dirname(path.resolve(filePath)) !== path.resolve(parser.getBacklogPath(), 'drafts')) {
+      throw new Error('Only an active draft from this project can be discarded.');
+    }
+    parser.format.assertLegacyWrite(filePath);
+    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    parser.invalidateTaskCache(filePath);
+  }
+
   /**
    * Create a new milestone file in backlog/milestones.
    * Mirrors upstream ID allocation semantics by scanning both active and archived milestone files.
@@ -388,6 +408,7 @@ export class BacklogWriter {
     }
 
     const existingMilestones = parser ? await parser.getMilestones() : [];
+    checkCreate(backlogPath, parser);
     const requestedKeys = this.buildMilestoneIdentifierKeys(normalizedTitle);
     const duplicate = existingMilestones.find((milestone) => {
       const milestoneKeys = new Set<string>([
@@ -430,6 +451,7 @@ export class BacklogWriter {
    */
   async deleteMilestone(milestoneId: string, parser: BacklogParser): Promise<void> {
     const milestones = await parser.getMilestones();
+    parser.format.assertLegacyWrite();
     const milestone = milestones.find((m) => m.id.toLowerCase() === milestoneId.toLowerCase());
     if (!milestone) {
       throw new Error(`Milestone ${milestoneId} not found`);
@@ -451,6 +473,7 @@ export class BacklogWriter {
    */
   async archiveMilestone(milestoneId: string, parser: BacklogParser): Promise<void> {
     const milestones = await parser.getMilestones();
+    parser.format.assertLegacyWrite();
     const milestone = milestones.find((m) => m.id.toLowerCase() === milestoneId.toLowerCase());
     if (!milestone) {
       throw new Error(`Milestone ${milestoneId} not found`);
@@ -483,6 +506,7 @@ export class BacklogWriter {
     parser: BacklogParser
   ): Promise<void> {
     const milestones = await parser.getMilestones();
+    parser.format.assertLegacyWrite();
     const milestone = milestones.find((m) => m.id.toLowerCase() === milestoneId.toLowerCase());
     if (!milestone) {
       throw new Error(`Milestone ${milestoneId} not found`);
@@ -547,6 +571,7 @@ export class BacklogWriter {
     parser: BacklogParser
   ): Promise<void> {
     const milestones = await parser.getMilestones();
+    parser.format.assertLegacyWrite();
     const milestone = milestones.find((m) => m.id.toLowerCase() === milestoneId.toLowerCase());
     if (!milestone) {
       throw new Error(`Milestone ${milestoneId} not found`);
@@ -595,6 +620,7 @@ export class BacklogWriter {
    * v1.54+, the record keeps its ID and status, and the links other tasks hold to it stay.
    */
   async archiveTask(taskId: string, parser: BacklogParser): Promise<string> {
+    parser.format.assertLegacyWrite();
     const task = await this.getTaskOrThrow(taskId, parser);
     if (isArchivedTask(task)) {
       throw new Error(`Task ${task.id} is already archived`);
@@ -608,6 +634,7 @@ export class BacklogWriter {
    * completed/ folder are archived tasks too and restore to tasks/.
    */
   async restoreArchivedTask(taskId: string, parser: BacklogParser): Promise<string> {
+    parser.format.assertLegacyWrite();
     const task = await this.getTaskOrThrow(taskId, parser);
     if (!isArchivedTask(task)) {
       throw new Error(`Task ${task.id} is not archived`);
@@ -626,12 +653,14 @@ export class BacklogWriter {
    * other tasks name as their parent cannot be deleted.
    */
   async deleteTask(taskId: string, parser: BacklogParser): Promise<void> {
+    parser.format.assertLegacyWrite();
     const task = await this.getTaskOrThrow(taskId, parser);
     if (!isArchivedTask(task)) {
       throw new Error(`Task ${task.id} is not archived. Archive it before deleting it.`);
     }
     await this.assertSingleArchivedRecord(task, parser);
     const corpus = await this.getLinkCorpus(parser);
+    parser.format.assertLegacyWrite(task.filePath);
     const subtaskIds = corpus
       .filter((other) => other.parentTaskId && isLinkTo(other.parentTaskId, task.id, other.id))
       .map((other) => other.id);
@@ -640,7 +669,7 @@ export class BacklogWriter {
         `Task ${task.id} has subtasks (${subtaskIds.join(', ')}). Delete or reparent them first.`
       );
     }
-    const cleanup = this.planVacatedLinkCleanup(task, corpus);
+    const cleanup = this.planVacatedLinkCleanup(task, corpus, parser);
     this.applyVacatedLinkCleanup(task.id, cleanup, parser);
     fs.unlinkSync(task.filePath);
     parser.invalidateTaskCache(task.filePath);
@@ -700,17 +729,18 @@ export class BacklogWriter {
     crossBranchIds?: string[],
     options: { asNewTask?: boolean } = {}
   ): Promise<string> {
+    parser.format.assertLegacyWrite();
     const task = await this.getEditableTask(taskId, parser);
 
     const backlogPath = parser.getBacklogPath();
     const destDir = path.join(backlogPath, 'tasks');
 
+    // Generate a new task ID
+    const config = await parser.getConfig();
+    parser.format.assertLegacyWrite(task.filePath);
     if (!fs.existsSync(destDir)) {
       fs.mkdirSync(destDir, { recursive: true });
     }
-
-    // Generate a new task ID
-    const config = await parser.getConfig();
     const taskPrefix = config.task_prefix || 'TASK';
     const zeroPadding = config.zero_padded_ids || 0;
     const nextId = this.getNextTaskId(backlogPath, taskPrefix, crossBranchIds);
@@ -758,19 +788,20 @@ export class BacklogWriter {
    * vacated, so the dependencies and references other records hold to it are removed.
    */
   async demoteTask(taskId: string, parser: BacklogParser): Promise<string> {
+    parser.format.assertLegacyWrite();
     const task = await this.getEditableTask(taskId, parser);
 
     const backlogPath = parser.getBacklogPath();
     const destDir = path.join(backlogPath, 'drafts');
 
-    if (!fs.existsSync(destDir)) {
-      fs.mkdirSync(destDir, { recursive: true });
-    }
-
     // Check every record that links to the vacated ID can be rewritten before moving
     // anything. This is the last async step, so the draft ID below is allocated and claimed
     // without a gap another operation could use.
-    const cleanup = this.planVacatedLinkCleanup(task, await this.getLinkCorpus(parser));
+    const cleanup = this.planVacatedLinkCleanup(task, await this.getLinkCorpus(parser), parser);
+    parser.format.assertLegacyWrite(task.filePath);
+    if (!fs.existsSync(destDir)) {
+      fs.mkdirSync(destDir, { recursive: true });
+    }
     const { frontmatter, body, hasCRLF } = this.readFrontmatterForRewrite(task);
 
     // Generate a new draft ID
@@ -814,6 +845,7 @@ export class BacklogWriter {
     destFolder: string,
     parser: BacklogParser
   ): Promise<string> {
+    parser.format.assertLegacyWrite(task.filePath);
     const destDir = path.join(parser.getBacklogPath(), destFolder);
     const destPath = path.join(destDir, path.basename(task.filePath));
 
@@ -850,11 +882,12 @@ export class BacklogWriter {
    * Mirrors upstream's vacated-ID cleanup. Each record's frontmatter is checked up front, so
    * a record that cannot be rewritten stops the operation before anything moves.
    */
-  private planVacatedLinkCleanup(vacated: Task, corpus: Task[]): Task[] {
+  private planVacatedLinkCleanup(vacated: Task, corpus: Task[], parser: BacklogParser): Task[] {
     return corpus.filter((record) => {
       if (record.filePath === vacated.filePath || !fs.existsSync(record.filePath)) return false;
       const { frontmatter } = this.readFrontmatterForRewrite(record);
       if (!removeLinksTo(frontmatter, vacated.id, record.id)) return false;
+      parser.format.assertLegacyWrite(record.filePath);
       try {
         fs.accessSync(record.filePath, fs.constants.W_OK);
       } catch {
@@ -911,7 +944,9 @@ export class BacklogWriter {
     expectedHash?: string,
     options: TaskUpdateOptions = {}
   ): Promise<void> {
+    parser.format.assertLegacyWrite();
     const task = await this.getEditableTask(taskId, parser);
+    parser.format.assertLegacyWrite(task.filePath);
     await this.writeTaskUpdates(task, updates, parser, expectedHash, options);
   }
 
@@ -1082,6 +1117,9 @@ export class BacklogWriter {
     parser?: BacklogParser,
     crossBranchIds?: string[]
   ): Promise<{ id: string; filePath: string }> {
+    // Get config for prefix, padding, and defaults
+    const config = parser ? await parser.getConfig() : {};
+    checkCreate(backlogPath, parser);
     const tasksDir = path.join(backlogPath, 'tasks');
 
     // Ensure tasks directory exists
@@ -1089,8 +1127,6 @@ export class BacklogWriter {
       fs.mkdirSync(tasksDir, { recursive: true });
     }
 
-    // Get config for prefix, padding, and defaults
-    const config = parser ? await parser.getConfig() : {};
     const taskPrefix = config.task_prefix || 'TASK';
     const zeroPadding = config.zero_padded_ids || 0;
 
@@ -1163,15 +1199,15 @@ export class BacklogWriter {
     backlogPath: string,
     parser?: BacklogParser
   ): Promise<{ id: string; filePath: string }> {
+    // Finish async work before allocating, so concurrent calls never pick the same ID
+    const config = parser ? await parser.getConfig() : {};
+    checkCreate(backlogPath, parser);
     const draftsDir = path.join(backlogPath, 'drafts');
 
     // Ensure drafts directory exists
     if (!fs.existsSync(draftsDir)) {
       fs.mkdirSync(draftsDir, { recursive: true });
     }
-
-    // Finish async work before allocating, so concurrent calls never pick the same ID
-    const config = parser ? await parser.getConfig() : {};
 
     // Generate next draft ID
     const nextId = this.getNextDraftId(backlogPath);
@@ -1225,6 +1261,9 @@ export class BacklogWriter {
     backlogPath: string,
     parser?: BacklogParser
   ): Promise<{ id: string; filePath: string }> {
+    // Get config defaults
+    const config = parser ? await parser.getConfig() : {};
+    checkCreate(backlogPath, parser);
     const tasksDir = path.join(backlogPath, 'tasks');
 
     if (!fs.existsSync(tasksDir)) {
@@ -1251,9 +1290,6 @@ export class BacklogWriter {
     const taskId = `${taskPrefix}-${parentNum}.${nextSubId}`.toUpperCase();
     const fileName = `${lowerPrefix}-${parentNum}.${nextSubId} - Untitled.md`;
     const filePath = path.join(tasksDir, fileName);
-
-    // Get config defaults
-    const config = parser ? await parser.getConfig() : {};
 
     const today = nowTimestamp();
     const frontmatter: FrontmatterData = {
@@ -1836,8 +1872,10 @@ export class BacklogWriter {
      *  changed on disk before the view refreshed), nothing is toggled */
     shown?: ShownChecklistItem
   ): Promise<void> {
+    parser.format.assertLegacyWrite();
     const task = await this.getEditableTask(taskId, parser);
 
+    parser.format.assertLegacyWrite(task.filePath);
     const rawContent = fs.readFileSync(task.filePath, 'utf-8');
     const hasCRLF = detectCRLF(rawContent);
     const content = normalizeToLF(rawContent);
@@ -2292,8 +2330,10 @@ export class BacklogWriter {
   async createDocument(
     backlogPath: string,
     title: string,
-    options?: { type?: string; tags?: string[]; content?: string }
+    options?: { type?: string; tags?: string[]; content?: string },
+    parser?: BacklogParser
   ): Promise<{ id: string; filePath: string }> {
+    checkCreate(backlogPath, parser);
     const docsDir = path.join(backlogPath, 'docs');
     if (!fs.existsSync(docsDir)) {
       fs.mkdirSync(docsDir, { recursive: true });
@@ -2337,6 +2377,7 @@ export class BacklogWriter {
     parser: BacklogParser
   ): Promise<void> {
     const doc = await parser.getDocument(docId);
+    parser.format.assertLegacyWrite();
     if (!doc) {
       throw new Error(`Document ${docId} not found`);
     }
@@ -2369,6 +2410,7 @@ export class BacklogWriter {
    */
   async deleteDocument(docId: string, parser: BacklogParser): Promise<void> {
     const doc = await parser.getDocument(docId);
+    parser.format.assertLegacyWrite();
     if (!doc) {
       throw new Error(`Document ${docId} not found`);
     }
@@ -2387,8 +2429,10 @@ export class BacklogWriter {
       decision?: string;
       consequences?: string;
       alternatives?: string;
-    }
+    },
+    parser?: BacklogParser
   ): Promise<{ id: string; filePath: string }> {
+    checkCreate(backlogPath, parser);
     const decisionsDir = path.join(backlogPath, 'decisions');
     if (!fs.existsSync(decisionsDir)) {
       fs.mkdirSync(decisionsDir, { recursive: true });
@@ -2547,6 +2591,7 @@ export class BacklogWriter {
     parser: BacklogParser
   ): Promise<void> {
     const dec = await parser.getDecision(decisionId);
+    parser.format.assertLegacyWrite();
     if (!dec) {
       throw new Error(`Decision ${decisionId} not found`);
     }
@@ -2604,6 +2649,7 @@ export class BacklogWriter {
    */
   async deleteDecision(decisionId: string, parser: BacklogParser): Promise<void> {
     const dec = await parser.getDecision(decisionId);
+    parser.format.assertLegacyWrite();
     if (!dec) {
       throw new Error(`Decision ${decisionId} not found`);
     }

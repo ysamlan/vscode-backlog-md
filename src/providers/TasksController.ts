@@ -151,11 +151,11 @@ export class TasksController {
         return;
       }
 
-      const cliResult = await BacklogCli.isAvailable();
+      const cliPath = await BacklogCli.findOnPath();
       this.host.postMessage({
         type: 'integrationBannerState',
         show: true,
-        cliAvailable: cliResult.available,
+        cliAvailable: Boolean(cliPath),
       });
     } catch (error) {
       console.error('[Backlog.md] Error checking integration status:', error);

@@ -95,8 +95,14 @@ export function initializeBacklog(workspaceRoot: string, options: InitBacklogOpt
 
   const backlogPath = path.join(workspaceRoot, 'backlog');
 
-  if (fs.existsSync(backlogPath)) {
-    throw new Error(`Backlog folder already exists at ${backlogPath}`);
+  for (const existing of [
+    backlogPath,
+    path.join(workspaceRoot, '.backlog'),
+    path.join(workspaceRoot, 'backlog.config.yml'),
+  ]) {
+    if (fs.existsSync(existing)) {
+      throw new Error(`Backlog folder or config already exists at ${existing}`);
+    }
   }
 
   // Create all directories

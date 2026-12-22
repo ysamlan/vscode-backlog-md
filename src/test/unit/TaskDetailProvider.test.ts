@@ -16,6 +16,7 @@ vi.mock('fs', () => ({
 
 // Mock BacklogWriter
 const mockWriter = {
+  discardDraft: vi.fn(),
   updateTask: vi.fn().mockResolvedValue(undefined),
   toggleChecklistItem: vi.fn().mockResolvedValue(undefined),
   promoteDraft: vi.fn().mockResolvedValue(undefined),
@@ -1285,6 +1286,37 @@ describe('TaskDetailProvider', () => {
       expect(taskDataCall![0].data.isReadOnly).toBe(false);
       expect(taskDataCall![0].data.readOnlyReason).toBeUndefined();
     });
+  });
+
+  it('checks the draft through the writer after confirmation and keeps it open on refusal', async () => {
+    const filePath = '/test/backlog/drafts/draft-1.md';
+    (mockParser.getTask as Mock).mockResolvedValue({
+      id: 'DRAFT-1',
+      title: 'Draft',
+      status: 'Draft',
+      folder: 'drafts',
+      filePath,
+      labels: [],
+      assignee: [],
+      dependencies: [],
+      acceptanceCriteria: [],
+      definitionOfDone: [],
+    });
+    const provider = new TaskDetailProvider(extensionUri, mockParser);
+    await provider.openTask('DRAFT-1');
+    const handler = (mockWebview.onDidReceiveMessage as Mock).mock.calls[0][0];
+    (vscode.window.showWarningMessage as Mock)
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce('Discard');
+    await handler({ type: 'discardDraft' });
+    expect(mockWriter.discardDraft).not.toHaveBeenCalled();
+    mockWriter.discardDraft.mockImplementationOnce(() => {
+      throw new Error('read-only');
+    });
+    await handler({ type: 'discardDraft' });
+    expect(mockWriter.discardDraft).toHaveBeenCalledWith(filePath, mockParser);
+    expect(fs.unlinkSync).not.toHaveBeenCalled();
+    expect(mockPanel.dispose).not.toHaveBeenCalled();
   });
 
   describe('handleMessage restoreTask', () => {

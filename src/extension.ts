@@ -59,14 +59,51 @@ export function activate(context: vscode.ExtensionContext) {
     console.log('[Backlog.md] Found backlog folder:', backlogFolder);
   }
 
-  // Initialize parser (may be undefined if no backlog folder)
-  let parser = activeRoot
-    ? new BacklogParser(
-        activeRoot.backlogPath,
-        activeRoot.configPath,
-        activeRoot.workspaceFolder.uri.fsPath
-      )
-    : undefined;
+  function createParser(root: BacklogRoot): BacklogParser {
+    const current = new BacklogParser(
+      root.backlogPath,
+      root.configPath,
+      root.workspaceFolder.uri.fsPath
+    );
+    let notifying = false;
+    current.format.onBlocked = async (format, message) => {
+      if (notifying || current !== parser) return;
+      notifying = true;
+      try {
+        if (format !== 'ambiguous') {
+          await vscode.window.showWarningMessage(message);
+          return;
+        }
+        const choice = await vscode.window.showWarningMessage(
+          message,
+          {
+            modal: true,
+            detail: `${root.backlogPath}\nThis choice applies to this session. Only select 1.x if you know this project uses the legacy format. Retry the edit after choosing.`,
+          },
+          '1.x',
+          '2.x'
+        );
+        if (current === parser && (choice === '1.x' || choice === '2.x')) {
+          current.format.choose(choice);
+        }
+      } finally {
+        notifying = false;
+      }
+    };
+    return current;
+  }
+
+  let parser = activeRoot ? createParser(activeRoot) : undefined;
+
+  function watchProject(root: BacklogRoot, current: BacklogParser): FileWatcher {
+    const watcher = new FileWatcher(root.backlogPath, root.workspaceFolder.uri.fsPath);
+    watcher.onDidChange((uri) => {
+      if (uri.fsPath.endsWith('.md')) current.format.invalidateRecords(uri.fsPath);
+      else current.invalidateConfigCache();
+    });
+    context.subscriptions.push(watcher);
+    return watcher;
+  }
 
   // Language providers: re-registered on backlog switch (selector varies per backlog dir)
   let completionProvider: BacklogCompletionProvider | undefined;
@@ -106,10 +143,9 @@ export function activate(context: vscode.ExtensionContext) {
   }
 
   // Initialize file watcher (only if backlog folder exists)
-  if (backlogFolder) {
-    fileWatcher = new FileWatcher(backlogFolder);
+  if (activeRoot && parser) {
+    fileWatcher = watchProject(activeRoot, parser);
     console.log('[Backlog.md] File watcher initialized');
-    context.subscriptions.push(fileWatcher);
   }
 
   // Register Tasks view provider (unified Kanban + List view)
@@ -173,9 +209,8 @@ export function activate(context: vscode.ExtensionContext) {
     }
 
     // Create new parser and file watcher
-    parser = new BacklogParser(root.backlogPath, root.configPath, root.workspaceFolder.uri.fsPath);
-    fileWatcher = new FileWatcher(root.backlogPath);
-    context.subscriptions.push(fileWatcher);
+    parser = createParser(root);
+    fileWatcher = watchProject(root, parser);
 
     // Wire debounced refresh
     const debouncedRefresh = createDebouncedHandler((uri: vscode.Uri) => {
@@ -434,14 +469,11 @@ export function activate(context: vscode.ExtensionContext) {
       // Check if this specific folder already has a backlog
       const { resolveBacklogDirectory } = await import('./core/resolveBacklogDirectory.js');
       const existingResolution = resolveBacklogDirectory(selectedFolder.uri.fsPath);
-      if (existingResolution.backlogPath) {
-        const { existsSync } = await import('fs');
-        if (existsSync(existingResolution.backlogPath)) {
-          vscode.window.showInformationMessage(
-            `A backlog folder already exists in ${selectedFolder.name} at ${existingResolution.backlogDir}/.`
-          );
-          return;
-        }
+      if (existingResolution.backlogPath || existingResolution.rootConfigExists) {
+        vscode.window.showInformationMessage(
+          `A backlog folder or configuration already exists in ${selectedFolder.name}.`
+        );
+        return;
       }
 
       const workspaceRoot = selectedFolder.uri.fsPath;

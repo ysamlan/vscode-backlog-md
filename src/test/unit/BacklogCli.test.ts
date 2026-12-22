@@ -39,6 +39,15 @@ describe('BacklogCli', () => {
     vi.clearAllMocks();
   });
 
+  it('locates a possible CLI for the banner without executing it', async () => {
+    mockExecAsync.mockResolvedValueOnce({ stdout: '/usr/bin/backlog\n', stderr: '' });
+    expect(await BacklogCli.findOnPath()).toBe('/usr/bin/backlog');
+    expect(mockExecAsync).toHaveBeenCalledTimes(1);
+    expect(mockExecAsync).toHaveBeenCalledWith(expect.stringMatching(/^(which|where) backlog$/));
+    mockExecAsync.mockRejectedValueOnce(new Error('missing'));
+    expect(await BacklogCli.findOnPath()).toBeUndefined();
+  });
+
   describe('isAvailable', () => {
     it('should return available: true when CLI is found on PATH', async () => {
       // First call: which backlog

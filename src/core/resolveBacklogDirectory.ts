@@ -31,6 +31,7 @@ export interface BacklogDirectoryResolution {
 interface BacklogConfigMetadata {
   projectName: string | null;
   backlogDirectory: string | null;
+  hasProjects: boolean;
 }
 
 function directoryExists(dirPath: string): boolean {
@@ -52,6 +53,7 @@ function fileExists(filePath: string): boolean {
 function parseBacklogConfigMetadata(content: string): BacklogConfigMetadata {
   let projectName: string | null = null;
   let backlogDirectory: string | null = null;
+  let hasProjects = false;
 
   for (const rawLine of content.split(/\r?\n/)) {
     const line = rawLine.trim();
@@ -63,6 +65,7 @@ function parseBacklogConfigMetadata(content: string): BacklogConfigMetadata {
       continue;
     }
     const key = line.slice(0, colonIndex).trim();
+    if (key === 'projects') hasProjects = true;
     const value = line
       .slice(colonIndex + 1)
       .trim()
@@ -75,7 +78,7 @@ function parseBacklogConfigMetadata(content: string): BacklogConfigMetadata {
       backlogDirectory = normalizeProjectBacklogDirectory(value);
     }
   }
-  return { projectName, backlogDirectory };
+  return { projectName, backlogDirectory, hasProjects };
 }
 
 function readRootBacklogConfigMetadata(rootConfigPath: string): BacklogConfigMetadata | null {
@@ -84,7 +87,7 @@ function readRootBacklogConfigMetadata(rootConfigPath: string): BacklogConfigMet
   }
   try {
     const metadata = parseBacklogConfigMetadata(readFileSync(rootConfigPath, 'utf8'));
-    return metadata.projectName ? metadata : null;
+    return metadata.projectName || metadata.hasProjects ? metadata : null;
   } catch {
     return null;
   }
@@ -184,7 +187,16 @@ export function resolveBacklogDirectory(projectRoot: string): BacklogDirectoryRe
     }
 
     if (metadata) {
-      const builtIn = resolveBuiltInBacklogDirectory(projectRoot);
+      // A workspace may have only a root config and children, with no root tasks yet.
+      const builtIn =
+        resolveBuiltInBacklogDirectory(projectRoot) ??
+        (metadata.hasProjects
+          ? {
+              backlogDir: BACKLOG_DIR,
+              backlogPath: join(projectRoot, BACKLOG_DIR),
+              source: 'backlog' as const,
+            }
+          : null);
       if (builtIn) {
         return {
           projectRoot,
