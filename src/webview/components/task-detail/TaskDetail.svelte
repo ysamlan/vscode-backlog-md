@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FieldSources from '../shared/FieldSources.svelte';
   import { onMount } from 'svelte';
   import { onMessage, vscode } from '../../stores/vscode.svelte';
   import type { TaskDetailData, Task, PriorityOption } from '../../lib/types';
@@ -234,6 +235,8 @@
     onUpdateStatus={handleUpdateStatus}
     onUpdatePriority={handleUpdatePriority}
   />
+
+  <FieldSources {task} />
 
   {#if isReadOnly}
     <div class="draft-banner readonly-banner" data-testid="readonly-banner">

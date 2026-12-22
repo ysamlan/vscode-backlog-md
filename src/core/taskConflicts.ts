@@ -1,16 +1,26 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { taskGraph } from './taskGraph';
+import { localVersion, resolveFields, taskVersion, type TaskVersion } from './taskVersions';
 import { GitBranchService } from './GitBranchService';
-import { canonicalTaskId, type TaskConflict, type Task, type BacklogConfig } from './types';
+import {
+  TASK_FOLDERS,
+  TASK_FIELDS,
+  canonicalTaskId,
+  type TaskConflict,
+  type Task,
+  type BacklogConfig,
+} from './types';
 import { parseStoredUtcDate } from './utcTimestamp';
 
-export const TASK_FOLDERS = ['tasks', 'completed', 'archive/tasks'];
 interface Claim {
   source: string;
   head: string;
   file: string;
   // Only committed records require a Git read to open the file.
   ref?: string;
+  version?: TaskVersion;
+  inherited?: boolean;
 }
 
 function filenameId(file: string): string | undefined {
@@ -74,8 +84,9 @@ export async function taskConflicts(
   config: BacklogConfig,
   modern: boolean,
   parse: (text: string, file: string) => Task | undefined
-): Promise<{ conflicts: TaskConflict[]; claimed: Set<string> }> {
+): Promise<{ conflicts: TaskConflict[]; claimed: Set<string>; resolved: Task[] }> {
   const claims = new Map<string, Claim[]>();
+  const resolved: Task[] = [];
   const add = (value: string, claim: Claim) => {
     const id = canonicalTaskId(value, config.task_prefix || 'TASK');
     const group = claims.get(id) ?? [];
@@ -89,23 +100,99 @@ export async function taskConflicts(
       config.active_branch_days,
       config.remote_operations !== false
     );
-    for (const { directory, head, ref } of linked) {
-      if (!directory) {
-        for (const file of await git.taskTree(head)) {
-          const id = filenameId(file);
-          if (id) add(id, { file, source: ref, ref, head });
+    if (linked.length) {
+      const graph = await taskGraph(fs.realpathSync(backlog), linked, parse);
+      const localIds = new Set(claims.keys());
+      for (const { directory, head, ref } of linked) {
+        const tip = graph.tips.get(head);
+        if (!tip && !directory) continue;
+        const baseline = graph.bases.get(head);
+        const records = new Map<string, TaskVersion>();
+        if (directory) {
+          for (const folder of TASK_FOLDERS) {
+            const dir = path.join(directory, folder);
+            if (!fs.existsSync(dir)) continue;
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+              if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
+              const file = path.join(dir, entry.name);
+              const raw = fs.readFileSync(file, 'utf8');
+              const task = parse(raw, file);
+              if (!task) continue;
+              const parent = tip?.byId.get(canonicalTaskId(task.id));
+              records.set(
+                folder + '/' + entry.name,
+                taskVersion(task, raw, parent ? [parent] : [], fs.statSync(file).mtimeMs)
+              );
+            }
+          }
+        } else if (tip) for (const [file, version] of tip.files) records.set(file, version);
+        const facts = new Map<string, Pick<Task, 'status' | 'id'> | null>();
+        for (const { task } of records.values()) {
+          const id = canonicalTaskId(task.id);
+          facts.set(id, facts.has(id) ? null : { id: task.id, status: task.status });
         }
-        continue;
-      }
-      for (const folder of TASK_FOLDERS) {
-        const dir = path.join(directory, folder);
-        if (!fs.existsSync(dir)) continue;
-        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-          if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
-          const file = path.join(dir, entry.name);
-          const task = parse(fs.readFileSync(file, 'utf8'), file);
-          const id = task?.id ?? filenameId(file);
-          if (id) add(id, { file, source: directory, head });
+        const branch = ref.replace(/^refs\/(heads|remotes)\//, '');
+        for (const [relative, row] of records) {
+          const id = canonicalTaskId(row.task.id);
+          const inherited = baseline?.byId.get(id);
+          if (
+            facts.get(id) !== null &&
+            inherited &&
+            (!localIds.has(id) ||
+              (baseline?.files.get(relative)?.revision === row.revision &&
+                TASK_FIELDS.every((key) => row.fields[key] === inherited.fields[key])))
+          )
+            continue;
+          const file = directory ? path.join(directory, relative) : relative;
+          const source = {
+            path: relative,
+            branch,
+            commit: head,
+            worktree: directory,
+            revision: row.revision,
+          };
+          const deps = row.task.dependencies.map((dep) => canonicalTaskId(dep, id.split('-')[0]));
+          const task: Task = {
+            ...row.task,
+            lastModified:
+              directory && tip?.files.get(relative)?.revision !== row.revision
+                ? fs.statSync(file).mtime
+                : new Date(graph.times.get(head) ?? 0),
+            folder: relative.startsWith('tasks/') ? 'tasks' : 'archive',
+            filePath: directory ? file : backlog + ':' + ref + ':' + file,
+            branch,
+            source: ref.startsWith('refs/remotes/') ? 'remote' : 'local-branch',
+            fieldSources: { content: source },
+            sourceDependencies: deps.length
+              ? Object.fromEntries(deps.map((key) => [key, facts.get(key) ?? null]))
+              : undefined,
+          };
+          const group = claims.get(id);
+          const localClaim = group?.find((c) => c.source === backlog);
+          if (localClaim && !localClaim.version) {
+            const raw = fs.readFileSync(localClaim.file, 'utf8');
+            const localTask = parse(raw, localClaim.file);
+            if (localTask) {
+              const version = localVersion(
+                localTask,
+                raw,
+                graph.head?.byId.get(id),
+                fs.statSync(localClaim.file).mtimeMs
+              );
+              localClaim.version = {
+                ...version,
+                task: local.find((t) => t.filePath === localClaim.file)!,
+              };
+            }
+          }
+          add(id, {
+            source: directory ?? ref,
+            ref: directory ? undefined : ref,
+            head,
+            file,
+            version: { ...row, task, source },
+            inherited: !!inherited,
+          });
         }
       }
     }
@@ -113,11 +200,29 @@ export async function taskConflicts(
   const conflicts: TaskConflict[] = [];
   const history = new Ancestry(git, parse);
   for (const [id, group] of claims) {
-    if (group.length < 2) continue;
     let ambiguous = new Set(group.map((c) => c.source)).size !== group.length;
     for (let i = 1; i < group.length && !ambiguous; i++)
-      ambiguous = !(await history.sameRecord(group[0], group[i], id));
-    if (!ambiguous) continue;
+      ambiguous =
+        !(
+          group[0].source === backlog &&
+          group[i].inherited &&
+          path.basename(group[0].file) === path.basename(group[i].file)
+        ) && !(await history.sameRecord(group[0], group[i], id));
+    if (!ambiguous) {
+      const versions = group.flatMap((c) => c.version ?? []);
+      const localClaim = group.find((c) => c.source === backlog);
+      if (localClaim && localClaim.version?.task.folder !== 'tasks') continue;
+      if (!localClaim) {
+        const newest = versions.reduce((a, b) => {
+          const byTime = Number(a.task.lastModified) - Number(b.task.lastModified);
+          return byTime > 0 || (!byTime && a.task.folder === 'tasks') ? a : b;
+        });
+        if (newest.task.folder !== 'tasks') continue;
+      }
+      const active = versions.filter((v) => v.task.folder === 'tasks');
+      if (active.length) resolved.push(resolveFields(active));
+      continue;
+    }
     const files = group
       .map(({ source, file, head, ref }) =>
         ref
@@ -133,5 +238,5 @@ export async function taskConflicts(
     conflicts.push({ id, files });
   }
   conflicts.sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
-  return { conflicts, claimed: new Set(claims.keys()) };
+  return { conflicts, claimed: new Set(claims.keys()), resolved };
 }

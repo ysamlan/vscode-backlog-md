@@ -7,6 +7,7 @@ import {
   canonicalTaskId,
   effectiveStatuses,
   isArchivedTask,
+  isReadOnlyTask,
   isTerminalStatus,
   Milestone,
   Task,
@@ -379,6 +380,7 @@ const TASK_2_ORDER = [
 ];
 
 interface TaskEditContext {
+  displayed?: Task;
   verify: () => void;
   committed: string | null;
   statuses: string[];
@@ -1002,9 +1004,30 @@ export class BacklogWriter {
     expectedHash?: string,
     options: TaskUpdateOptions = {}
   ): Promise<void> {
-    return this.withTaskEdit(taskId, parser, updates, (task, context) =>
-      this.writeTaskUpdates(task, updates, parser, context, expectedHash, options)
-    );
+    return this.withTaskEdit(taskId, parser, updates, (task, context) => {
+      const view = context?.displayed;
+      if (view && options.visible) {
+        if (isReadOnlyTask(options.visible) || options.visible.filePath !== view.filePath)
+          throw new Error('The task source changed. Refresh before editing.');
+        for (const field of ['status', 'assignee', 'labels'] as const) {
+          if (updates[field] === undefined) continue;
+          if (
+            !isDeepStrictEqual(view[field], options.visible[field]) ||
+            view.fieldUpdatedAt?.[field] !== options.visible.fieldUpdatedAt?.[field] ||
+            !isDeepStrictEqual(view.fieldSources?.[field], options.visible.fieldSources?.[field])
+          )
+            throw new Error(
+              'The displayed ' +
+                (field === 'assignee' ? 'assignment' : field) +
+                ' changed. Refresh before editing.'
+            );
+        }
+      }
+      this.writeTaskUpdates(task, updates, parser, context, expectedHash, {
+        ...options,
+        visible: view ?? options.visible,
+      });
+    });
   }
 
   private async withTaskEdit(
@@ -1017,6 +1040,13 @@ export class BacklogWriter {
     if (format === '1.x') return apply(await this.getEditableTask(taskId, parser));
     const config = await parser.getConfig();
     const locks = await TaskLocks.forProject(parser.getBacklogPath(), config);
+    if (locks.usesGit && updates.assignee !== undefined && !/^draft-/i.test(taskId)) {
+      try {
+        await refreshTaskRefs(parser.getBacklogPath(), config, parser.trusted);
+      } catch {
+        throw new Error('Cannot verify the latest assignment. Check the origin remote and retry.');
+      }
+    }
     const task = await this.getEditableTask(taskId, parser);
     parser.format.taskEditFormat(task.filePath, format);
     if (
@@ -1046,7 +1076,14 @@ export class BacklogWriter {
                 './' + path.basename(task.filePath)
               );
         parser.invalidateTaskCache(task.filePath);
-        const current = await parser.getTask(taskId);
+        const [current, displayed] = await Promise.all([
+          parser.getTask(taskId),
+          task.folder === 'tasks' ? parser.getVisibleTask(taskId) : undefined,
+        ]);
+        if (isReadOnlyTask(displayed))
+          throw new Error(
+            'Content from another branch is read-only. Switch to that checkout to edit it.'
+          );
         const settings = await parser.getConfig();
         verify();
         if (task.folder === 'drafts') {
@@ -1072,7 +1109,12 @@ export class BacklogWriter {
         const latest = fs.readFileSync(task.filePath, 'utf8');
         if (original !== latest)
           throw new FileConflictError('File has been modified externally', latest);
-        apply(current, { committed, statuses: [...effectiveStatuses(config.statuses)], verify });
+        apply(current, {
+          committed,
+          displayed,
+          statuses: [...effectiveStatuses(config.statuses)],
+          verify,
+        });
       }
     );
   }

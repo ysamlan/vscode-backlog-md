@@ -1,5 +1,9 @@
 import * as vscode from 'vscode';
-import { CONFLICT_SCHEME, ConflictFileProvider } from './providers/ConflictFileProvider';
+import {
+  CONFLICT_SCHEME,
+  ConflictFileProvider,
+  taskMarkdownUri,
+} from './providers/ConflictFileProvider';
 import { TasksViewProvider } from './providers/TasksViewProvider';
 import { TasksPanelProvider } from './providers/TasksPanelProvider';
 import { TaskDetailProvider } from './providers/TaskDetailProvider';
@@ -105,11 +109,23 @@ export function activate(context: vscode.ExtensionContext) {
 
   function watchProject(root: BacklogRoot, current: BacklogParser): FileWatcher {
     const watcher = new FileWatcher(root.backlogPath, root.workspaceFolder.uri.fsPath);
+    const updateCheckout = () =>
+      void current
+        .getConfig()
+        .then((config) =>
+          watcher.watchCheckout(current.format.resolve() === '2.x' ? config : undefined)
+        )
+        .catch((error) => console.warn('[Backlog.md] Cannot watch checkout', error));
+    updateCheckout();
     watcher.onDidChange((uri) => {
       if (uri.fsPath.endsWith('.md')) {
         current.format.invalidateRecords(uri.fsPath);
         current.invalidateTaskCache(uri.fsPath);
-      } else current.invalidateConfigCache();
+      } else {
+        current.invalidateConfigCache();
+        current.invalidateTaskCache();
+        updateCheckout();
+      }
     });
     context.subscriptions.push(watcher);
     return watcher;
@@ -433,9 +449,9 @@ export function activate(context: vscode.ExtensionContext) {
       vscode.window.showErrorMessage('No backlog folder found');
       return;
     }
-    const task = await parser.getTask(taskId);
+    const task = await parser.getVisibleTask(taskId);
     if (task?.filePath) {
-      vscode.commands.executeCommand('vscode.open', vscode.Uri.file(task.filePath));
+      vscode.commands.executeCommand('vscode.open', taskMarkdownUri(task));
     }
   };
 
@@ -792,7 +808,11 @@ async function checkCrossBranchConfig(
 ): Promise<void> {
   try {
     const config = await parser.getConfig();
-    const crossBranchEnabled = config.check_active_branches === true;
+    const crossBranchEnabled =
+      !config.filesystem_only &&
+      (parser.format.resolve() === '2.x'
+        ? config.check_active_branches !== false
+        : config.check_active_branches === true);
 
     if (!crossBranchEnabled) {
       // Local-only mode is configured (or default) - hide status bar

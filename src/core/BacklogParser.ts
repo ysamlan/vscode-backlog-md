@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as yaml from 'js-yaml';
 import {
+  TASK_FOLDERS,
   canonicalTaskId,
   taskIdsEqual,
   Task,
@@ -19,7 +20,7 @@ import {
 } from './types';
 import { GitBranchService } from './GitBranchService';
 import { ProjectFormat } from './projectFormat';
-import { TASK_FOLDERS, taskConflicts } from './taskConflicts';
+import { taskConflicts } from './taskConflicts';
 import { resolveBacklogDirectory } from './resolveBacklogDirectory';
 import { CrossBranchTaskLoader } from './CrossBranchTaskLoader';
 import { normalizeDueDate } from './utcTimestamp';
@@ -180,6 +181,7 @@ export function computeSubtasks(tasks: Task[]): void {
 export const ARCHIVED_TASK_FOLDERS = ['archive/tasks', 'completed', 'archive/drafts'];
 
 interface TaskIndex {
+  visible: Task[];
   claimed: Set<string>;
   conflicts: TaskConflict[];
   folders: Map<string, Task[]>;
@@ -313,7 +315,7 @@ export class BacklogParser {
     const config = await this.getConfig();
     const prefix = config.task_prefix || 'TASK';
     const groups = await Promise.all(TASK_FOLDERS.map((folder) => this.readTaskFolder(folder)));
-    const { conflicts, claimed } = await taskConflicts(
+    const { conflicts, claimed, resolved } = await taskConflicts(
       this.backlogPath,
       groups.flat(),
       config,
@@ -327,7 +329,9 @@ export class BacklogParser {
         groups[i].filter((t) => !ambiguous.has(canonicalTaskId(t.id, prefix))),
       ])
     );
-    return { conflicts, folders, ambiguous, prefix, claimed };
+    const combined = new Map(folders.get('tasks')!.map((t) => [canonicalTaskId(t.id, prefix), t]));
+    for (const task of resolved) combined.set(canonicalTaskId(task.id, prefix), task);
+    return { conflicts, folders, ambiguous, prefix, claimed, visible: [...combined.values()] };
   }
 
   async getTaskConflicts(): Promise<TaskConflict[]> {
@@ -420,8 +424,19 @@ export class BacklogParser {
   }
 
   /**
-   * Get a single task by ID, searching tasks/, then drafts/, then the archived folders
+   * Resolve the row for display. Keep getTask local for edits and file actions.
    */
+  async getVisibleTask(taskId: string): Promise<Task | undefined> {
+    if (this.format.resolve() !== '2.x' || /^draft-/i.test(taskId)) return this.getTask(taskId);
+    const { visible, claimed, folders } = await this.taskIndex();
+    if ([...claimed].filter((id) => taskIdsEqual(id, taskId)).length !== 1) return;
+    return (
+      visible.find((t) => taskIdsEqual(t.id, taskId)) ??
+      [...folders.values()].flat().find((t) => taskIdsEqual(t.id, taskId))
+    );
+  }
+
+  /** Local task by ID, searching tasks/, then drafts/, then historical folders. */
   async getTask(taskId: string): Promise<Task | undefined> {
     if (this.format.resolve() === '2.x' && !/^draft-/i.test(taskId)) {
       const { folders, ambiguous, claimed } = await this.taskIndex();
@@ -619,6 +634,7 @@ export class BacklogParser {
   async getTasksWithCrossBranch(): Promise<Task[]> {
     const config = await this.getConfig();
 
+    if (this.format.resolve() === '2.x') return (await this.taskIndex()).visible;
     // Check if cross-branch features are enabled
     if (!config.check_active_branches || config.filesystem_only) {
       // Local-only mode (default)
@@ -638,10 +654,7 @@ export class BacklogParser {
     try {
       const backlogDir = path.relative(wsRoot, this.backlogPath);
       const loader = new CrossBranchTaskLoader(gitService, this, config, wsRoot, backlogDir);
-      const tasks = await loader.loadTasksAcrossBranches();
-      if (this.format.resolve() !== '2.x') return tasks;
-      const { ambiguous, prefix } = await this.taskIndex();
-      return tasks.filter((t) => !ambiguous.has(canonicalTaskId(t.id, prefix)));
+      return await loader.loadTasksAcrossBranches();
     } catch (error) {
       // Fallback to local-only on git errors
       console.error(

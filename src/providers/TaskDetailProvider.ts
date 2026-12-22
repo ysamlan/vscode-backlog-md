@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { taskMarkdownUri } from './ConflictFileProvider';
 import { createDependencyLookup, resolveDependencyBlockers } from '../core/dependencyReadiness';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -69,6 +70,7 @@ interface OpenTaskRequest {
 export class TaskDetailProvider {
   private static currentPanel: vscode.WebviewPanel | undefined;
   private static currentTaskId: string | undefined;
+  private displayed?: Task;
   private static currentTaskRef: OpenTaskRequest | undefined;
   private static currentFileHash: string | undefined;
   private static currentFilePath: string | undefined;
@@ -129,6 +131,14 @@ export class TaskDetailProvider {
    * Refreshes the view if the changed file matches the currently displayed task.
    */
   public static onFileChanged(uri: vscode.Uri, provider: TaskDetailProvider): void {
+    if (
+      this.currentPanel &&
+      this.currentTaskId &&
+      uri.fsPath === provider.parser?.getBacklogPath()
+    ) {
+      void provider.openTask(this.currentTaskId, { preserveFocus: true });
+      return;
+    }
     if (!this.currentPanel || !this.currentTaskId || !this.currentFilePath) {
       return;
     }
@@ -159,7 +169,12 @@ export class TaskDetailProvider {
     }
 
     const requestedTask = typeof taskRef === 'string' ? { taskId: taskRef } : taskRef;
-    const task = await this.resolveTaskForOpen(requestedTask);
+    const parser = this.parser;
+    const [task, snapshot] = await Promise.all([
+      this.resolveTaskForOpen(requestedTask),
+      parser.format?.resolve() === '2.x' ? this.loadView(parser) : undefined,
+    ]);
+    if (parser !== this.parser) return;
     if (!task) {
       vscode.window.showErrorMessage(`Task ${requestedTask.taskId} not found`);
       return;
@@ -194,7 +209,7 @@ export class TaskDetailProvider {
         source: task.source,
         branch: task.branch,
       };
-      await this.sendTaskData(TaskDetailProvider.currentPanel.webview, task);
+      await this.sendTaskData(TaskDetailProvider.currentPanel.webview, task, snapshot);
       TaskDetailProvider.notifyActiveTaskChanged(task.id);
       return;
     }
@@ -224,7 +239,10 @@ export class TaskDetailProvider {
     panel.webview.html = this.getHtmlContent(panel.webview, task.title);
 
     // Send task data after a short delay to ensure component is mounted
-    setTimeout(() => this.sendTaskData(panel.webview, task), 100);
+    setTimeout(() => {
+      if (parser === this.parser && TaskDetailProvider.currentTaskId === task.id)
+        this.sendTaskData(panel.webview, task, snapshot);
+    }, 100);
 
     // Handle messages from the webview
     panel.webview.onDidReceiveMessage(async (message) => {
@@ -261,6 +279,7 @@ export class TaskDetailProvider {
   private async resolveTaskForOpen(taskRef: OpenTaskRequest): Promise<Task | undefined> {
     if (!this.parser) return undefined;
 
+    if (this.parser.format?.resolve() === '2.x') return this.parser.getVisibleTask(taskRef.taskId);
     const localTask = await this.parser.getTask(taskRef.taskId);
     const hasExtendedIdentity = Boolean(taskRef.filePath || taskRef.source || taskRef.branch);
     if (!hasExtendedIdentity) {
@@ -326,23 +345,53 @@ export class TaskDetailProvider {
   /**
    * Send task data to the webview
    */
-  private async sendTaskData(webview: vscode.Webview, task: Task): Promise<void> {
+  private async loadView(parser: BacklogParser, task?: Task) {
+    const [
+      contextTasks,
+      statuses,
+      uniqueLabels,
+      uniqueAssignees,
+      configMilestones,
+      archivedTasks,
+      localTasks,
+    ] = await Promise.all([
+      task ? this.getContextTasks(task) : parser.getTasksWithCrossBranch(),
+      parser.getStatuses(),
+      parser.getUniqueLabels(),
+      parser.getUniqueAssignees(),
+      parser.getMilestones(),
+      parser.getArchivedTasks(),
+      parser.getTasks(),
+    ]);
+    return {
+      contextTasks,
+      statuses,
+      uniqueLabels,
+      uniqueAssignees,
+      configMilestones,
+      archivedTasks,
+      localTasks,
+    };
+  }
+
+  private async sendTaskData(
+    webview: vscode.Webview,
+    task: Task,
+    snapshot?: Awaited<ReturnType<TaskDetailProvider['loadView']>>
+  ): Promise<void> {
     if (!this.parser) return;
 
     try {
-      const contextTasks = await this.getContextTasks(task);
+      const {
+        contextTasks,
+        statuses,
+        uniqueLabels,
+        uniqueAssignees,
+        configMilestones,
+        archivedTasks,
+        localTasks,
+      } = snapshot ?? (await this.loadView(this.parser, task));
       const contextTask = this.resolveTaskFromCollection(contextTasks, task) ?? task;
-
-      // Fetch all supporting data
-      const [statuses, uniqueLabels, uniqueAssignees, configMilestones, archivedTasks, localTasks] =
-        await Promise.all([
-          this.parser.getStatuses(),
-          this.parser.getUniqueLabels(),
-          this.parser.getUniqueAssignees(),
-          this.parser.getMilestones(),
-          this.parser.getArchivedTasks(),
-          this.parser.getTasks(),
-        ]);
 
       // Combine config milestones with unique milestones from tasks
       const milestoneOptions = configMilestones.map((milestone) => ({
@@ -453,6 +502,7 @@ export class TaskDetailProvider {
         subtaskSummaries,
       };
 
+      this.displayed = contextTask;
       webview.postMessage({ type: 'taskData', data });
     } catch (error) {
       console.error('[Backlog.md] Error sending task data:', error);
@@ -462,7 +512,11 @@ export class TaskDetailProvider {
 
   private async getContextTasks(task: Task): Promise<Task[]> {
     if (!this.parser) return [];
-    if (task.source === 'remote' || task.source === 'local-branch') {
+    if (
+      this.parser.format?.resolve() === '2.x' ||
+      task.source === 'remote' ||
+      task.source === 'local-branch'
+    ) {
       return this.parser.getTasksWithCrossBranch();
     }
     return this.parser.getTasks();
@@ -538,7 +592,7 @@ export class TaskDetailProvider {
         if (TaskDetailProvider.currentTaskId && this.parser) {
           const task = await this.getCurrentTaskFromContext();
           if (task?.filePath) {
-            vscode.commands.executeCommand('vscode.open', vscode.Uri.file(task.filePath));
+            vscode.commands.executeCommand('vscode.open', taskMarkdownUri(task));
           }
         }
         break;
@@ -626,7 +680,8 @@ export class TaskDetailProvider {
             } else {
               updates[message.field] = message.value;
             }
-            const oldStatus = task.status;
+            const visible = this.parser.format?.resolve() === '2.x' ? this.displayed : undefined;
+            const oldStatus = visible?.status ?? task.status;
             // A text editor's save carries the text its session started from
             const base = typeof message.base === 'string' ? message.base : undefined;
             const prior = TaskDetailProvider.editSessions.get(message.field);
@@ -637,8 +692,11 @@ export class TaskDetailProvider {
               this.parser,
               TaskDetailProvider.currentFileHash,
               base === undefined
-                ? {}
+                ? visible
+                  ? { visible }
+                  : {}
                 : {
+                    ...(visible ? { visible } : {}),
                     editSessions: {
                       [message.field]: {
                         base,

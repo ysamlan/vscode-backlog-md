@@ -166,28 +166,12 @@ describe('2.x field times and workflow history', () => {
     expect(read()).toContain('decisions:\r\n  - decision-3\r\nordinal:');
     expect(read()).not.toMatch(/(?<!\r)\n/);
   });
-  it('uses displayed clocks and transitions without copying displayed history or fields', async () => {
-    const visible = {
-      ...task(),
-      status: 'Done',
-      labels: ['remote'],
-      title: 'Branch title',
-      fieldUpdatedAt: { status: '2090-01-01T00:00:00.123Z', labels: '2090-01-01T00:00:00.456Z' },
-      workflowHistory: [{ at: '2024-01-01T00:00:00Z', status: 'Remote' }],
-    };
-    await save(
-      {
-        status: 'In Progress',
-        labels: [],
-        workflowHistory: visible.workflowHistory,
-        fieldUpdatedAt: visible.fieldUpdatedAt,
-      },
-      visible
-    );
-    expect(task().fieldUpdatedAt?.status).toBe('2090-01-01T00:00:00.124Z');
-    expect(task().fieldUpdatedAt?.labels).toBe('2090-01-01T00:00:00.457Z');
-    expect(task().workflowHistory?.at(-1)).toMatchObject({ from: 'Done', status: 'In Progress' });
-    expect(read()).not.toMatch(/Remote|Branch title/);
+  it('refuses a stale displayed status even without Git', async () => {
+    const visible = task();
+    const current = fixture.replace('status: In Progress', 'status: Done');
+    writeFileSync(file, current);
+    await expect(save({ status: 'To Do' }, visible)).rejects.toThrow(/changed/);
+    expect(read()).toBe(current);
   });
   it('captures a manual edit at its old file time before changing a different field', async () => {
     const git = (...args: string[]) => execFileSync('git', args, { cwd: root });

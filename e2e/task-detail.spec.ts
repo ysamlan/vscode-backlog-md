@@ -142,6 +142,26 @@ const readOnlyTaskData = {
 };
 
 test.describe('Task Detail', () => {
+  test('attributes independently resolved fields and clears them on refresh', async ({ page }) => {
+    const source = {
+      path: 'tasks/task-1.md',
+      commit: 'abcde1234',
+      revision: 'abc',
+      branch: 'side',
+    };
+    const task = {
+      ...sampleTask,
+      fieldSources: { status: source, assignee: { ...source, branch: 'release' } },
+    };
+    await postMessageToWebview(page, { type: 'taskData', data: { ...sampleTaskData, task } });
+    const fields = page.getByTestId('field-sources');
+    await expect(fields).toContainText('status from side');
+    await expect(fields).toContainText('assignee from release');
+    await expect(page.getByTestId('status-select')).toBeEnabled();
+    await postMessageToWebview(page, { type: 'taskData', data: sampleTaskData });
+    await expect(fields).toHaveCount(0);
+  });
+
   test.beforeEach(async ({ page }) => {
     await installVsCodeMock(page);
     await page.goto('/task-detail.html');

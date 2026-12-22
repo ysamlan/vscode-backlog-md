@@ -31,8 +31,15 @@ export function createDependencyLookup(
   for (const task of activeTasks) {
     byId.set(canonicalTaskId(task.id), task);
   }
-  return (dependencyId, holderId) =>
-    byId.get(canonicalTaskId(dependencyId, taskIdPrefix(holderId) ?? 'TASK')) ?? undefined;
+  return (dependencyId, holderId) => {
+    const key = canonicalTaskId(dependencyId, taskIdPrefix(holderId) ?? 'TASK');
+    const holder = byId.get(canonicalTaskId(holderId));
+    if (holder?.sourceDependencies) return holder.sourceDependencies[key] ?? undefined;
+    const record = byId.get(key);
+    return record?.checkoutDependency === undefined
+      ? (record ?? undefined)
+      : (record.checkoutDependency ?? undefined);
+  };
 }
 
 /**
