@@ -4,12 +4,17 @@ title: Show task comments and add new ones
 status: To Do
 assignee: []
 created_date: '2026-12-13T15:56:00Z'
-updated_date: '2026-12-13T16:43:00Z'
+updated_date: '2026-12-22T14:09:57Z'
+field_updated_at:
+  content: '2026-12-22T14:09:57.011Z'
 labels: []
 dependencies:
   - TASK-167.5
 references:
   - https://github.com/MrLesk/Backlog.md/releases/tag/v1.46.0
+  - https://github.com/MrLesk/Backlog.md/blob/v2.0.5/src/utils/task-comment.ts
+  - >-
+    https://github.com/MrLesk/Backlog.md/blob/v2.0.5/src/markdown/structured-sections.ts
 parent_task_id: TASK-167
 priority: medium
 type: feature
@@ -31,4 +36,5 @@ Research upstream first (AGENTS.md behavior alignment policy): `git show v1.57.4
 - [ ] #4 A body or author is refused with a clear message, as upstream does, when it contains a comment marker anywhere (upstream's containsCommentMarker: /<!--\s*COMMENTS?:/i, inline and in any letter case, not just whole lines) or a standalone '---' line
 - [ ] #5 Adding a comment stamps updated_date; archived and cross-branch read-only tasks cannot be commented on
 - [ ] #6 Unit tests compare written output to upstream fixtures and include an inline marker (e.g. 'Invalid <!-- COMMENT:BEGIN --> marker'); Playwright tests cover display and the form; bun run test, lint, typecheck and test:playwright pass
+- [ ] #7 For 2.x also test marker examples inside managed sections and Q&A, update content field time and retain unsent text on failures or task switches. See TASK-184.2 and TASK-184.3.
 <!-- AC:END -->

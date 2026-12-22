@@ -4,11 +4,17 @@ title: Rename and remove milestones
 status: To Do
 assignee: []
 created_date: '2026-12-13T15:56:00Z'
+updated_date: '2026-12-22T14:09:57Z'
+field_updated_at:
+  content: '2026-12-22T14:09:57.592Z'
 labels: []
 dependencies: []
 references:
   - https://github.com/MrLesk/Backlog.md/releases/tag/v1.45.0
   - TASK-167.3
+  - >-
+    https://github.com/MrLesk/Backlog.md/blob/v2.0.5/src/core/milestone-lifecycle.ts
+  - https://github.com/MrLesk/Backlog.md/blob/v2.0.5/src/core/backlog.ts
 priority: low
 type: feature
 ---
@@ -27,4 +33,5 @@ Research upstream first (AGENTS.md behavior alignment policy): at the `v1.57.4` 
 - [ ] #2 Users can remove (or archive, matching upstream's options) a milestone; referencing tasks are handled as upstream handles them, after a confirmation
 - [ ] #3 Milestone files keep upstream's format (id, title, optional due_date)
 - [ ] #4 Unit tests on a temporary backlog cover rename and remove side effects; Playwright tests cover the UI; bun run test, lint, typecheck and test:playwright pass
+- [ ] #5 For 2.x distinguish removal, archive and deletion. Verify BACK-1060 cleanup of milestone links across active and historical tasks and drafts on deletion. Name changed and skipped files if interrupted.
 <!-- AC:END -->

@@ -2,10 +2,38 @@
 id: TASK-95
 title: Support image upload and embedding in task editor
 status: To Do
+assignee: []
+created_date: ''
+updated_date: '2026-12-22T14:10:28Z'
+field_updated_at:
+  content: '2026-12-22T14:10:28.057Z'
+labels:
+  - feature
+  - task-detail
+  - images
+dependencies: []
+references:
+  - https://github.com/MrLesk/Backlog.md/blob/v2.0.5/src/core/assets.ts
+  - >-
+    https://github.com/MrLesk/Backlog.md/blob/v2.0.5/src/test/server-assets.test.ts
 priority: medium
-labels: [feature, task-detail, images]
 created: 2025-02-06
 ---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+The task editor can already display Backlog asset paths through src/providers/webviewMarkdown.ts. Add image upload using the tagged 2.0.5 asset writer as the reference. Its assets/ convention supersedes the original assets/images/ sketch below for 2.x. Keep previously embedded paths working and leave orphan cleanup to TASK-96.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Users can select an image in the description editor and insert its Markdown reference at the cursor.
+- [ ] #2 Create the selected backlog's assets/ folder as needed for 2.x. Use upstream's sanitized filename and assets/name.ext Markdown path. Maintain support for existing ../assets/images/ links.
+- [ ] #3 Reuse identical uploads and resolve name collisions without overwriting files. Verify cross-project isolation and safe paths.
+- [ ] #4 Match upstream image formats and 20 MiB limit. Reject empty or unsupported input and unsafe SVG without weakening webview restrictions.
+- [ ] #5 Unit tests cover files, deduplication and errors. Playwright verifies insertion and preview, and a disk-backed test opens a saved reference after reload.
+<!-- AC:END -->
 
 # Support image upload and embedding in task editor
 
@@ -24,8 +52,9 @@ The upstream Backlog.md repo (MrLesk/Backlog.md) supports images via convention:
 
 **This is largely greenfield work.** The upstream repo has no upload utilities, no structured attachment/image fields on the Task type, and the `assets/images/` directory isn't even auto-scaffolded. The only existing support is the web server's `/assets/*` route with MIME type mappings. We're building the full upload-and-embed flow from scratch.
 
-## Implementation plan
+## Implementation Plan
 
+<!-- SECTION:PLAN:BEGIN -->
 ### Task editor UI changes
 
 - Add an image upload button (Lucide `image-plus` or `upload` icon) to the description toolbar area
@@ -53,16 +82,7 @@ The upstream Backlog.md repo (MrLesk/Backlog.md) supports images via convention:
 - The description preview (markdown renderer) should render `<img>` tags for image references
 - Since we're in a VS Code webview, we need to use `webview.asWebviewUri()` to convert the file path to a webview-accessible URI
 - The extension must provide a URI mapping so the webview can resolve `../assets/images/...` paths to actual webview URIs
-
-## Acceptance criteria
-
-- [ ] User can click an upload button in the task detail description area
-- [ ] Selected image is saved to `backlog/assets/images/` with a reasonable filename
-- [ ] Markdown image reference is inserted into the description
-- [ ] Image renders correctly in the description preview within the VS Code webview
-- [ ] `backlog/assets/images/` is auto-created if it doesn't exist
-- [ ] Supported formats: PNG, JPEG, GIF, SVG, WebP
-- [ ] Error handling for oversized files or unsupported formats
+<!-- SECTION:PLAN:END -->
 
 ## Future / related work
 

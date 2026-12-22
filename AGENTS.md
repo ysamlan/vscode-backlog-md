@@ -1,36 +1,22 @@
-<!-- BACKLOG.MD MCP GUIDELINES START -->
+For this repository, run `bun install --frozen-lockfile` and use **`bun run backlog`** for every
+`backlog` command below and in the CLI guides. Start with `bun run backlog agent-instructions`.
+This uses the project's pinned CLI even when a different version is on PATH.
 
-<CRITICAL_INSTRUCTION>
+<!-- BACKLOG.MD GUIDELINES START -->
+<!-- backlog.md-instructions-version: 2.0.0 -->
 
-## BACKLOG WORKFLOW INSTRUCTIONS
+## Backlog.md
 
-This project uses Backlog.md MCP for all task and project management activities.
+This project uses Backlog.md for tasks (plans, acceptance criteria, Q&A), drafts, milestones, docs and project decisions.
 
-**CRITICAL GUIDANCE**
+- `backlog agent-instructions` — Start here for Backlog work.
+- `backlog <command> --help` — Commands and options (record changes via CLI only).
 
-- If your client supports MCP resources, read `backlog://workflow/overview` to understand when and how to use Backlog for this project.
-- If your client only supports tools or the above request fails, call `backlog.get_workflow_overview()` tool to load the tool-oriented overview (it lists the matching guide tools).
-
-- **First time working here?** Read the overview resource IMMEDIATELY to learn the workflow
-- **Already familiar?** You should have the overview cached ("## Backlog.md Overview (MCP)")
-- **When to read it**: BEFORE creating tasks, or when you're unsure whether to track work
-
-These guides cover:
-
-- Decision framework for when to create tasks
-- Search-first workflow to avoid duplicates
-- Links to detailed guides for task creation, execution, and finalization
-- MCP tools reference
-
-You MUST read the overview resource to understand the complete workflow. The information is NOT summarized here.
-
-</CRITICAL_INSTRUCTION>
-
-<!-- BACKLOG.MD MCP GUIDELINES END -->
+<!-- BACKLOG.MD GUIDELINES END -->
 
 ## Task granularity
 
-**Default: 1 PR = 1 task.** Mid-PR scope growth (reviewer feedback, edge cases, follow-on polish, small bugfixes) belongs in the task already in flight — re-open it via `task_edit` if it's Done, append ACs for the new scope, keep shipping under the same ID. Larger scope changes might need a separate additional PR and task.
+**Default: 1 PR = 1 task.** Mid-PR scope growth (reviewer feedback, edge cases, follow-on polish, small bugfixes) belongs in the task already in flight — re-open it via `bun run backlog task edit` if it's Done, append ACs for the new scope, keep shipping under the same ID. Larger scope changes might need a separate additional PR and task.
 
 ## Project: vscode-backlog-md
 
@@ -46,8 +32,8 @@ VS Code extension providing a beautiful UI for browsing and managing Backlog.md 
 3. Implement the feature to make tests pass
 4. Run ALL tests (`bun run test`) to verify nothing broke
 5. Run lint and typecheck
-6. Commit with message referencing the task ID
-7. Mark task as Done
+6. Mark task as Done
+7. Commit with message referencing the task ID
 8. Move to next task
 ```
 
@@ -59,7 +45,7 @@ VS Code extension providing a beautiful UI for browsing and managing Backlog.md 
 
 **CRITICAL**: Always run `bun run test && bun run lint && bun run typecheck` before marking a task as Done. Never skip this step.
 
-**CRITICAL**: Always mark backlog tasks as Done (via `task_edit` MCP tool) BEFORE committing work or telling the user the task is complete. Do not defer until after the commit or assume it's enough to just mention it in the commit message.
+**CRITICAL**: Always mark backlog tasks as Done (via `bun run backlog task edit TASK-XX -s Done`) BEFORE committing work or telling the user the task is complete. Do not defer until after the commit or assume it's enough to just mention it in the commit message.
 
 **Commit cadence**: Commit each completed task individually before starting the next — don't bundle separate tasks into one commit. A single task can span multiple commits when scope grows mid-branch (see "Task granularity").
 
@@ -210,6 +196,10 @@ All providers use `BacklogParser` as their data source (already mtime-cached). R
 ```
 
 ### Upstream Backlog.md Reference
+
+The repository's own `backlog/` uses Backlog.md 2.x. The reference below describes the extension's
+v1.57.4 compatibility baseline. Keep the 1.x fixtures intact. Use copies when running the 2.x CLI
+against old data because even a list command can migrate files.
 
 Upstream source: **https://github.com/MrLesk/Backlog.md**.
 
