@@ -13,6 +13,7 @@
     priorities: PriorityOption[];
     isBlocked: boolean;
     isReadOnly?: boolean;
+    waitForStatus?: boolean;
     onUpdateTitle: (title: string) => void;
     onUpdateStatus: (status: string) => void;
     /** '' clears the priority */
@@ -28,6 +29,7 @@
     priorities,
     isBlocked,
     isReadOnly = false,
+    waitForStatus = false,
     onUpdateTitle,
     onUpdateStatus,
     onUpdatePriority,
@@ -81,7 +83,11 @@
   }
 
   function handleStatusChange(e: Event) {
-    const value = (e.target as HTMLSelectElement).value;
+    const select = e.currentTarget as HTMLSelectElement;
+    const value = select.value;
+    // The host may be waiting for confirmation. A cancelled edit can
+    // redisplay the identical prop, which would leave a native selection stale.
+    if (waitForStatus) select.value = status;
     onUpdateStatus(value);
   }
 

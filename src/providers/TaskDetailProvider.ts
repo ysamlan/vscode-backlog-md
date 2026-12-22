@@ -1,4 +1,6 @@
 import * as vscode from 'vscode';
+import { confirmTaskChange } from './confirmTaskChange';
+import { TaskChangeCancelled } from '../core/taskConfirmation';
 import { confirmDeletion } from './taskDeletion';
 import { taskMarkdownUri } from './ConflictFileProvider';
 import { createDependencyLookup, resolveDependencyBlockers } from '../core/dependencyReadiness';
@@ -83,7 +85,11 @@ export class TaskDetailProvider {
     string,
     SectionEditSession & { filePath: string }
   >();
-  private readonly writer = new BacklogWriter();
+  private readonly writer = new BacklogWriter(
+    confirmTaskChange(
+      (owner, id) => owner === this.parser && TaskDetailProvider.currentTaskId === id
+    )
+  );
 
   /**
    * Get the currently displayed task ID (for command palette commands)
@@ -661,8 +667,18 @@ export class TaskDetailProvider {
 
       case 'updateField':
         if (TaskDetailProvider.currentTaskId && this.parser && message.field) {
+          const owner = this.parser;
+          const id = TaskDetailProvider.currentTaskId;
+          const panel = TaskDetailProvider.currentPanel;
+          const hash = TaskDetailProvider.currentFileHash;
+          const visible = owner.format?.resolve() === '2.x' ? this.displayed : undefined;
+          const active = () =>
+            this.parser === owner &&
+            TaskDetailProvider.currentTaskId === id &&
+            TaskDetailProvider.currentPanel === panel;
+          if (message.taskId && message.taskId !== id) break;
           const task = await this.getCurrentTaskFromContext();
-          if (this.blockReadOnlyMutation(task, `update ${message.field}`)) break;
+          if (!active() || this.blockReadOnlyMutation(task, `update ${message.field}`)) break;
           if (!task?.filePath || !fs.existsSync(task.filePath)) {
             const choice = await vscode.window.showErrorMessage(
               'The task file has been deleted or moved.',
@@ -692,17 +708,17 @@ export class TaskDetailProvider {
             } else {
               updates[message.field] = message.value;
             }
-            const visible = this.parser.format?.resolve() === '2.x' ? this.displayed : undefined;
             const oldStatus = visible?.status ?? task.status;
             // A text editor's save carries the text its session started from
             const base = typeof message.base === 'string' ? message.base : undefined;
             const prior = TaskDetailProvider.editSessions.get(message.field);
             const sameSession = prior?.filePath === task.filePath && prior.base === base;
+            if (!active()) return;
             const movedId = await this.writer.updateTask(
-              TaskDetailProvider.currentTaskId,
+              id,
               updates,
-              this.parser,
-              TaskDetailProvider.currentFileHash,
+              owner,
+              hash,
               base === undefined
                 ? visible
                   ? { visible }
@@ -717,7 +733,7 @@ export class TaskDetailProvider {
                     },
                   }
             );
-            if (base !== undefined) {
+            if (base !== undefined && active()) {
               TaskDetailProvider.editSessions.set(message.field, {
                 filePath: task.filePath,
                 base,
@@ -725,8 +741,8 @@ export class TaskDetailProvider {
               });
             }
             // Run status change callback if status was updated
-            if (message.field === 'status' && this.parser) {
-              const config = await this.parser.getConfig();
+            if (message.field === 'status') {
+              const config = await owner.getConfig();
               const backlogPath = path.dirname(path.dirname(task.filePath));
               // The callback as YAML reads it, so quoting inside the command survives
               await StatusCallbackRunner.run(
@@ -741,6 +757,7 @@ export class TaskDetailProvider {
                 }
               );
             }
+            if (!active()) return;
             if (movedId) {
               await this.openTask(movedId, { preserveFocus: true });
               return;
@@ -753,7 +770,13 @@ export class TaskDetailProvider {
               { preserveFocus: true }
             );
           } catch (error) {
-            if (error instanceof FileConflictError) {
+            if (!active()) return;
+            if ((message.field === 'status' || message.field === 'assignee') && task.fileRevision) {
+              if (!(error instanceof TaskChangeCancelled))
+                vscode.window.showErrorMessage('Failed to update task: ' + String(error));
+              if (task.id === TaskDetailProvider.currentTaskId)
+                await this.openTask(task.id, { preserveFocus: true });
+            } else if (error instanceof FileConflictError) {
               await this.handleConflict(message.field, message.value);
             } else {
               vscode.window.showErrorMessage(`Failed to update task: ${error}`);
@@ -784,7 +807,8 @@ export class TaskDetailProvider {
           vscode.window.showInformationMessage(`Draft promoted to task: ${newTaskId}`);
           await this.openTask(newTaskId);
         } catch (error) {
-          vscode.window.showErrorMessage(`Failed to promote draft: ${error}`);
+          if (!(error instanceof TaskChangeCancelled))
+            vscode.window.showErrorMessage(`Failed to promote draft: ${error}`);
         }
         break;
       }

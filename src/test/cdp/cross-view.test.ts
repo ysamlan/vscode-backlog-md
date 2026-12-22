@@ -300,6 +300,82 @@ describe('Cross-view CDP tests', () => {
     }
   }, 60000);
 
+  it('reviews 2.x completion and reassignment, and restores the board when cancelled', async () => {
+    const cdp = instance.cdp;
+    const config = path.join(workspacePath, 'backlog', 'config.yml');
+    const previous = fs.readFileSync(config, 'utf8');
+    const file = taskFilePath(workspacePath, 'task-1 - Test-task-for-e2e.md');
+    const original = fs
+      .readFileSync(file, 'utf8')
+      .replace('status: To Do', "status: To Do\nassignee: ['@alice']");
+    const drag = async () => {
+      expect(
+        await dragAndDropInWebview(
+          cdp,
+          'tasks',
+          '[data-task-id="TASK-1"]',
+          '.task-list[data-status="Done"]'
+        )
+      ).toBe(true);
+    };
+    const choose = async (text: string, answer: string) => {
+      await expect
+        .poll(
+          () =>
+            cdpEval(
+              cdp,
+              '(() => { const row=[...document.querySelectorAll(".notification-list-item")].find(el=>el.innerText.includes(' +
+                JSON.stringify(text) +
+                ')); const button=[...(row?.querySelectorAll(".monaco-button")??[])].find(el=>el.innerText.trim()===' +
+                JSON.stringify(answer) +
+                ');button?.click(); return !!button; })()'
+            ),
+          { timeout: 10000, message: text + ' ' + answer }
+        )
+        .toBe(true);
+    };
+    try {
+      fs.writeFileSync(config, previous + '\nbacklog_data_version: 2\nfilesystem_only: true\n');
+      fs.writeFileSync(file, original);
+      await executeCommand(cdp, 'backlog.refresh');
+      await executeCommand(cdp, 'backlog.openKanban');
+      await waitForWebviewContent(cdp, 'tasks', 'TASK-1');
+      await drag();
+      await choose('Unchecked acceptance criteria 1, 2, 3', 'Cancel');
+      await expect
+        .poll(() =>
+          elementExistsInWebview(
+            cdp,
+            'tasks',
+            '.task-list[data-status="To Do"] [data-task-id="TASK-1"]'
+          )
+        )
+        .toBe(true);
+      expect(fs.readFileSync(file, 'utf8')).toBe(original);
+      await drag();
+      await choose('Unchecked acceptance criteria 1, 2, 3', 'Confirm');
+      const result = await waitForFileContent(file, 'status: Done', { timeoutMs: 10000 });
+      expect(result).toContain('- [ ] #1');
+      expect(result.match(/from: To Do/g)).toHaveLength(1);
+      await expect
+        .poll(() => clickInWebview(cdp, 'tasks', '[data-testid="task-TASK-1"]'))
+        .toBe(true);
+      await waitForWebviewContent(cdp, 'preview', 'TASK-1');
+      expect(await clickInWebview(cdp, 'preview', '[data-testid="open-full-detail-btn"]')).toBe(
+        true
+      );
+      await waitForWebviewContent(cdp, 'detail', 'TASK-1');
+      const remove = '[data-testid="remove-assignee-@alice"]';
+      expect(await clickInWebview(cdp, 'detail', remove)).toBe(true);
+      await choose('Assigned to @alice', 'Confirm');
+      const cleared = await waitForFileContent(file, 'assignee: []', { timeoutMs: 10000 });
+      expect(cleared).not.toContain('@alice');
+    } finally {
+      fs.writeFileSync(config, previous);
+      await executeCommand(cdp, 'backlog.refresh');
+    }
+  }, 60000);
+
   it('drag-and-drop in kanban updates file on disk', async () => {
     // 1. Open kanban view
     await executeCommand(instance.cdp, 'backlog.openKanban');

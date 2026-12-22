@@ -132,6 +132,17 @@ describe('TaskDetailProvider', () => {
     vi.clearAllMocks();
   });
 
+  it('keeps a pending field edit from following the panel to a new task', async () => {
+    const provider = new TaskDetailProvider(extensionUri, mockParser);
+    TaskDetailProvider['currentTaskId'] = 'TASK-1';
+    vi.mocked(mockParser.getTask).mockImplementationOnce(async () => {
+      TaskDetailProvider['currentTaskId'] = 'TASK-2';
+      return { id: 'TASK-1', title: 'First', filePath: '/test/backlog/tasks/task-1.md' } as never;
+    });
+    await provider['handleMessage']({ type: 'updateField', field: 'assignee', value: ['@alice'] });
+    expect(mockWriter.updateTask).not.toHaveBeenCalled();
+  });
+
   describe('onFileChanged', () => {
     it('should ignore events when no panel is open', () => {
       const provider = new TaskDetailProvider(extensionUri, mockParser);

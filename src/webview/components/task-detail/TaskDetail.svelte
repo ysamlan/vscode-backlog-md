@@ -87,7 +87,7 @@
   }
 
   function handleUpdateStatus(status: string) {
-    vscode.postMessage({ type: 'updateField', field: 'status', value: status });
+    vscode.postMessage({ type: 'updateField', ...(task?.fileRevision ? {taskId: task.id} : {}), field: 'status', value: status });
   }
 
   function handleUpdatePriority(priority: string) {
@@ -99,7 +99,7 @@
   }
 
   function handleUpdateAssignees(assignees: string[]) {
-    vscode.postMessage({ type: 'updateField', field: 'assignee', value: assignees });
+    vscode.postMessage({ type: 'updateField', ...(task?.fileRevision ? {taskId: task.id} : {}), field: 'assignee', value: assignees });
   }
 
   function handleUpdateMilestone(milestone: string | undefined) {
@@ -232,6 +232,7 @@
     {isBlocked}
     isReadOnly={isLocked}
     onUpdateTitle={handleUpdateTitle}
+    waitForStatus={!!task.fileRevision}
     onUpdateStatus={handleUpdateStatus}
     onUpdatePriority={handleUpdatePriority}
   />

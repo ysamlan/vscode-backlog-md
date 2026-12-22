@@ -117,7 +117,8 @@ export function recordTaskEdit(
   after: TaskState,
   input: Partial<Task>,
   visible?: Task,
-  manual?: { committed: TaskState; mtime: Date }
+  manual?: { committed: TaskState; mtime: Date },
+  takeOver = false
 ): boolean {
   const times = { ...before.times };
   let changed = false;
@@ -136,7 +137,14 @@ export function recordTaskEdit(
       visible &&
       input[field] !== undefined &&
       !isDeepStrictEqual(visible[field], after[field]);
-    if (!explicit && isDeepStrictEqual(before[field], after[field])) continue;
+    // Another session can claim the same name. A confirmed takeover must
+    // invalidate outstanding reviews even when the names match byte-for-byte.
+    if (
+      !explicit &&
+      !(field === 'assignee' && takeOver) &&
+      isDeepStrictEqual(before[field], after[field])
+    )
+      continue;
     const lastSeen = Math.max(
       Date.parse(times[field] ?? '') || 0,
       Date.parse(visible?.fieldUpdatedAt?.[field] ?? '') || 0

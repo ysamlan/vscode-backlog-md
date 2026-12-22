@@ -21,6 +21,7 @@ import {
   type BacklogConfig,
   type Task,
 } from './types';
+import { ReviewRequired } from './taskConfirmation';
 import { readFieldTimes } from './taskHistory';
 import { formatUtcTimestamp } from './utcTimestamp';
 
@@ -330,7 +331,8 @@ export async function vacateId(
       );
     });
   } catch (error) {
-    if (!result && !changed.length && !pending.length) throw error;
+    if (error instanceof ReviewRequired || (!result && !changed.length && !pending.length))
+      throw error;
     throw new Error(
       (result || 'Kept ' + selected.id + '.') +
         ' Links changed in ' +

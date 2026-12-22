@@ -204,6 +204,44 @@ async function setupTasksView(page: ReturnType<typeof test.info>['page']) {
   await page.waitForTimeout(100);
 }
 
+test('restores a cancelled final-column drag without a second update', async ({ page }) => {
+  await setupTasksView(page);
+  await clearPostedMessages(page);
+  await postMessageToWebview(page, {
+    type: 'tasksUpdated',
+    tasks: sampleTasks.map((t) => ({ ...t, fileRevision: 'reviewed' })),
+  });
+  const card = page.getByTestId('task-TASK-1');
+  const order = () =>
+    page
+      .getByTestId('task-list-To Do')
+      .locator('[data-task-id]')
+      .evaluateAll((els) =>
+        els.map((el) => [el.getAttribute('data-task-id'), el.getAttribute('data-ordinal')])
+      );
+  const before = await order();
+  expect(before.length).toBeGreaterThan(1);
+  await card.dragTo(page.getByTestId('task-list-Done'));
+  await expect
+    .poll(
+      async () =>
+        (await getPostedMessages(page)).filter((m) => m.type === 'updateTaskStatus').length
+    )
+    .toBe(1);
+  await postMessageToWebview(page, {
+    type: 'taskUpdateError',
+    taskId: 'TASK-1',
+    originalStatus: 'To Do',
+    message: 'Change cancelled.',
+  });
+  await expect(page.getByTestId('task-list-To Do').getByTestId('task-TASK-1')).toBeVisible();
+  await expect(card).not.toHaveClass(/saving/);
+  expect(await order()).toEqual(before);
+  expect((await getPostedMessages(page)).filter((m) => m.type === 'updateTaskStatus')).toHaveLength(
+    1
+  );
+});
+
 test('duplicate IDs expose each conflicting file and clear after a refresh', async ({ page }) => {
   await page.setViewportSize({ width: 350, height: 680 });
   await setupTasksView(page);

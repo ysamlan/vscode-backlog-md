@@ -167,7 +167,11 @@
           data-testid="compact-status-select"
           value={task.status}
           disabled={isReadOnly}
-          onchange={(e) => onUpdateStatus(task, (e.target as HTMLSelectElement).value)}
+          onchange={(e) => {
+            const value = e.currentTarget.value;
+            if (task.fileRevision) e.currentTarget.value = task.status;
+            onUpdateStatus(task, value);
+          }}
         >
           {#each statusOptions as status (status)}
             <option value={status}>{status}</option>

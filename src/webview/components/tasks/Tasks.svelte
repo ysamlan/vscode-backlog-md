@@ -127,7 +127,7 @@
           const origList = document.querySelector(
             `.task-list[data-status="${message.originalStatus}"]`
           );
-          if (origList) {
+          if (origList && !tasks.find(t => t.id === message.taskId)?.fileRevision) {
             origList.appendChild(card);
           }
         }
@@ -388,21 +388,21 @@
     ordinal: number | undefined,
     additionalUpdates: Array<{ taskId: string; ordinal: number }>
   ) {
-    // Mark card as saving
+    // A 2.x drop may pause for confirmation. Keep the rendered order and
+    // ordinals intact until the host publishes the updated board.
+    const task = tasks.find((t) => t.id === taskId);
     const card = document.querySelector(`[data-task-id="${taskId}"]`);
     if (card) {
       card.classList.add('saving');
-      const task = tasks.find((t) => t.id === taskId);
       if (task) {
         (card as HTMLElement).dataset.originalStatus = task.status;
       }
-      if (ordinal !== undefined) {
+      if (ordinal !== undefined && !task?.fileRevision) {
         (card as HTMLElement).dataset.ordinal = String(ordinal);
       }
     }
 
-    // Update additional cards
-    for (const update of additionalUpdates) {
+    for (const update of task?.fileRevision ? [] : additionalUpdates) {
       const c = document.querySelector(`[data-task-id="${update.taskId}"]`);
       if (c) {
         (c as HTMLElement).dataset.ordinal = String(update.ordinal);
