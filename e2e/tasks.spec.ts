@@ -204,6 +204,135 @@ async function setupTasksView(page: ReturnType<typeof test.info>['page']) {
   await page.waitForTimeout(100);
 }
 
+const hierarchyTasks = (
+  [
+    ['1', 'Project'],
+    ['1.2', 'Review', '001'],
+    ['1.10', 'Publish', 'TASK-1'],
+    ['1.2.1', 'Check comments', 'task-1.02'],
+    ['1.2.2', 'Edit', 'TASK-1.2', 'In Progress'],
+    ['1.2.10', 'Proofread', 'TASK-1.2'],
+  ] as const
+).map(([suffix, title, parentTaskId, status = 'To Do'], index) => ({
+  ...sampleTasks[0],
+  id: 'TASK-' + suffix,
+  title,
+  parentTaskId,
+  status,
+  filePath: '/test/' + suffix + '.md',
+  ordinal: (index + 1) * 1000,
+}));
+
+test('expands independent levels and drags the child, preserving adjacent parent ordinals', async ({
+  page,
+}) => {
+  await setupTasksView(page);
+  await postMessageToWebview(page, { type: 'tasksUpdated', tasks: hierarchyTasks });
+  const toggle = (id: string) => page.getByTestId('toggle-subtasks-TASK-' + id);
+  const child = page.getByTestId('task-TASK-1.2.1');
+  const sibling = page.getByTestId('task-TASK-1.2.10');
+  await expect(page.getByTestId('task-TASK-1.2.2')).toHaveAttribute('data-depth', '0');
+  await toggle('1').press('Enter');
+  await toggle('1.2').press('Space');
+  await expect(child).toHaveAttribute('data-depth', '2');
+  await toggle('1').click();
+  await expect(child).toHaveCount(0);
+  await toggle('1').click();
+  await expect(child).toBeVisible();
+  await child.dblclick();
+  await expect
+    .poll(() => getLastPostedMessage(page))
+    .toMatchObject({ type: 'openTask', taskId: 'TASK-1.2.1', filePath: '/test/1.2.1.md' });
+  await clearPostedMessages(page);
+  await sibling.dragTo(child, { targetPosition: { x: 8, y: 2 } });
+  const messages = await getPostedMessages(page);
+  const reorder = messages.find((m) => m.type === 'reorderTasks');
+  expect(reorder?.updates).toEqual([{ taskId: 'TASK-1.2.10', ordinal: 1000 }]);
+  await clearPostedMessages(page);
+  await child.dragTo(page.getByTestId('task-list-In Progress'));
+  expect(await getPostedMessages(page)).toContainEqual(
+    expect.objectContaining({
+      type: 'updateTaskStatus',
+      taskId: 'TASK-1.2.1',
+      status: 'In Progress',
+    })
+  );
+});
+
+test('does not reorder or move nested cards against a different milestone', async ({ page }) => {
+  await setupTasksView(page);
+  await postMessageToWebview(page, {
+    type: 'tasksUpdated',
+    tasks: hierarchyTasks.map((task, i) => ({ ...task, milestone: i === 2 ? 'second' : 'first' })),
+  });
+  await page.getByRole('button', { name: 'By Milestone' }).click();
+  await page.getByTestId('toggle-subtasks-TASK-1').click();
+  await clearPostedMessages(page);
+  const child = page.getByTestId('task-TASK-1.2');
+  await child.dragTo(page.getByTestId('task-TASK-1.10'));
+  await child.dragTo(page.getByTestId('milestone-second').getByTestId('task-list-In Progress'));
+  expect(
+    (await getPostedMessages(page)).filter(
+      (m) => m.type === 'reorderTasks' || m.type === 'updateTaskStatus'
+    )
+  ).toEqual([]);
+});
+
+test('list root drags leave collapsed descendants untouched and arrows skip ghost rows', async ({
+  page,
+}) => {
+  await setupTasksView(page);
+  const tasks = ['1', '1.1', '2', '3'].map((id, i) => ({
+    ...sampleTasks[0],
+    id: 'TASK-' + id,
+    filePath: '/test/' + id + '.md',
+    title: i === 1 || i === 3 ? 'Match' : 'Other',
+    parentTaskId: i === 1 ? 'TASK-1' : undefined,
+    ordinal: undefined,
+  }));
+  await postMessageToWebview(page, { type: 'tasksUpdated', tasks });
+  await postMessageToWebview(page, { type: 'activeTabChanged', tab: 'list' });
+  const row = (suffix: string) => page.getByTestId('task-row-TASK-' + suffix);
+  await page.getByTestId('toggle-subtasks-TASK-1').click();
+  await clearPostedMessages(page);
+  await row('3').dragTo(row('2'), { targetPosition: { x: 18, y: 2 } });
+  const reorder = (await getPostedMessages(page)).find((m) => m.type === 'reorderTasks');
+  expect((reorder?.updates as { taskId: string }[]).map((u) => u.taskId)).toEqual([
+    'TASK-1',
+    'TASK-3',
+  ]);
+  await page.getByTestId('search-input').fill('Match');
+  await expect(row('1')).toHaveClass(/ghost-parent-row/);
+  await row('3').press('ArrowDown');
+  await expect(row('1.1')).toBeFocused();
+  await row('1.1').press('ArrowUp');
+  await expect(row('3')).toBeFocused();
+});
+
+test('list search reveals a hidden grandchild once and keeps the filtered ancestors as context', async ({
+  page,
+}) => {
+  await setupTasksView(page);
+  await postMessageToWebview(page, { type: 'tasksUpdated', tasks: hierarchyTasks });
+  await postMessageToWebview(page, { type: 'activeTabChanged', tab: 'list' });
+  const grand = page.getByTestId('task-row-TASK-1.2.1');
+  await expect(grand).toHaveAttribute('data-depth', '2');
+  await page.getByTestId('toggle-subtasks-TASK-1.2').press('Enter');
+  await expect(grand).toHaveCount(0);
+  await page.getByTestId('search-input').fill('Check comments');
+  await expect(page.locator('.ghost-parent-row')).toHaveCount(2);
+  await expect(grand).toHaveCount(1);
+  await grand.click();
+  expect(await getLastPostedMessage(page)).toMatchObject({
+    type: 'selectTask',
+    taskId: 'TASK-1.2.1',
+  });
+  await page.getByTestId('search-input').fill('');
+  // Clearing the search restores the prior collapsed level.
+  await expect(grand).toHaveCount(0);
+  await page.getByTestId('toggle-subtasks-TASK-1.2').click();
+  await expect(page.locator('tr[data-task-id]')).toHaveCount(hierarchyTasks.length);
+});
 test('needs feedback counts tasks, opens newest unanswered question and composes across views', async ({
   page,
 }) => {
@@ -232,7 +361,13 @@ test('needs feedback counts tasks, opens newest unanswered question and composes
   await expect(page.getByTestId('task-TASK-3')).toHaveCount(0);
   const badge = page.getByTestId('feedback-TASK-1');
   await expect(page.getByTestId('task-TASK-1')).toHaveRole('group');
-  await expect(page.getByTestId('task-TASK-1').getByRole('button')).toHaveCount(2);
+  const card = page.getByTestId('task-TASK-1');
+  await expect(card.getByRole('button', { name: tasks[0].title })).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Collapse subtasks of TASK-1' })).toHaveAttribute(
+    'aria-expanded',
+    'true'
+  );
+  await expect(badge).toHaveRole('button');
   await expect(badge).toHaveAccessibleName(/2 open questions · Open Q3/);
   await clearPostedMessages(page);
   await badge.press('Enter');

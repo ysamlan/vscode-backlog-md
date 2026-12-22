@@ -1553,6 +1553,15 @@ describe('TasksViewProvider', () => {
       expect(mockParser.getBlockedByThisTask).not.toHaveBeenCalled();
     });
 
+    it('does not delete cached legacy subtask links while deriving board progress', async () => {
+      const legacy = { ...baseTask, id: 'TASK-1', subtasks: ['TASK-2'] };
+      (mockParser.getTasks as Mock).mockResolvedValue([legacy, { ...baseTask, id: 'TASK-2' }]);
+      const provider = new TasksViewProvider(extensionUri, mockParser, mockContext);
+      resolveView(provider);
+      await provider.refresh();
+      expect(legacy.subtasks).toEqual(['TASK-2']);
+    });
+
     it('should compute subtaskProgress via map lookup', async () => {
       const tasks: Task[] = [
         {

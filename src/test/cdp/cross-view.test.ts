@@ -316,6 +316,76 @@ describe('Cross-view CDP tests', () => {
     }
   }, 60000);
 
+  it('selects, reorders and moves a nested child without changing its parent', async () => {
+    const { cdp } = instance;
+    const config = path.join(workspacePath, 'backlog/config.yml');
+    const previous = fs.readFileSync(config, 'utf8');
+    const created: string[] = [];
+    const add = (suffix: string, ordinal: number, parent?: string) => {
+      const file = taskFilePath(workspacePath, 'task-' + suffix + '.md');
+      fs.writeFileSync(
+        file,
+        '---\nid: TASK-' +
+          suffix +
+          '\ntitle: Nested ' +
+          suffix +
+          '\nstatus: To Do\nassignee: []\ndependencies: []\nordinal: ' +
+          ordinal +
+          '\n' +
+          (parent ? 'parent_task_id: TASK-' + parent + '\n' : '') +
+          '---\n',
+        { flag: 'wx' }
+      );
+      created.push(file);
+      return file;
+    };
+    const click = async (id: string) => {
+      const selector = '[data-testid="' + id + '"]';
+      await waitForElement(cdp, 'tasks', selector);
+      expect(await clickInWebview(cdp, 'tasks', selector)).toBe(true);
+    };
+    try {
+      fs.writeFileSync(
+        config,
+        previous + '\nbacklog_data_version: v2.0.2\nfilesystem_only: true\n'
+      );
+      const root = add('811', 1200);
+      const parent = add('811.1', 2300, '811');
+      const sibling = add('811.1.2', 1000, '811.1');
+      const leaf = add('811.1.10', 2000, '811.1');
+      const other = [root, parent, sibling];
+      const readOthers = () => other.map((file) => fs.readFileSync(file, 'utf8'));
+      const original = readOthers();
+      await executeCommand(cdp, 'backlog.refresh');
+      await executeCommand(cdp, 'backlog.openKanban');
+      await click('toggle-subtasks-TASK-811');
+      await click('toggle-subtasks-TASK-811.1');
+      await click('task-TASK-811.1.10');
+      await waitForWebviewContent(cdp, 'preview', 'Nested 811.1.10');
+      const card = '[data-task-id="TASK-811.1.10"]';
+      expect(await dragAndDropInWebview(cdp, 'tasks', card, '[data-task-id="TASK-811.1.2"]')).toBe(
+        true
+      );
+      await waitForFileContent(leaf, 'ordinal: 500', { timeoutMs: 10000 });
+      await waitForElement(cdp, 'tasks', card + '[data-ordinal="500"]');
+      expect(
+        await dragAndDropInWebview(cdp, 'tasks', card, '.task-list[data-status="In Progress"]')
+      ).toBe(true);
+      const saved = await waitForFileContent(leaf, 'status: In Progress', { timeoutMs: 10000 });
+      expect(saved).toContain('parent_task_id: TASK-811.1');
+      await waitForElement(
+        cdp,
+        'tasks',
+        '.task-list[data-status="In Progress"] ' + card + '[data-depth="0"]'
+      );
+      expect(readOthers()).toEqual(original);
+    } finally {
+      for (const file of created) fs.rmSync(file, { force: true });
+      fs.writeFileSync(config, previous);
+      await executeCommand(cdp, 'backlog.refresh');
+    }
+  }, 45000);
+
   it('refreshes scoped backlinks on external edits and opens the exact local referring task', async () => {
     const cdp = instance.cdp;
     const root = path.join(workspacePath, 'backlog');

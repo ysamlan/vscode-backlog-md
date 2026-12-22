@@ -7,12 +7,16 @@
   } from '../../lib/types';
   import { formatTaskIdForDisplay } from '../../lib/taskIdDisplay';
   import { needsFeedback } from '../../../core/feedback';
+  import SubtaskToggle from './SubtaskToggle.svelte';
   import FeedbackMark from './FeedbackMark.svelte';
   import PriorityIcon from './PriorityIcon.svelte';
 
   interface Props {
     task: Task & { blocksTaskIds?: string[]; subtaskProgress?: { total: number; done: number } };
     taskIdDisplay: TaskIdDisplayMode;
+    depth?: number;
+    expanded?: boolean;
+    onToggleChildren?: () => void;
     isActiveEdited?: boolean;
     onSelectTask: (taskId: string, taskMeta?: Pick<Task, 'filePath' | 'source' | 'branch'>) => void;
     onOpenTask: (taskId: string, taskMeta?: Pick<Task, 'filePath' | 'source' | 'branch'>) => void;
@@ -24,6 +28,9 @@
   let {
     task,
     taskIdDisplay,
+    depth = 0,
+    expanded = false,
+    onToggleChildren,
     isActiveEdited = false,
     onSelectTask,
     onOpenTask,
@@ -92,20 +99,22 @@
   let hasSubtaskProgress = $derived(task.subtaskProgress !== undefined && task.subtaskProgress.total > 0);
   let readOnlyContext = $derived(getReadOnlyTaskContext(task));
   let displayTaskId = $derived(formatTaskIdForDisplay(task.id, taskIdDisplay));
-  let hasFeedback = $derived(needsFeedback(task));
+  let grouped = $derived(needsFeedback(task) || !!onToggleChildren);
   let showTaskId = $derived(taskIdDisplay !== 'hidden');
 </script>
 
-<!-- Only the single-action button has tabindex 0. A group delegates tabbing to its two buttons. -->
+<!-- Only the single-action button has tabindex 0. A group delegates tabbing to its buttons. -->
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 <div
   class="task-card"
   class:saving={isSaving}
   class:active-edited={isActiveEdited}
   class:readonly-task={isReadOnlyTask(task)}
-  tabindex={hasFeedback ? -1 : 0}
+  tabindex={grouped ? -1 : 0}
   draggable="true"
   data-task-id={task.id}
+  data-depth={depth}
+  style:margin-inline-start={depth ? Math.min(depth,6)*12+'px' : undefined}
   data-ordinal={task.ordinal !== undefined ? task.ordinal : ''}
   data-testid="task-{task.id}"
   onclick={handleClick}
@@ -114,7 +123,7 @@
   onkeydown={handleKeydown}
   ondragstart={handleDragStart}
   ondragend={handleDragEnd}
-  role={hasFeedback ? 'group' : 'button'}
+  role={grouped ? 'group' : 'button'}
 >
   {#if showTaskId}
     <div class="task-card-id-row">
@@ -124,7 +133,10 @@
       {/if}
     </div>
   {/if}
-  {#if hasFeedback}
+  {#if onToggleChildren}
+    <SubtaskToggle id={task.id} {expanded} toggle={onToggleChildren} />
+  {/if}
+  {#if grouped}
     <button class="task-card-title" type="button" onfocus={handleFocus}>{task.title}</button>
   {:else}
     <div class="task-card-title">{task.title}</div>

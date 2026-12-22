@@ -2238,6 +2238,41 @@ button.task-card-title {
   transition: width 0.3s ease;
 }
 
+.subtask-toggle {
+  display: inline-flex;
+  vertical-align: middle;
+  padding: 2px;
+  color: var(--vscode-foreground);
+  background: none;
+  border: none;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.subtask-toggle:hover {
+  background: var(--vscode-toolbar-hoverBackground);
+}
+
+.subtask-level {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.subtask-level .subtask-item {
+  min-width: 0;
+  flex: 1;
+}
+
+.task-card .subtask-toggle {
+  float: left;
+  margin: 0 4px 2px 0;
+}
+
+.task-card-title {
+  min-width: 0;
+}
+
 /* List view: subtask row indentation */
 .subtask-row td:first-child,
 .subtask-row td:nth-child(2) {

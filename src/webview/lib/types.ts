@@ -96,5 +96,9 @@ export interface TaskDetailData {
   isReadOnly?: boolean;
   readOnlyReason?: string;
   parentTask?: { id: string; title: string };
+  nestedSubtasks?: Pick<
+    import('../../core/types').Task,
+    'id' | 'title' | 'status' | 'parentTaskId'
+  >[];
   subtaskSummaries?: Array<{ id: string; title: string; status: string }>;
 }

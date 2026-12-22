@@ -13,6 +13,8 @@
   import { statusToClass, customStatusStyle } from '../../lib/statusColors';
   import { formatTaskIdForDisplay } from '../../lib/taskIdDisplay';
   import { compareByOrdinal, calculateOrdinalsForDrop, type CardData } from '../../../core/ordinalUtils';
+  import { treeRows,createTaskHierarchy,subtaskProgress } from '../../../core/taskHierarchy';
+  import SubtaskToggle from '../shared/SubtaskToggle.svelte';
   import { needsFeedback } from '../../../core/feedback';
   import type { Snippet } from 'svelte';
   import FeedbackMark from '../shared/FeedbackMark.svelte';
@@ -207,67 +209,17 @@
     });
   });
 
-  // Build hierarchical display list: insert subtasks directly after their parent
-  type DisplayEntry = { task: TaskWithBlocks; isSubtask: boolean; isGhostParent: boolean };
-  let displayTasks = $derived.by((): DisplayEntry[] => {
-    if (feedbackOnly) {
-      return sortedTasks.map(task => ({ task, isSubtask: false, isGhostParent: false }));
-    }
-    // Build a lookup of parentTaskId -> children present in sortedTasks
-    const childrenByParent: Record<string, TaskWithBlocks[]> = {};
-    const subtaskIds: Record<string, true> = {};
+  // Apply manual collapses only to the filter where the user set them.
+  let filterKey = $derived(JSON.stringify([currentFilter,currentLabel,currentPriority,currentMilestone,searchQuery,feedbackOnly,isDraftsView,isArchivedView]));
+  let levels = $state<{key:string;collapsed:Record<string,boolean>}>({key:'',collapsed:{}});
+  let tree = $derived(createTaskHierarchy(tasks));
+  let displayTasks = $derived(treeRows(sortedTasks, task =>
+    levels.key !== filterKey || levels.collapsed[taskRowKey(task)] !== true, feedbackOnly ? undefined : tasks));
 
-    for (const task of sortedTasks) {
-      if (task.parentTaskId) {
-        subtaskIds[task.id] = true;
-        (childrenByParent[task.parentTaskId] ??= []).push(task);
-      }
-    }
-
-    // If there are no subtasks at all, skip the extra work
-    if (Object.keys(subtaskIds).length === 0) {
-      return sortedTasks.map((task) => ({ task, isSubtask: false, isGhostParent: false }));
-    }
-
-    const result: DisplayEntry[] = [];
-    const sortedTaskIds = new Set(sortedTasks.map((t) => t.id));
-
-    for (const task of sortedTasks) {
-      // Skip subtasks in their original sorted position; they will be
-      // inserted after their parent instead.
-      if (subtaskIds[task.id]) continue;
-
-      result.push({ task, isSubtask: false, isGhostParent: false });
-
-      // Append any children of this task immediately after it
-      const children = childrenByParent[task.id];
-      if (children) {
-        for (const child of children) {
-          result.push({ task: child, isSubtask: true, isGhostParent: false });
-        }
-      }
-    }
-
-    // Inject ghost parents for orphaned subtasks whose parent is not in the filtered list
-    const taskLookup = new Map(tasks.map((t) => [t.id, t]));
-    for (const [parentId, children] of Object.entries(childrenByParent)) {
-      if (sortedTaskIds.has(parentId)) continue; // parent already in list
-      const parentTask = taskLookup.get(parentId);
-      if (parentTask) {
-        result.push({ task: parentTask as TaskWithBlocks, isSubtask: false, isGhostParent: true });
-        for (const child of children) {
-          result.push({ task: child, isSubtask: true, isGhostParent: false });
-        }
-      } else {
-        // Parent truly missing (deleted/archived) — render subtasks as top-level
-        for (const child of children) {
-          result.push({ task: child, isSubtask: false, isGhostParent: false });
-        }
-      }
-    }
-
-    return result;
-  });
+  function toggleLevel(task:TaskWithBlocks, expanded:boolean) {
+    if (levels.key !== filterKey) levels = {key:filterKey,collapsed:{}};
+    levels.collapsed[taskRowKey(task)] = expanded;
+  }
 
   function getSortIndicator(field: string): string {
     if (currentSort.field !== field) return '';
@@ -287,14 +239,13 @@
     if (e.key === ' ') {
       e.preventDefault();
       onSelectTask(task.id, { filePath: task.filePath, source: task.source, branch: task.branch });
-    } else if (e.key === 'ArrowDown') {
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      const next = (e.target as HTMLElement).nextElementSibling as HTMLElement;
-      if (next?.dataset.taskId) next.focus();
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      const prev = (e.target as HTMLElement).previousElementSibling as HTMLElement;
-      if (prev?.dataset.taskId) prev.focus();
+      const row = e.currentTarget as HTMLElement;
+      const direction = e.key === 'ArrowDown' ? 'nextElementSibling' : 'previousElementSibling';
+      let next = row[direction];
+      while (next?.classList.contains('ghost-parent-row')) next = next[direction];
+      if (next instanceof HTMLElement && next.dataset.taskId) next.focus();
     }
   }
 
@@ -304,6 +255,7 @@
 
   // Drag-and-drop state
   let isDragEnabled = $derived(!feedbackOnly && currentSort.field === 'status');
+  let draggableRoots = $derived(displayTasks.filter(row => !row.isGhostParent && !row.isSubtask).map(row => row.task));
   let draggedTaskId = $state<string | null>(null);
   let dropTargetTaskId = $state<string | null>(null);
   let dropPosition = $state<'before' | 'after' | null>(null);
@@ -311,7 +263,7 @@
 
   function handleDragStart(e: DragEvent, taskId: string) {
     if (!isDragEnabled) return;
-    const task = sortedTasks.find((t) => t.id === taskId);
+    const task = draggableRoots.find((t) => t.id === taskId);
     if (!task) return;
     if (isReadOnlyTask(task)) {
       onReadOnlyDragAttempt?.(task);
@@ -335,11 +287,12 @@
   }
 
   function handleDragOver(e: DragEvent, taskId: string) {
+    dropTargetTaskId = null;
     if (!isDragEnabled || !draggedTaskId || draggedTaskId === taskId) return;
 
     // Only allow reordering within the same status group
-    const draggedTask = sortedTasks.find((t) => t.id === draggedTaskId);
-    const targetTask = sortedTasks.find((t) => t.id === taskId);
+    const draggedTask = draggableRoots.find((t) => t.id === draggedTaskId);
+    const targetTask = draggableRoots.find((t) => t.id === taskId);
     if (
       !draggedTask ||
       !targetTask ||
@@ -374,13 +327,14 @@
 
   function handleDrop(e: DragEvent) {
     e.preventDefault();
-    if (!isDragEnabled || !draggedTaskId || !dropTargetTaskId || !dropPosition || !onReorderTasks) {
+    const hit = (e.target as HTMLElement).closest('tr');
+    if (!isDragEnabled || !draggedTaskId || !dropTargetTaskId || !dropPosition || !onReorderTasks || hit?.dataset.taskId !== dropTargetTaskId) {
       handleDragEnd();
       return;
     }
 
-    const draggedTask = sortedTasks.find((t) => t.id === draggedTaskId);
-    const targetTask = sortedTasks.find((t) => t.id === dropTargetTaskId);
+    const draggedTask = draggableRoots.find((t) => t.id === draggedTaskId);
+    const targetTask = draggableRoots.find((t) => t.id === dropTargetTaskId);
     if (
       !draggedTask ||
       !targetTask ||
@@ -393,7 +347,7 @@
     }
 
     // Get tasks in the same status group (in current sorted order)
-    const statusGroup = sortedTasks.filter((t) => inStatusColumn(t.status, draggedTask.status, statuses));
+    const statusGroup = draggableRoots.filter((t) => inStatusColumn(t.status, draggedTask.status, statuses));
 
     // Build card data for the status group
     const existingCards: CardData[] = statusGroup.map((t) => ({
@@ -560,11 +514,13 @@
           ondragleave={handleDragLeave}
           ondrop={handleDrop}
         >
-          {#each displayTasks as { task, isSubtask, isGhostParent } (taskRowKey(task))}
+          {#each displayTasks as { task, isSubtask, isGhostParent, depth, expanded, hasChildren } (taskRowKey(task))}
+            {@const progress = subtaskProgress(tree.childrenOf(task), statuses)}
             {@const blockerCount = task.blockingDependencyIds?.length ?? 0}
             {@const isReadOnly = isReadOnlyTask(task)}
             <tr
               data-task-id={task.id}
+              data-depth={depth}
               data-testid="task-row-{task.id}"
               tabindex={isGhostParent ? -1 : 0}
               draggable={isDragEnabled && !isDraftsView && !isArchivedView && !isSubtask && !isGhostParent ? 'true' : undefined}
@@ -603,7 +559,10 @@
                   </td>
                 {/if}
               {/if}
-              <td>
+              <td style:padding-inline-start={depth ? Math.min(depth, 8)*12+'px' : undefined}>
+                {#if hasChildren && !isGhostParent}
+                  <SubtaskToggle id={task.id} {expanded} toggle={() => toggleLevel(task, expanded)} />
+                {/if}
                 {#if isSubtask}
                   <span class="subtask-connector" aria-hidden="true">└</span>
                 {/if}
@@ -617,6 +576,7 @@
                 {/if}
                 {#if !isGhostParent && !isArchivedView && !isDraftsView}<FeedbackMark {task} />{/if}
                 {task.title}
+                {#if progress}<span class="subtasks-progress-label" title="Completed direct subtasks">({progress.done}/{progress.total})</span>{/if}
                 {#if isReadOnly}
                   <span
                     class="readonly-indicator"

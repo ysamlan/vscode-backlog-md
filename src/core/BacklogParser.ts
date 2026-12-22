@@ -30,6 +30,7 @@ import {
 import { GitBranchService } from './GitBranchService';
 import { localPath } from './storagePaths';
 import { ProjectFormat } from './projectFormat';
+import { createTaskHierarchy } from './taskHierarchy';
 import { taskConflicts } from './taskConflicts';
 import { resolveBacklogDirectory } from './resolveBacklogDirectory';
 import { CrossBranchTaskLoader } from './CrossBranchTaskLoader';
@@ -153,34 +154,16 @@ function preprocessFrontmatter(raw: string): string {
  * This overwrites any existing `subtasks` arrays.
  */
 export function computeSubtasks(tasks: Task[]): void {
-  const parentToChildren = new Map<string, string[]>();
-  const taskById = new Map<string, Task>();
-
+  const tree = createTaskHierarchy(tasks);
   for (const task of tasks) {
-    taskById.set(task.id, task);
-    if (task.parentTaskId) {
-      const children = parentToChildren.get(task.parentTaskId);
-      if (children) {
-        children.push(task.id);
-      } else {
-        parentToChildren.set(task.parentTaskId, [task.id]);
-      }
+    const children = tree.childrenOf(task);
+    if (!children.length) {
+      delete task.subtasks;
+      delete task.subtaskSummaries;
+      continue;
     }
-  }
-
-  for (const task of tasks) {
-    const children = parentToChildren.get(task.id);
-    if (children) {
-      task.subtasks = children.sort();
-      task.subtaskSummaries = children.sort().map((childId) => {
-        const child = taskById.get(childId);
-        return {
-          id: childId,
-          title: child?.title ?? childId,
-          status: child?.status ?? '',
-        };
-      });
-    }
+    task.subtasks = children.map((child) => child.id);
+    task.subtaskSummaries = children.map(({ id, title, status }) => ({ id, title, status }));
   }
 }
 

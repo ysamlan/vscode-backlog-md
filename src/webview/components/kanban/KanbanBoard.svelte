@@ -1,5 +1,6 @@
 <script lang="ts">
   import { inStatusColumn, isTerminalStatus, type Task, type Milestone, type PriorityOption, type TaskIdDisplayMode } from '../../lib/types';
+  import { treeRows } from '../../../core/taskHierarchy';
   import KanbanColumn from './KanbanColumn.svelte';
   import MilestoneSection from './MilestoneSection.svelte';
   import { calculateOrdinalsForDrop, type CardData } from '../../../core/ordinalUtils';
@@ -59,9 +60,7 @@
     onRequestCreateMilestone,
   }: Props = $props();
 
-  // Filter out subtasks (they are represented by progress on parent cards)
-  let topLevelTasks = $derived(feedbackOnly ? tasks : tasks.filter((t) => !t.parentTaskId));
-
+  // Each column constructs its own tree so a child in a different status stays visible.
   // Configured statuses, in order: the last is the final ("done") status
   let statuses = $derived(columns.map((c) => c.status));
 
@@ -70,7 +69,7 @@
   let boardColumns = $derived.by(() => {
     const configured = new Set(statuses.map((s) => s.trim().toLowerCase()));
     const extra = new Set<string>();
-    for (const task of topLevelTasks) {
+    for (const task of tasks) {
       const status = task.status.trim();
       if (status && !configured.has(status.toLowerCase())) extra.add(status);
     }
@@ -83,7 +82,7 @@
     const uncategorized: TaskWithBlocks[] = [];
     const milestoneLabels = new Map(configMilestones.map((milestone) => [milestone.id, milestone.name]));
 
-    for (const task of topLevelTasks) {
+    for (const task of tasks) {
       if (task.milestone) {
         (milestoneMap[task.milestone] ??= []).push(task);
       } else {
@@ -138,25 +137,25 @@
     const task = tasks.find((t) => t.id === taskId);
     if (!task) return;
 
+    if (milestoneGrouping && (task.milestone || '__uncategorized__') !== taskListElement.dataset.milestone) return;
     const originalStatus = task.status;
 
-    // Get existing cards in the target column from DOM (current visual order)
-    const existingCardsFromDom = [
-      ...taskListElement.querySelectorAll('.task-card:not(.dragging)'),
-    ].map((el) => ({
-      taskId: (el as HTMLElement).dataset.taskId!,
-      ordinal: (el as HTMLElement).dataset.ordinal
-        ? parseFloat((el as HTMLElement).dataset.ordinal!)
-        : undefined,
-    }));
-
-    // Filter out the dragged card if it's in the same column
-    const existingCards: CardData[] = existingCardsFromDom.filter((c) => c.taskId !== taskId);
-
+    // A drag changes status and ordinal, never parent_task_id. Translate
+    // the visual insertion point to the destination sibling list. Hidden
+    // children of collapsed parents must keep their place too.
+    const visible = [...taskListElement.querySelectorAll<HTMLElement>('.task-card:not(.dragging)')]
+      .map(el => el.dataset.taskId!).filter(id => id !== taskId);
+    const positions = new Map(visible.map((id, i) => [id, i]));
+    const candidates = tasks.filter(t => t.id !== taskId && inStatusColumn(t.status, newStatus, statuses) &&
+      (!milestoneGrouping || (t.milestone || '__uncategorized__') === taskListElement.dataset.milestone));
+    candidates.sort((a,b) => (positions.get(a.id) ?? Infinity) - (positions.get(b.id) ?? Infinity));
+    const rows = treeRows([...candidates,task], () => true, undefined, true);
+    const parent = rows.find(row => row.task === task)?.parentId;
+    const siblings = rows.filter(row => row.parentId === parent && row.task.id !== taskId);
+    const existingCards: CardData[] = siblings.map(row => ({ taskId: row.task.id, ordinal: row.task.ordinal }));
+    const insertion = siblings.filter(row => (positions.get(row.task.id) ?? -1) < dropIndex).length;
     const droppedCard: CardData = { taskId, ordinal: task.ordinal };
-
-    // Calculate ordinals
-    const ordinalUpdates = calculateOrdinalsForDrop(existingCards, droppedCard, dropIndex);
+    const ordinalUpdates = calculateOrdinalsForDrop(existingCards, droppedCard, insertion);
 
     if (originalStatus === newStatus) {
       // Same column - reorder
@@ -171,7 +170,7 @@
   }
 </script>
 
-{#if topLevelTasks.length === 0}
+{#if tasks.length === 0}
   <div class="empty-state">No tasks found. Create tasks in your backlog/ folder.</div>
 {:else if milestoneGrouping}
   <div class="kanban-board milestone-grouped">
@@ -180,6 +179,7 @@
           milestoneId={group.id}
           milestoneLabel={group.label}
           tasks={group.tasks}
+          {feedbackOnly}
           columns={boardColumns}
           {statuses}
           {priorities}
@@ -207,13 +207,14 @@
 {:else}
   <div class="kanban-board">
     {#each boardColumns as col (col.status)}
-      {@const columnTasks = topLevelTasks.filter((t) => inStatusColumn(t.status, col.status, statuses))}
+      {@const columnTasks = tasks.filter((t) => inStatusColumn(t.status, col.status, statuses))}
       <KanbanColumn
         status={col.status}
         label={col.label}
         isFinal={isTerminalStatus(col.status, statuses)}
         {priorities}
         tasks={columnTasks}
+        {feedbackOnly}
         collapsed={collapsedColumns.has(col.status)}
         {taskIdDisplay}
         {activeEditedTaskId}

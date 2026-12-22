@@ -9,7 +9,8 @@ import { taskMarkdownUri } from './ConflictFileProvider';
 import { createDependencyLookup, resolveDependencyBlockers } from '../core/dependencyReadiness';
 import * as fs from 'fs';
 import * as path from 'path';
-import { BacklogParser, computeSubtasks } from '../core/BacklogParser';
+import { createTaskHierarchy } from '../core/taskHierarchy';
+import { BacklogParser } from '../core/BacklogParser';
 import {
   BacklogWriter,
   computeContentHash,
@@ -20,6 +21,8 @@ import {
 import {
   isArchivedTask,
   questionOwner,
+  canonicalTaskId,
+  taskIdPrefix,
   isReadOnlyTask,
   getReadOnlyTaskContext,
   type Task,
@@ -618,37 +621,26 @@ export class TaskDetailProvider {
             }
           : undefined;
 
-      // Compute parent task info
+      const tree = createTaskHierarchy(contextTasks);
       let parentTask: { id: string; title: string } | undefined;
       if (contextTask.parentTaskId) {
-        let parent = this.findPreferredTaskById(
-          contextTasks,
-          contextTask.parentTaskId,
-          contextTask
-        );
-        if (!parent) {
-          parent = await this.parser!.getTask(contextTask.parentTaskId);
-        }
-        if (parent) {
-          parentTask = { id: parent.id, title: parent.title };
+        const key = canonicalTaskId(contextTask.parentTaskId, taskIdPrefix(contextTask.id));
+        if (key !== canonicalTaskId(contextTask.id)) {
+          const parent =
+            tree.parentOf(contextTask) ??
+            this.findPreferredTaskById(contextTasks, key, contextTask) ??
+            (await owner.getTask(key));
+          if (parent) parentTask = { id: parent.id, title: parent.title };
         }
       }
-
-      // Compute subtask summaries
-      computeSubtasks(contextTasks);
-      let subtaskSummaries: Array<{ id: string; title: string; status: string }> | undefined;
-      if (contextTask.subtasks && contextTask.subtasks.length > 0) {
-        const summaries: Array<{ id: string; title: string; status: string }> = [];
-        for (const childId of contextTask.subtasks) {
-          const child = this.findPreferredTaskById(contextTasks, childId, contextTask);
-          if (child) {
-            summaries.push({ id: child.id, title: child.title, status: child.status });
-          }
-        }
-        if (summaries.length > 0) {
-          subtaskSummaries = summaries;
-        }
-      }
+      const direct = tree.childrenOf(contextTask);
+      const summary = ({ id, title, status }: Task) => ({ id, title, status });
+      const subtaskSummaries = direct.length ? direct.map(summary) : undefined;
+      const descendants = tree.descendants(contextTask);
+      const nestedSubtasks =
+        descendants.length > direct.length
+          ? descendants.map((child) => ({ ...summary(child), parentTaskId: child.parentTaskId }))
+          : undefined;
 
       const data: TaskDetailData = {
         task: contextTask,
@@ -674,6 +666,7 @@ export class TaskDetailProvider {
           : undefined,
         parentTask,
         subtaskSummaries,
+        nestedSubtasks,
       };
 
       if (

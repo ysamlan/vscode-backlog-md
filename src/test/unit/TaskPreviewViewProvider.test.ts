@@ -450,7 +450,6 @@ describe('TaskPreviewViewProvider', () => {
         assignee: [],
         labels: [],
         dependencies: [],
-        parentTaskId: 'TASK-2',
         filePath: '/repo/backlog/tasks/task-2.1.md',
       },
       {

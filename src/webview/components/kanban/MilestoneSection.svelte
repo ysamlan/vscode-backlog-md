@@ -20,6 +20,7 @@
     priorities: readonly PriorityOption[];
     collapsed: boolean;
     taskIdDisplay: TaskIdDisplayMode;
+    feedbackOnly?: boolean;
     activeEditedTaskId?: string | null;
     onToggleCollapse: (milestone: string) => void;
     onSelectTask: (taskId: string, taskMeta?: Pick<Task, 'filePath' | 'source' | 'branch'>) => void;
@@ -37,6 +38,7 @@
     priorities,
     collapsed,
     taskIdDisplay,
+    feedbackOnly = false,
     activeEditedTaskId = null,
     onToggleCollapse,
     onSelectTask,
@@ -107,6 +109,7 @@
           tasks={columnTasks}
           collapsed={false}
           {taskIdDisplay}
+          {feedbackOnly}
           {activeEditedTaskId}
           milestone={milestoneKey}
           mini={true}

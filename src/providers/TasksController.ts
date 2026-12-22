@@ -16,6 +16,7 @@ import {
   isReadOnlyTask,
   getReadOnlyTaskContext,
 } from '../core/types';
+import { subtaskProgress } from '../core/taskHierarchy';
 import { BacklogParser, computeSubtasks } from '../core/BacklogParser';
 import { BacklogWriter } from '../core/BacklogWriter';
 import { getPriorityOptions, type PriorityOption } from '../core/priorityConfig';
@@ -243,7 +244,7 @@ export class TasksController {
       }
 
       const [
-        tasks,
+        loadedTasks,
         statuses,
         milestones,
         draftCountFromFolder,
@@ -263,6 +264,8 @@ export class TasksController {
       ]);
       if (parser !== this.parser) return;
 
+      // The parser cache retains the raw 1.x subtask links for previews.
+      const tasks = loadedTasks.map((task) => ({ ...task }));
       this.displayed.clear();
       if (parser.format?.resolve() === '2.x') for (const t of tasks) this.displayed.set(t.id, t);
       // Compute subtask relationships from parentTaskId fields
@@ -271,11 +274,9 @@ export class TasksController {
       this.sendHistoryCounts(parser, archivedTasks, completed);
       const dependencyLookup = createDependencyLookup(tasks, [...archivedTasks, ...completed]);
 
-      // Build reverse dependency map and task-by-id lookup once — O(n)
-      const taskById = new Map<string, Task>();
+      // Build the reverse dependency map once.
       const reverseDeps = new Map<string, string[]>();
       for (const task of tasks) {
-        taskById.set(task.id, task);
         for (const depId of task.dependencies) {
           let blocked = reverseDeps.get(depId);
           if (!blocked) {
@@ -303,14 +304,8 @@ export class TasksController {
         if (blockingDependencyIds.length > 0) {
           enhanced.blockingDependencyIds = blockingDependencyIds;
         }
-        if (task.subtasks && task.subtasks.length > 0) {
-          const total = task.subtasks.length;
-          const done = task.subtasks.filter((childId) => {
-            const child = taskById.get(childId);
-            return isTerminalStatus(child?.status, statuses);
-          }).length;
-          enhanced.subtaskProgress = { total, done };
-        }
+        const progress = subtaskProgress(task.subtaskSummaries ?? [], statuses);
+        if (progress) enhanced.subtaskProgress = progress;
         return enhanced;
       });
 
