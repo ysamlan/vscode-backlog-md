@@ -5,11 +5,11 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-22T14:08:19Z'
-updated_date: '2026-12-22T18:33:34Z'
+updated_date: '2026-12-22T18:35:57Z'
 field_updated_at:
-  status: '2026-12-22T18:33:34.357Z'
+  status: '2026-12-22T18:35:57.651Z'
   assignee: '2026-12-22T17:57:33.436Z'
-  content: '2026-12-22T18:33:34.357Z'
+  content: '2026-12-22T18:35:57.651Z'
 labels: []
 dependencies:
   - TASK-184.15
@@ -60,6 +60,12 @@ workflow_history:
     from: In Progress
     status: Done
     checked: {ac: [5]}
+  - at: '2026-12-22T18:35:12Z'
+    from: Done
+    status: In Progress
+  - at: '2026-12-22T18:35:57Z'
+    from: In Progress
+    status: Done
 ---
 
 ## Description
@@ -93,6 +99,10 @@ GitHub Linux CDP missed the first child task change. Replaced per-directory watc
 The Linux run also missed later child edits. Add direct directory events for indexed records alongside the workspace watcher and retain the real cross-project regression test.
 
 Supplemented the VS Code event stream with non-recursive Linux record directory watches. Tested immediate edits, file and folder replacement, redirected storage and disposal. Independent review and re-review clear. Local checks passed with 1571 unit tests, 330 Playwright, 19 CDP and 4 smoke tests. Kept the cross-project CDP regression unchanged.
+
+Make the native event test deterministic on macOS where directory starts are asynchronous. Keep the real Linux-only code path under Linux CI and cross-platform coverage for watcher callbacks.
+
+Added deterministic cross-platform change and rename tests, including callbacks from replaced directories. The native event test runs on Linux where the extension subscribes to these events. Re-review clear, 1571 unit tests passed locally, Linux case reserved for CI. Lint, types and doctor passed.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

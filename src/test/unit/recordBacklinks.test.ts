@@ -48,33 +48,68 @@ beforeEach(() => {
   parser = new BacklogParser(dir, undefined, root);
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
-it('observes immediate and repeated child edits even without workspace notifications', async () => {
+it('refreshes on record and folder changes and ignores events from replaced directories', () => {
   const refresh = vi.fn();
   const watchers = new RecordDirectoryWatchers(refresh);
   const file = put('api/backlog/tasks/task-1.md', task(1));
+  const folder = dirname(file);
   const records = catalog().projects;
   try {
     watchers.sync(records);
-    writeFileSync(file, task(1, '', 'See .::doc-1'));
-    await vi.waitFor(() => expect(refresh).toHaveBeenCalled());
-    watchers.sync(records);
-    refresh.mockClear();
-    renameSync(put('api/backlog/tasks/new.tmp', task(1)), file);
-    await vi.waitFor(() => expect(refresh).toHaveBeenCalled());
-    refresh.mockClear();
-    renameSync(dirname(file), join(root, 'old'));
+    const original = watchers['active'].get(folder)!.watcher;
+    original.emit('change', 'change', 'temporary.txt');
+    expect(refresh).not.toHaveBeenCalled();
+    original.emit('change', 'change', 'task-1.MD');
+    original.emit('change', 'rename', 'task-1.md');
+    original.emit('change', 'rename', 'tasks');
+    original.emit('change', 'change', null);
+    expect(refresh).toHaveBeenCalledTimes(4);
+
+    renameSync(folder, join(root, 'old'));
     put('api/backlog/tasks/task-1.md', task(1));
-    await vi.waitFor(() => expect(refresh).toHaveBeenCalled());
     watchers.sync(records);
-    refresh.mockClear();
-    writeFileSync(file, task(1, '', 'Another change'));
-    await vi.waitFor(() => expect(refresh).toHaveBeenCalled());
-    watchers.sync(records.slice(0, 1));
-    expect(watchers['active'].size).toBe(0);
+    const current = watchers['active'].get(folder)!.watcher;
+    expect(current).not.toBe(original);
+    original.emit('change', 'change', 'task-1.md');
+    expect(refresh).toHaveBeenCalledTimes(4);
+    current.emit('change', 'change', 'task-1.md');
+    expect(refresh).toHaveBeenCalledTimes(5);
   } finally {
     watchers.sync([]);
   }
 });
+// Only Linux subscribes to these native watches in the extension. Other
+// platforms start their own filesystem event streams asynchronously.
+it.skipIf(process.platform !== 'linux')(
+  'observes immediate and repeated Linux child edits even without workspace notifications',
+  async () => {
+    const refresh = vi.fn();
+    const watchers = new RecordDirectoryWatchers(refresh);
+    const file = put('api/backlog/tasks/task-1.md', task(1));
+    const records = catalog().projects;
+    try {
+      watchers.sync(records);
+      writeFileSync(file, task(1, '', 'See .::doc-1'));
+      await vi.waitFor(() => expect(refresh).toHaveBeenCalled());
+      watchers.sync(records);
+      refresh.mockClear();
+      renameSync(put('api/backlog/tasks/new.tmp', task(1)), file);
+      await vi.waitFor(() => expect(refresh).toHaveBeenCalled());
+      refresh.mockClear();
+      renameSync(dirname(file), join(root, 'old'));
+      put('api/backlog/tasks/task-1.md', task(1));
+      await vi.waitFor(() => expect(refresh).toHaveBeenCalled());
+      watchers.sync(records);
+      refresh.mockClear();
+      writeFileSync(file, task(1, '', 'Another change'));
+      await vi.waitFor(() => expect(refresh).toHaveBeenCalled());
+      watchers.sync(records.slice(0, 1));
+      expect(watchers['active'].size).toBe(0);
+    } finally {
+      watchers.sync([]);
+    }
+  }
+);
 it('skips redirected directories and releases direct watches on panel close', () => {
   put('api/backlog/tasks/task-1.md', task(1));
   symlinkSync(join(root, 'api/backlog/tasks'), join(dir, 'docs'), 'dir');
