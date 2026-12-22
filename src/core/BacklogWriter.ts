@@ -14,6 +14,7 @@ import {
   TaskStatus,
 } from './types';
 import { ProjectFormat } from './projectFormat';
+import { parseQuestionsSection } from './taskQuestions';
 import { normalizePriorityValue } from './priorityConfig';
 import { ARCHIVED_TASK_FOLDERS, BacklogParser } from './BacklogParser';
 import { formatUtcTimestamp, normalizeDueDate, normalizeStoredTimestamp } from './utcTimestamp';
@@ -31,6 +32,7 @@ import {
   decisionSectionRanges,
   type BodySection,
   findSection,
+  findQuestionSection,
   keepsLegacyText,
   legacySectionHeading,
   milestoneDescription,
@@ -367,6 +369,14 @@ function withMilestoneDescription(body: string, description: string): string {
   // Keep the body's bytes: add only the line breaks needed for a blank line before the heading
   const gap = !body || body.endsWith('\n\n') ? '' : body.endsWith('\n') ? '\n' : '\n\n';
   return `${body || '\n'}${gap}## Description\n${content}`;
+}
+
+/** Validate before writing, even when a cached task predates an external edit. */
+function questionBlock(body: string): string | undefined {
+  const section = findQuestionSection(body);
+  if (!section?.marked) return;
+  parseQuestionsSection(body.slice(section.marked.bodyStart, section.marked.bodyEnd));
+  return body.slice(section.start, section.end).trimEnd();
 }
 
 /** Creation APIs also accept a standalone backlog path. Guard it before creating directories. */
@@ -962,6 +972,7 @@ export class BacklogWriter {
     { editSessions = {} }: TaskUpdateOptions = {}
   ): Promise<void> {
     const { rawContent, frontmatter, body, hasCRLF } = this.readFrontmatterForRewrite(task);
+    const questions = questionBlock(body);
 
     // Conflict detection: if expectedHash is provided, verify file hasn't changed
     if (expectedHash) {
@@ -1063,7 +1074,11 @@ export class BacklogWriter {
       );
     }
 
-    if (updatedBody !== body) this.checkSectionsReadBack(body, updatedBody, updates);
+    if (updatedBody !== body) {
+      if (questionBlock(updatedBody) !== questions)
+        throw new Error('Cannot save because it would change Questions & answers.');
+      this.checkSectionsReadBack(body, updatedBody, updates);
+    }
 
     // A title read from a `# ` heading can end up inside a section the body edit marks (and so
     // stop being read): keep it in the frontmatter, where upstream always has it
@@ -1632,6 +1647,22 @@ export class BacklogWriter {
       // may start a section of its own, so markers around the new text could swallow it
       const range = sectionBodyRange(body, section);
       const old = body.slice(range.start, range.end);
+      // A legacy section can swallow real records after an unterminated code
+      // fence. Without an explicit owner we cannot safely discard a marked pair.
+      if (TEXT_KEYS.has(key)) {
+        const pairs =
+          /^<!-- (COMMENTS|SECTION:QUESTIONS):BEGIN -->[ \t]*$[\s\S]*?^<!-- \1:END -->[ \t]*$/gm;
+        let offset = 0;
+        for (const [block] of old.matchAll(pairs)) {
+          const position = text.indexOf(block, offset);
+          if (position < 0) {
+            throw new Error(
+              `Cannot replace ${sectionHeading(key)} while it contains ambiguous comment or question markers.`
+            );
+          }
+          offset = position + block.length;
+        }
+      }
       // The blank lines before the next section stay
       const rest = `${/\n\s*$/.exec(old)?.[0] ?? '\n'}${body.slice(section.end)}`;
       const heading = TEXT_KEYS.has(key) ? legacySectionHeading(old) : undefined;
@@ -1885,6 +1916,7 @@ export class BacklogWriter {
     // parser splits it, so YAML is never scanned.
     const start = bodyStart(content);
     const body = content.slice(start);
+    questionBlock(body);
     const bodyRange = checklistSection(body, listType);
     // No such checklist: nothing the UI showed to toggle
     if (!bodyRange) return;

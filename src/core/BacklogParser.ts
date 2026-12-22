@@ -28,6 +28,7 @@ import {
 } from './priorityConfig';
 import { FRONTMATTER_SCHEMA } from './frontmatterSchema';
 import { parseCommentsSection } from './taskComments';
+import { parseQuestionsSection } from './taskQuestions';
 import {
   bodyStart,
   checklistItemLines,
@@ -641,7 +642,16 @@ export class BacklogParser {
 
     // Sections, found by the scan the writer uses too, so an edit replaces what is shown
     const body = lines.slice(lineIndex).join('\n');
-    const { sections, malformed } = scanBody(body);
+    const { sections, malformed, questionError } = scanBody(body);
+    if (questionError) task.questionError = questionError;
+    const questions = sectionText(body, 'questions', sections);
+    if (questions !== undefined) {
+      try {
+        task.questions = parseQuestionsSection(questions);
+      } catch (error) {
+        task.questionError = (error as Error).message;
+      }
+    }
     // As the writer compares it: first-line indentation kept, so an indented marker example
     // stays an example when the editor saves it back (upstream trims it)
     const text = (key: SectionKey) =>

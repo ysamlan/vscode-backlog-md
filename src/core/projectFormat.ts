@@ -5,6 +5,7 @@ import {
   normalizeProjectBacklogDirectory,
   resolveBacklogDirectory,
 } from './resolveBacklogDirectory';
+import { bodyStart, findQuestionSection } from './sectionScanner';
 
 export type KnownFormat = '1.x' | '2.x';
 export type DataFormat = KnownFormat | 'ambiguous' | 'invalid' | 'unsupported';
@@ -79,10 +80,14 @@ function ownerOf(backlogPath: string): string {
 
 function hasNewFields(text: string): boolean {
   const header = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text)?.[1];
-  return (
-    Boolean(header && /^(?:workflow_history|field_updated_at|decisions):/m.test(header)) ||
-    /^<!-- SECTION:QUESTIONS:BEGIN -->\r?$/m.test(text)
-  );
+  if (header && /^(?:workflow_history|field_updated_at|decisions):/m.test(header)) return true;
+  if (!text.includes('<!-- SECTION:QUESTIONS:')) return false;
+  try {
+    return !!findQuestionSection(text.slice(bodyStart(text)));
+  } catch {
+    // Unpaired markers need the same protection as a well-formed question.
+    return true;
+  }
 }
 
 /** Bound to a single parser. No global CLI lookup, config writes or persistent overrides. */

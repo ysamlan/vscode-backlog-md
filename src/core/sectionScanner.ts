@@ -126,6 +126,7 @@ export type SectionKey =
   | 'implementationNotes'
   | 'finalSummary'
   | 'comments'
+  | 'questions'
   | 'context'
   | 'decision'
   | 'consequences'
@@ -140,6 +141,7 @@ const SECTION_DEFINITIONS: Record<SectionKey, { heading: string; family: string 
   implementationNotes: { heading: 'Implementation Notes', family: 'SECTION:NOTES' },
   finalSummary: { heading: 'Final Summary', family: 'SECTION:FINAL_SUMMARY' },
   comments: { heading: 'Comments', family: 'COMMENTS' },
+  questions: { heading: 'Questions & answers', family: 'SECTION:QUESTIONS' },
   context: { heading: 'Context', family: 'SECTION:CONTEXT' },
   decision: { heading: 'Decision', family: 'SECTION:DECISION' },
   consequences: { heading: 'Consequences', family: 'SECTION:CONSEQUENCES' },
@@ -397,6 +399,7 @@ function headingSection(
 
 export interface BodyScan {
   sections: BodySection[];
+  questionError?: string;
   /** The checklist sections whose markers are ambiguous, and why: they read as unmarked */
   malformed: Map<SectionKey, ChecklistIssue>;
 }
@@ -458,10 +461,13 @@ function taskTextSections(
       if (!isHeading(entry)) continue;
       const found = candidate(entry);
       // Skip the first line after the heading, then stop at another known title
-      let j = i + 2;
+      let j = i + 1;
       while (j < entries.length) {
         const next = entries[j];
-        if (isLine(next) && next.text.startsWith('##') && ends.test(next.text)) break;
+        // A real Q&A block splits the input to upstream's legacy regex, even after an
+        // empty heading. Marker examples do not split it.
+        if (next.family === 'SECTION:QUESTIONS') break;
+        if (j > i + 1 && isLine(next) && next.text.startsWith('##') && ends.test(next.text)) break;
         j++;
       }
       if (j < entries.length) found.end = entries[j].offset;
@@ -614,6 +620,91 @@ export function decisionSectionRanges(body: string): DecisionSectionRange[] {
   return ranges;
 }
 
+/** Examples in separate fences must never form a single block around live records.
+ * Leave pairs within the same fence intact, especially strictly paired checklists. */
+function taskLines(body: string): string[] {
+  const lines = body.split('\n');
+  if (!/(?:`{3}|~{3})/.test(body) || !/<!-- (?:COMMENTS|SECTION:QUESTIONS):/.test(body))
+    return lines;
+  const fences = new Map<number, number>();
+  for (const node of fromMarkdown(body).children) {
+    if (node.type !== 'code' || !node.position) continue;
+    const fence = /^ {0,3}(`{3,}|~{3,})/.exec(lines[node.position.start.line - 1])?.[1];
+    if (!fence || !lines[node.position.end.line - 1].trim().startsWith(fence)) continue;
+    for (let i = node.position.start.line; i < node.position.end.line; i++) {
+      fences.set(i, node.position.start.line);
+    }
+  }
+  const pairs = familyPairs(lines.map((line) => line.trimEnd().match(BLOCK_MARKER_PATTERN)));
+  for (const [begin, end] of pairs) {
+    if (!fences.has(begin) || !fences.has(end) || fences.get(begin) === fences.get(end)) continue;
+    for (const i of [begin, end]) lines[i] = ' ' + lines[i].slice(1);
+  }
+  return lines;
+}
+
+/** Keep original offsets but prevent an unfinished fence in a managed section
+ * from swallowing subsequent Markdown. Upstream masks every other marker family. */
+function managedNodes(body: string, key: 'comments' | 'questions') {
+  const lines = taskLines(body);
+  const { markers, ends } = blockEnds(lines);
+  for (let i = 0; i < lines.length; i++) {
+    const end = ends.get(i);
+    if (end === undefined || markers[i]?.[1] === SECTION_DEFINITIONS[key].family) continue;
+    // Jump past the owner. A quoted BEGIN inside it cannot pair with an END
+    // in a later section and hide everything in between.
+    for (let j = i; j <= end; j++) lines[j] = lines[j].replace(/[^\r]/g, ' ');
+    i = end;
+  }
+  return fromMarkdown(lines.join('\n')).children;
+}
+
+/** Only top-level HTML nodes count. The heading is optional, the pair is mandatory. */
+export function findQuestionSection(body: string): BodySection | undefined {
+  if (!body.includes('<!-- SECTION:QUESTIONS:')) return;
+  const { begin, end } = sectionMarkers('questions');
+  const title = sectionHeading('questions');
+  const nodes = managedNodes(body, 'questions');
+  let opening: { start: number; headingEnd: number; beginEnd: number } | undefined;
+  let section: BodySection | undefined;
+  for (const [i, node] of nodes.entries()) {
+    if (node.type !== 'html') continue;
+    const marker = node.value.trimEnd();
+    if (marker !== begin && marker !== end) continue;
+    const start = node.position?.start.offset;
+    const stop = node.position?.end.offset;
+    if (start === undefined || stop === undefined) continue;
+    if (marker === begin && !opening && !section) {
+      const prev = nodes[i - 1];
+      const headingStart = prev?.position?.start.offset;
+      const headingEnd = prev?.position?.end.offset;
+      const hasHeading =
+        prev?.type === 'heading' &&
+        headingStart !== undefined &&
+        headingEnd !== undefined &&
+        body.slice(headingStart, headingEnd).trimEnd() === '## ' + title;
+      opening = {
+        start: body.lastIndexOf('\n', (hasHeading ? headingStart : start) - 1) + 1,
+        headingEnd: hasHeading ? headingEnd : start,
+        beginEnd: stop,
+      };
+    } else if (marker === end && opening) {
+      const after = body.indexOf('\n', stop);
+      section = {
+        key: 'questions',
+        title,
+        start: opening.start,
+        headingEnd: opening.headingEnd,
+        end: after < 0 ? body.length : after + 1,
+        marked: { beginEnd: opening.beginEnd, bodyStart: opening.beginEnd, bodyEnd: start },
+      };
+      opening = undefined;
+    } else throw new Error('Questions & answers requires exactly one matching pair of markers.');
+  }
+  if (opening) throw new Error('Questions & answers is missing its closing marker.');
+  return section;
+}
+
 /**
  * Scan a task body (the text after its frontmatter) into its sections, by upstream's task
  * rules (TASK_RULES): only known sections are listed, and an unmarked one ends where upstream
@@ -626,7 +717,34 @@ export function decisionSectionRanges(body: string): DecisionSectionRange[] {
  */
 export function scanBody(body: string): BodyScan {
   const sections: BodySection[] = [];
-  const lines = body.split('\n');
+  const lines = taskLines(body);
+  let questions: BodySection | undefined;
+  let questionError: string | undefined;
+  try {
+    questions = findQuestionSection(body);
+  } catch (error) {
+    questionError = (error as Error).message;
+  }
+  // Ignore examples when pairing markers. A heading inside a code block must not
+  // terminate an unmarked description, even when a real Comments section follows.
+  if (body.includes('<!-- COMMENTS:') && /(?:`{3}|~{3})/.test(body)) {
+    const commentHeadings = new Set<number>();
+    for (const node of managedNodes(body, 'comments')) {
+      if (node.type === 'heading' && node.depth === 2 && node.position) {
+        commentHeadings.add(node.position.start.line - 1);
+      }
+    }
+    for (let i = 0; i < lines.length; i++) {
+      if (/^## Comments\s*$/i.test(lines[i]) && !commentHeadings.has(i)) {
+        lines[i] = ' ' + lines[i].slice(1);
+      }
+    }
+  }
+  if (body.includes('<!-- SECTION:QUESTIONS:')) {
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i].startsWith('<!-- SECTION:QUESTIONS:')) lines[i] = ' ' + lines[i].slice(1);
+    }
+  }
   const { markers, ends, malformed: malformedFamilies } = blockEnds(lines);
   // The non-blank lines outside blocks, and the blocks, in order: task text sections are
   // found from them after the scan (taskTextSections)
@@ -640,6 +758,21 @@ export function scanBody(body: string): BodyScan {
   let awaitingMarker: TaskSection | undefined;
   let offset = 0;
   for (let i = 0; i < lines.length; i++) {
+    if (questions?.start === offset && questions.marked) {
+      sections.push(questions);
+      entries.push({
+        offset,
+        end: questions.end,
+        family: 'SECTION:QUESTIONS',
+        marked: questions.marked,
+      });
+      if (open) open.end = offset;
+      if (openList) openList.end = offset;
+      open = openList = awaitingMarker = undefined;
+      while (offset < questions.end && i < lines.length) offset += lines[i++].length + 1;
+      i--;
+      continue;
+    }
     const line = lines[i];
     const text = line.trimEnd();
     if (text === '') {
@@ -722,7 +855,7 @@ export function scanBody(body: string): BodyScan {
     const issue = malformedFamilies.get(SECTION_DEFINITIONS[key].family);
     if (issue) malformed.set(key, issue);
   }
-  return { sections, malformed };
+  return { sections, malformed, ...(questionError && { questionError }) };
 }
 
 /** Scan a task body into its sections: scanBody's sections. */
