@@ -5,11 +5,11 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-22T14:08:19Z'
-updated_date: '2026-12-22T18:22:15Z'
+updated_date: '2026-12-22T18:33:34Z'
 field_updated_at:
-  status: '2026-12-22T18:22:15.845Z'
+  status: '2026-12-22T18:33:34.357Z'
   assignee: '2026-12-22T17:57:33.436Z'
-  content: '2026-12-22T18:22:15.845Z'
+  content: '2026-12-22T18:33:34.357Z'
 labels: []
 dependencies:
   - TASK-184.15
@@ -31,6 +31,7 @@ modified_files:
   - src/webview/components/content-detail/ContentDetail.svelte
   - src/core/recordBacklinks.ts
   - src/test/unit/recordBacklinks.test.ts
+  - src/core/RecordDirectoryWatchers.ts
 parent_task_id: TASK-184
 priority: medium
 type: feature
@@ -48,6 +49,14 @@ workflow_history:
     from: Done
     status: In Progress
   - at: '2026-12-22T18:22:15Z'
+    from: In Progress
+    status: Done
+    checked: {ac: [5]}
+  - at: '2026-12-22T18:30:23Z'
+    from: Done
+    status: In Progress
+    unchecked: {ac: [5]}
+  - at: '2026-12-22T18:33:34Z'
     from: In Progress
     status: Done
     checked: {ac: [5]}
@@ -80,6 +89,10 @@ Index active tasks and local documents and decisions from verified workspace pro
 Addressed review findings on changes during navigation, archived decisions, worktree-specific sources, ambiguous IDs and legacy promotions. Re-review clear. Local CI passed 1568 unit, 330 Playwright, 19 CDP, 4 smoke tests. Doctor, lint, types and local Showboat verified.
 
 GitHub Linux CDP missed the first child task change. Replaced per-directory watcher startup with filtered workspace events, verified scope changes and disposal in a unit test and re-ran the real VS Code test. Independent re-review clear. Local CI passed 1569 unit, 330 Playwright, 19 CDP and 4 smoke tests. Lint, types and doctor passed.
+
+The Linux run also missed later child edits. Add direct directory events for indexed records alongside the workspace watcher and retain the real cross-project regression test.
+
+Supplemented the VS Code event stream with non-recursive Linux record directory watches. Tested immediate edits, file and folder replacement, redirected storage and disposal. Independent review and re-review clear. Local checks passed with 1571 unit tests, 330 Playwright, 19 CDP and 4 smoke tests. Kept the cross-project CDP regression unchanged.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary

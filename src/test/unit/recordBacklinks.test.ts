@@ -1,7 +1,16 @@
 import * as vscode from 'vscode';
 import { ContentDetailProvider } from '../../providers/ContentDetailProvider';
 import { vi, expect, it, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync } from 'node:fs';
+import {
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  symlinkSync,
+} from 'node:fs';
+import { RecordDirectoryWatchers } from '../../core/RecordDirectoryWatchers';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { RecordCatalog } from '../../core/recordLinks';
@@ -39,6 +48,45 @@ beforeEach(() => {
   parser = new BacklogParser(dir, undefined, root);
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
+it('observes immediate and repeated child edits even without workspace notifications', async () => {
+  const refresh = vi.fn();
+  const watchers = new RecordDirectoryWatchers(refresh);
+  const file = put('api/backlog/tasks/task-1.md', task(1));
+  const records = catalog().projects;
+  try {
+    watchers.sync(records);
+    writeFileSync(file, task(1, '', 'See .::doc-1'));
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalled());
+    watchers.sync(records);
+    refresh.mockClear();
+    renameSync(put('api/backlog/tasks/new.tmp', task(1)), file);
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalled());
+    refresh.mockClear();
+    renameSync(dirname(file), join(root, 'old'));
+    put('api/backlog/tasks/task-1.md', task(1));
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalled());
+    watchers.sync(records);
+    refresh.mockClear();
+    writeFileSync(file, task(1, '', 'Another change'));
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalled());
+    watchers.sync(records.slice(0, 1));
+    expect(watchers['active'].size).toBe(0);
+  } finally {
+    watchers.sync([]);
+  }
+});
+it('skips redirected directories and releases direct watches on panel close', () => {
+  put('api/backlog/tasks/task-1.md', task(1));
+  symlinkSync(join(root, 'api/backlog/tasks'), join(dir, 'docs'), 'dir');
+  const watchers = new RecordDirectoryWatchers(vi.fn());
+  try {
+    watchers.sync(catalog().projects);
+    expect([...watchers['active'].keys()]).toEqual([join(root, 'api/backlog/tasks')]);
+  } finally {
+    watchers.sync([]);
+  }
+  expect(watchers['active'].size).toBe(0);
+});
 it('matches visible 2.0.5 prose only, including qualified tokens and wiki mentions', () => {
   const md = [
     '# #doc-1, [[api::decision-01]] and .::DOC-2',

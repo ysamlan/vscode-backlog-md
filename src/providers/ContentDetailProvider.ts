@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { isAbsolute, relative, sep } from 'node:path';
 import { createHash } from 'node:crypto';
+import { RecordDirectoryWatchers } from '../core/RecordDirectoryWatchers';
 import { readRecord } from '../core/contentRecords';
 import { localPath } from '../core/storagePaths';
 import { isDeepStrictEqual } from 'node:util';
@@ -34,6 +35,8 @@ export class ContentDetailProvider {
     version: number;
   };
   private watcher?: vscode.FileSystemWatcher;
+  private readonly directories =
+    process.platform === 'linux' ? new RecordDirectoryWatchers(() => this.refresh()) : undefined;
   private watchedPaths: string[] = [];
   private timer?: ReturnType<typeof setTimeout>;
   private lastMessage?: object;
@@ -212,6 +215,7 @@ export class ContentDetailProvider {
       this.roots && parser.format.resolve() === '2.x'
         ? recordCatalog(parser, this.roots())
         : undefined;
+    this.directories?.sync(catalog?.projects ?? []);
     this.watch(catalog?.projects.map((p) => p.backlog) ?? []);
     const rows = catalog ? await relatedRecords(parser, catalog, file, id).catch(() => []) : [];
     if (version !== this.request || panel !== ContentDetailProvider.currentPanel) return;
@@ -374,6 +378,7 @@ export class ContentDetailProvider {
       this.selected = undefined;
       this.lastMessage = undefined;
       this.refreshQueued = false;
+      this.directories?.sync([]);
       this.watch([]);
       clearTimeout(this.timer);
       ContentDetailProvider.currentPanel = undefined;
