@@ -116,6 +116,7 @@ export type TaskSource = 'local' | 'remote' | 'completed' | 'local-branch';
  * Which folder a task lives in within the backlog directory
  */
 /** 'archive' covers archive/tasks/, archive/drafts/ and the legacy completed/ folder */
+export const TASK_FOLDERS = ['tasks', 'completed', 'archive/tasks'];
 export type TaskFolder = 'tasks' | 'drafts' | 'archive';
 
 /**
@@ -140,6 +141,11 @@ export interface Task {
   documentation?: string[];
   decisions?: string[];
   fieldUpdatedAt?: TaskFieldTimes;
+  /** Only fields supplied by other checkouts need attribution. */
+  fieldSources?: Partial<Record<TaskField, FieldSource>>;
+  /** null when the resolved record has no matching local file. */
+  checkoutDependency?: Pick<Task, 'id' | 'status' | 'title' | 'dependencies'> | null;
+  sourceDependencies?: Record<string, Pick<Task, 'id' | 'status'> | null>;
   workflowHistory?: WorkflowEvent[];
   /** Project-relative files the task changed (upstream `modified_files`, v1.45+) */
   modifiedFiles?: string[];
@@ -174,6 +180,14 @@ export interface Task {
 }
 
 export const TASK_FIELDS = ['status', 'assignee', 'labels', 'content'] as const;
+export type TaskField = (typeof TASK_FIELDS)[number];
+export interface FieldSource {
+  branch: string;
+  commit: string;
+  path: string;
+  worktree?: string;
+  revision: string;
+}
 export type TaskFieldTimes = Partial<Record<(typeof TASK_FIELDS)[number], string>>;
 export interface WorkflowEvent {
   at: string;

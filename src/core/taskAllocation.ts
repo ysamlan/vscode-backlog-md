@@ -2,8 +2,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { canonicalTaskId, type BacklogConfig } from './types';
-import { TASK_FOLDERS } from './taskConflicts';
+import { TASK_FOLDERS, canonicalTaskId, type BacklogConfig } from './types';
 
 const git = promisify(execFile);
 const folders = ['--', ...TASK_FOLDERS];
@@ -17,7 +16,7 @@ interface Reservation {
 }
 
 /** Return immutable blobs once per version, rather than invoking Git for each file. */
-async function readBlobs(cwd: string, ids: string[]): Promise<string[]> {
+export async function readBlobs(cwd: string, ids: string[]): Promise<string[]> {
   if (!ids.length) return [];
   const bytes = await new Promise<Buffer>((resolve, reject) => {
     const child = execFile(
@@ -41,13 +40,13 @@ async function readBlobs(cwd: string, ids: string[]): Promise<string[]> {
       end < 0 ||
       end + 1 + length >= bytes.length
     )
-      throw new Error('Cannot read task data from Git for ID allocation.');
+      throw new Error('Cannot read task data from Git.');
     offset = end + length + 2;
     return bytes.toString('utf8', end + 1, offset - 1);
   });
 }
 
-/** Fetch only on an explicit allocation in a trusted project with remote operations enabled. */
+/** Fetch only on explicit allocation or assignment in a trusted project with remote operations enabled. */
 export async function refreshTaskRefs(
   backlog: string,
   config: BacklogConfig,

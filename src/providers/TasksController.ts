@@ -58,6 +58,7 @@ export interface TasksHost {
  * Rendering host setup (HTML, message wiring, lifecycle) lives in the adapters.
  */
 export class TasksController {
+  private displayed = new Map<string, Task>();
   private viewMode: TasksViewMode = 'kanban';
   private milestoneGrouping: boolean = false;
   private dataSourceMode: DataSourceMode = 'local-only';
@@ -87,6 +88,7 @@ export class TasksController {
   }
 
   setParser(parser: BacklogParser): void {
+    this.displayed.clear();
     this.parser = parser;
   }
 
@@ -190,7 +192,12 @@ export class TasksController {
 
       // Activate cross-branch mode from config
       const config = await this.parser.getConfig();
-      if (config.check_active_branches) {
+      if (this.parser.format?.resolve() === '2.x') {
+        this.dataSourceMode =
+          config.check_active_branches !== false && !config.filesystem_only
+            ? 'cross-branch'
+            : 'local-only';
+      } else if (config.check_active_branches) {
         this.dataSourceMode = 'cross-branch';
       }
 
@@ -220,6 +227,8 @@ export class TasksController {
         ]);
       if (parser !== this.parser) return;
 
+      this.displayed.clear();
+      if (parser.format?.resolve() === '2.x') for (const t of tasks) this.displayed.set(t.id, t);
       // Compute subtask relationships from parentTaskId fields
       computeSubtasks(tasks);
 
@@ -302,6 +311,30 @@ export class TasksController {
     }
   }
 
+  private async checkDrop(ids: string[]) {
+    const parser = this.parser;
+    if (!parser || parser.format?.resolve() !== '2.x') return;
+    const rows = new Map((await parser.getTasksWithCrossBranch()).map((t) => [t.id, t]));
+    for (const id of ids) {
+      const task = rows.get(id);
+      const previous = this.displayed.get(id);
+      if (
+        parser !== this.parser ||
+        !task ||
+        isReadOnlyTask(task) ||
+        isReadOnlyTask(previous) ||
+        (previous &&
+          (task.filePath !== previous.filePath ||
+            task.status !== previous.status ||
+            task.ordinal !== previous.ordinal))
+      ) {
+        throw new Error(
+          'Cannot move these cards. ' + id + ' is read-only or changed. Refresh the board.'
+        );
+      }
+    }
+  }
+
   async handleMessage(message: WebviewMessage): Promise<void> {
     switch (message.type) {
       case 'openConflictFile': {
@@ -369,10 +402,12 @@ export class TasksController {
       }
 
       case 'updateTaskStatus': {
-        if (!this.parser) break;
+        const parser = this.parser;
+        if (!parser) break;
         const taskId = message.taskId;
         // Get original status before update for rollback
-        const task = await this.parser.getTask(taskId);
+        const visible = this.displayed.get(taskId);
+        const task = visible ?? (await parser.getTask(taskId));
         if (task && isReadOnlyTask(task)) {
           this.host.postMessage({
             type: 'taskUpdateError',
@@ -385,17 +420,25 @@ export class TasksController {
         const originalStatus = task?.status || 'To Do';
 
         try {
+          if (parser !== this.parser) break;
+          if (message.additionalOrdinalUpdates?.length)
+            await this.checkDrop([
+              taskId,
+              ...message.additionalOrdinalUpdates.map((update) => update.taskId),
+            ]);
           // Update status and optionally ordinal (for cross-column drops with position)
           const updates: Partial<Task> = { status: message.status };
           if (message.ordinal !== undefined) {
             updates.ordinal = message.ordinal;
           }
-          await this.writer.updateTask(taskId, updates, this.parser);
+          if (visible)
+            await this.writer.updateTask(taskId, updates, parser, undefined, { visible });
+          else await this.writer.updateTask(taskId, updates, parser);
 
           // Run status change callback
-          if (task && this.parser) {
-            const config = await this.parser.getConfig();
-            const backlogPath = this.parser.getBacklogPath();
+          if (task) {
+            const config = await parser.getConfig();
+            const backlogPath = parser.getBacklogPath();
             // The callback as YAML reads it, so quoting inside the command survives
             await StatusCallbackRunner.run(
               backlogPath,
@@ -413,7 +456,7 @@ export class TasksController {
           // Also update any additional cards that needed ordinals assigned
           if (message.additionalOrdinalUpdates && message.additionalOrdinalUpdates.length > 0) {
             for (const update of message.additionalOrdinalUpdates) {
-              await this.writer.updateTask(update.taskId, { ordinal: update.ordinal }, this.parser);
+              await this.writer.updateTask(update.taskId, { ordinal: update.ordinal }, parser);
             }
           }
 
@@ -425,8 +468,9 @@ export class TasksController {
             type: 'taskUpdateError',
             taskId,
             originalStatus,
-            message: 'Failed to update task status',
+            message: error instanceof Error ? error.message : 'Failed to update task status',
           });
+          if (parser === this.parser && parser.format?.resolve() === '2.x') await this.refresh();
         }
         break;
       }
@@ -434,7 +478,8 @@ export class TasksController {
       case 'updateTask': {
         if (!this.parser) break;
         const taskId = message.taskId;
-        const task = await this.parser.getTask(taskId);
+        const visible = this.displayed.get(taskId);
+        const task = visible ?? (await this.parser.getTask(taskId));
         if (!task) {
           this.host.postMessage({
             type: 'taskUpdateError',
@@ -466,7 +511,9 @@ export class TasksController {
         if (Object.keys(updates).length === 0) break;
 
         try {
-          await this.writer.updateTask(taskId, updates, this.parser);
+          if (visible)
+            await this.writer.updateTask(taskId, updates, this.parser, undefined, { visible });
+          else await this.writer.updateTask(taskId, updates, this.parser);
           this.host.postMessage({ type: 'taskUpdateSuccess', taskId });
         } catch (error) {
           console.error('Error updating task:', error);
@@ -482,6 +529,13 @@ export class TasksController {
 
       case 'reorderTask': {
         if (!this.parser) break;
+        if (this.parser.format?.resolve() === '2.x') {
+          await this.handleMessage({
+            type: 'reorderTasks',
+            updates: [{ taskId: message.taskId, ordinal: message.ordinal }],
+          });
+          break;
+        }
         const taskId = message.taskId;
         const task = await this.parser.getTask(taskId);
         if (task && isReadOnlyTask(task)) {
@@ -507,6 +561,26 @@ export class TasksController {
 
       case 'reorderTasks': {
         if (!this.parser) break;
+        if (this.parser.format?.resolve() === '2.x') {
+          const parser = this.parser;
+          try {
+            await this.checkDrop(message.updates.map((row) => row.taskId));
+            for (const update of message.updates)
+              await this.writer.updateTask(update.taskId, { ordinal: update.ordinal }, parser);
+            for (const { taskId } of message.updates)
+              this.host.postMessage({ type: 'taskUpdateSuccess', taskId });
+          } catch (error) {
+            for (const { taskId } of message.updates)
+              this.host.postMessage({
+                type: 'taskUpdateError',
+                taskId,
+                originalStatus: this.displayed.get(taskId)?.status ?? '',
+                message: error instanceof Error ? error.message : 'Cannot reorder these cards.',
+              });
+            await this.refresh();
+          }
+          break;
+        }
         const readonlyTasks: Task[] = [];
         for (const update of message.updates) {
           const task = await this.parser.getTask(update.taskId);
@@ -905,7 +979,9 @@ export class TasksController {
       // The dashboard lists the current priorities, even when switched to from another tab
       await this.postConfig();
       const [tasks, completedTasks, statuses, priorities] = await Promise.all([
-        this.parser.getTasks(),
+        this.parser.format?.resolve() === '2.x'
+          ? this.parser.getTasksWithCrossBranch()
+          : this.parser.getTasks(),
         this.parser.getCompletedTasks(),
         this.parser.getStatuses(),
         this.parser.getPriorityOptions(),

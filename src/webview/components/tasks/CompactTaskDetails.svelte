@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FieldSources from '../shared/FieldSources.svelte';
   import {
     getReadOnlyTaskContext,
     isArchivedTask,
@@ -134,7 +135,9 @@
       </button>
     </div>
 
-    {#if isReadOnly}
+    <FieldSources {task} />
+
+  {#if isReadOnly}
       <div class="compact-readonly" data-testid="compact-readonly-banner">
         {#if isArchived}
           Archived task — read-only. Restore it to make changes.

@@ -78,6 +78,7 @@ export class TaskPreviewViewProvider extends BaseViewProvider {
     await this.refresh();
   }
 
+  private displayed?: Task;
   async refresh(): Promise<void> {
     if (!this._view) return;
 
@@ -86,20 +87,21 @@ export class TaskPreviewViewProvider extends BaseViewProvider {
       return;
     }
 
-    const task = await this.resolveTask(this.selectedTaskRef);
+    const selected = this.selectedTaskRef;
+    const [task, contextTasks] = await Promise.all([
+      this.resolveTask(selected),
+      this.getContextTasks(selected),
+    ]);
+    if (selected !== this.selectedTaskRef) return;
     if (!task) {
       this.postMessage({ type: 'taskPreviewCleared' });
       return;
     }
 
-    const contextTasks = await this.getContextTasks(this.selectedTaskRef);
     const taskInContext =
       this.resolveTaskFromCollection(contextTasks, this.selectedTaskRef) ?? task;
     const taskWithBlocks = this.enrichTaskWithBlocks(taskInContext, contextTasks);
-    const subtaskSummaries = await this.resolveSubtaskSummaries(
-      taskWithBlocks,
-      this.selectedTaskRef
-    );
+    const subtaskSummaries = this.resolveSubtaskSummaries(taskWithBlocks, selected, contextTasks);
     const statuses = await this.parser.getStatuses();
     const priorities = await this.parser.getPriorityOptions();
     const parseMarkdown = createMarkdownRenderer(
@@ -119,6 +121,7 @@ export class TaskPreviewViewProvider extends BaseViewProvider {
     const finalSummaryHtml = taskWithBlocks.finalSummary
       ? await parseMarkdown(taskWithBlocks.finalSummary)
       : '';
+    this.displayed = taskWithBlocks;
     this.postMessage({
       type: 'taskPreviewData',
       task: taskWithBlocks,
@@ -172,7 +175,11 @@ export class TaskPreviewViewProvider extends BaseViewProvider {
         return;
       }
       case 'updateTask': {
-        const task = await this.parser.getTask(message.taskId);
+        const visible =
+          this.parser.format?.resolve() === '2.x' && this.displayed?.id === message.taskId
+            ? this.displayed
+            : undefined;
+        const task = visible ?? (await this.parser.getTask(message.taskId));
         if (!task) return;
         if (this.blockReadOnlyMutation(task, 'update task')) return;
 
@@ -191,7 +198,9 @@ export class TaskPreviewViewProvider extends BaseViewProvider {
         }
 
         const writer = new BacklogWriter();
-        await writer.updateTask(message.taskId, updates, this.parser);
+        if (visible)
+          await writer.updateTask(message.taskId, updates, this.parser, undefined, { visible });
+        else await writer.updateTask(message.taskId, updates, this.parser);
         this.onTaskUpdated?.();
         await this.refresh();
         return;
@@ -238,6 +247,7 @@ export class TaskPreviewViewProvider extends BaseViewProvider {
   private async resolveTask(taskRef: TaskSelectionRef): Promise<Task | undefined> {
     if (!this.parser) return undefined;
 
+    if (this.parser.format?.resolve() === '2.x') return this.parser.getVisibleTask(taskRef.taskId);
     const localTask = await this.parser.getTask(taskRef.taskId);
     const hasExtendedIdentity = Boolean(taskRef.filePath || taskRef.source || taskRef.branch);
     if (!hasExtendedIdentity) return localTask;
@@ -266,15 +276,15 @@ export class TaskPreviewViewProvider extends BaseViewProvider {
     return localTask ?? crossBranchTasks.find((task) => task.id === taskRef.taskId);
   }
 
-  private async resolveSubtaskSummaries(
+  private resolveSubtaskSummaries(
     task: Task,
-    taskRef: TaskSelectionRef
-  ): Promise<SubtaskSummary[] | undefined> {
+    taskRef: TaskSelectionRef,
+    contextTasks: Task[]
+  ): SubtaskSummary[] | undefined {
     if (!this.parser) return undefined;
 
     // Preserve explicit frontmatter subtasks before computeSubtasks() derives parent links.
     const explicitSubtasksByTaskId = new Map<string, string[]>();
-    const contextTasks = await this.getContextTasks(taskRef);
 
     for (const contextTask of contextTasks) {
       if (contextTask.subtasks && contextTask.subtasks.length > 0) {
@@ -329,7 +339,11 @@ export class TaskPreviewViewProvider extends BaseViewProvider {
 
   private async getContextTasks(taskRef: TaskSelectionRef): Promise<Task[]> {
     if (!this.parser) return [];
-    if (taskRef.source === 'remote' || taskRef.source === 'local-branch') {
+    if (
+      this.parser.format?.resolve() === '2.x' ||
+      taskRef.source === 'remote' ||
+      taskRef.source === 'local-branch'
+    ) {
       return this.parser.getTasksWithCrossBranch();
     }
     return this.parser.getTasks();

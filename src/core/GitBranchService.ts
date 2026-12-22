@@ -53,13 +53,29 @@ export class GitBranchService {
       'refs/heads/',
       ...(includeRemote ? ['refs/remotes/origin/'] : []),
     ]);
+    const cutoff = Math.floor(Date.now() / 86400000) * 86400000 - days * 86400000;
     for (const line of refs.split('\n')) {
       const [head, ref, at, symbolic] = line.split(' ');
       if (!head || !ref || symbolic || checkedOut.has(ref)) continue;
-      if (days > 0 && Number(at) * 1000 < Date.now() - days * 86400000) continue;
+      if (days > 0 && Number(at) * 1000 < cutoff) continue;
       sources.push({ ref, head });
     }
-    return sources;
+    const name = (ref: string) => ref.replace(/^refs\/(heads|remotes)\//, '');
+    return sources.sort(
+      (a, b) => name(a.ref).localeCompare(name(b.ref)) || a.ref.localeCompare(b.ref)
+    );
+  }
+
+  async checkoutPaths(): Promise<{ head: string; common: string } | undefined> {
+    const paths = await this.execGit(['rev-parse', '--git-path', 'HEAD', '--git-common-dir']).catch(
+      () => ''
+    );
+    const [head, common] = paths.trimEnd().split(/\r?\n/);
+    if (head && common)
+      return {
+        head: path.resolve(this.workspaceRoot, head),
+        common: path.resolve(this.workspaceRoot, common),
+      };
   }
 
   async taskTree(revision: string): Promise<string[]> {
