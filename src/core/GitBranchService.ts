@@ -1,5 +1,6 @@
 import { execFile } from 'child_process';
 import { promisify } from 'util';
+import * as path from 'path';
 
 const execFileAsync = promisify(execFile);
 
@@ -18,6 +19,98 @@ export interface BranchInfo {
  */
 export class GitBranchService {
   constructor(private workspaceRoot: string) {}
+
+  /** Live worktrees supersede their branch tips. Other active branches are read
+   * from immutable refs, without fetching or checking anything out. */
+  async linkedBacklogs(
+    days = 0,
+    includeRemote = true
+  ): Promise<Array<{ directory?: string; ref: string; head: string }>> {
+    let top: string;
+    try {
+      top = (await this.execGit(['rev-parse', '--show-toplevel'])).trimEnd();
+    } catch {
+      return [];
+    }
+    const prefix = path.relative(top, this.workspaceRoot);
+    if (prefix.startsWith('..') || path.isAbsolute(prefix)) return [];
+    const output = await this.execGit(['worktree', 'list', '--porcelain', '-z']);
+    const sources: Array<{ directory?: string; ref: string; head: string }> = [];
+    const checkedOut = new Set<string>();
+    for (const block of output.split('\0\0')) {
+      const fields = block.split('\0');
+      const root = fields[0].slice('worktree '.length);
+      const head = fields.find((field) => field.startsWith('HEAD '))?.slice(5);
+      const ref = fields.find((field) => field.startsWith('branch '))?.slice(7);
+      if (ref) checkedOut.add(ref);
+      if (!root || !head || path.resolve(root) === path.resolve(top) || fields.includes('bare'))
+        continue;
+      sources.push({ directory: path.join(root, prefix), ref: ref ?? root, head });
+    }
+    const refs = await this.execGit([
+      'for-each-ref',
+      '--format=%(objectname) %(refname) %(committerdate:unix) %(symref)',
+      'refs/heads/',
+      ...(includeRemote ? ['refs/remotes/'] : []),
+    ]);
+    for (const line of refs.split('\n')) {
+      const [head, ref, at, symbolic] = line.split(' ');
+      if (!head || !ref || symbolic || checkedOut.has(ref)) continue;
+      if (days > 0 && Number(at) * 1000 < Date.now() - days * 86400000) continue;
+      sources.push({ ref, head });
+    }
+    return sources;
+  }
+
+  async taskTree(revision: string): Promise<string[]> {
+    const files = await this.execGit([
+      'ls-tree',
+      '-r',
+      '-z',
+      '--name-only',
+      revision,
+      '--',
+      'tasks',
+      'completed',
+      'archive/tasks',
+    ]);
+    return files
+      .split('\0')
+      .filter((file) => /^(?:tasks|archive\/tasks|completed)\/[^/]+\.md$/.test(file));
+  }
+
+  async commonTaskTree(left: string, right: string): Promise<string[]> {
+    const base =
+      left === right
+        ? left
+        : (await this.execGit(['merge-base', left, right]).catch(() => '')).trim();
+    return base ? this.taskTree(base) : [];
+  }
+
+  /** A squash merge can carry the same file revision across unrelated commits. */
+  async taskRevisions(head: string, file: string): Promise<Set<string>> {
+    const log = await this.execGit([
+      '--literal-pathspecs',
+      'log',
+      '--raw',
+      '--no-abbrev',
+      '--format=',
+      '--follow',
+      '-z',
+      head,
+      '--',
+      file,
+    ]);
+    const revisions = new Set<string>();
+    for (const record of log.split('\0')) {
+      const entry = /^:\d+ \d+ [\da-f]+ ([\da-f]+) ([A-Z])/.exec(record);
+      if (!entry) continue;
+      if (entry[2] === 'D') break;
+      revisions.add(entry[1]);
+      if (entry[2] === 'A') break;
+    }
+    return revisions;
+  }
 
   /**
    * Check if the workspace is a git repository

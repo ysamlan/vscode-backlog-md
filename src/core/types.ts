@@ -380,6 +380,7 @@ export interface BacklogConfig {
  * Message types for webview communication
  */
 export type WebviewMessage =
+  | { type: 'openConflictFile'; id: string; path: string }
   | { type: 'refresh' }
   | {
       type: 'selectTask';
@@ -456,8 +457,13 @@ export type DataSourceMode = 'local-only' | 'cross-branch';
 /**
  * Message from extension to webview
  */
+export interface TaskConflict {
+  id: string;
+  files: Array<{ path: string; label: string; revision?: string; relative?: string }>;
+}
+
 export type ExtensionMessage =
-  | { type: 'tasksUpdated'; tasks: Task[] }
+  | { type: 'tasksUpdated'; tasks: Task[]; conflicts?: TaskConflict[] }
   | { type: 'taskUpdated'; task: Task }
   | { type: 'milestonesUpdated'; milestones: Milestone[] }
   | { type: 'statusesUpdated'; statuses: string[] }

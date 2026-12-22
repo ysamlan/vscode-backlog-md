@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { CONFLICT_SCHEME, ConflictFileProvider } from './providers/ConflictFileProvider';
 import { TasksViewProvider } from './providers/TasksViewProvider';
 import { TasksPanelProvider } from './providers/TasksPanelProvider';
 import { TaskDetailProvider } from './providers/TaskDetailProvider';
@@ -94,12 +95,20 @@ export function activate(context: vscode.ExtensionContext) {
   }
 
   let parser = activeRoot ? createParser(activeRoot) : undefined;
+  context.subscriptions.push(
+    vscode.workspace.registerTextDocumentContentProvider(
+      CONFLICT_SCHEME,
+      new ConflictFileProvider(() => parser)
+    )
+  );
 
   function watchProject(root: BacklogRoot, current: BacklogParser): FileWatcher {
     const watcher = new FileWatcher(root.backlogPath, root.workspaceFolder.uri.fsPath);
     watcher.onDidChange((uri) => {
-      if (uri.fsPath.endsWith('.md')) current.format.invalidateRecords(uri.fsPath);
-      else current.invalidateConfigCache();
+      if (uri.fsPath.endsWith('.md')) {
+        current.format.invalidateRecords(uri.fsPath);
+        current.invalidateTaskCache(uri.fsPath);
+      } else current.invalidateConfigCache();
     });
     context.subscriptions.push(watcher);
     return watcher;

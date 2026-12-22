@@ -204,6 +204,38 @@ async function setupTasksView(page: ReturnType<typeof test.info>['page']) {
   await page.waitForTimeout(100);
 }
 
+test('duplicate IDs expose each conflicting file and clear after a refresh', async ({ page }) => {
+  await page.setViewportSize({ width: 350, height: 680 });
+  await setupTasksView(page);
+  const warning = page.getByTestId('task-conflicts');
+  await expect(warning).toBeHidden();
+  const files = [
+    { label: 'tasks/task-1 - Current.md', path: '/project/backlog/tasks/task-1 - Current.md' },
+    {
+      label: 'completed/TASK-001 - Other.md',
+      path: '/project/backlog/completed/TASK-001 - Other.md',
+    },
+  ];
+  await postMessageToWebview(page, {
+    type: 'tasksUpdated',
+    tasks: [],
+    conflicts: [{ id: 'TASK-1', files }],
+  });
+  await warning.locator('summary').click();
+  await expect(warning).toContainText('backlog doctor');
+  await expect(warning.locator('strong')).toHaveText('TASK-1');
+  for (const file of files) {
+    await warning.getByRole('button', { name: file.label }).click();
+    expect(await getLastPostedMessage(page)).toEqual({
+      type: 'openConflictFile',
+      id: 'TASK-1',
+      path: file.path,
+    });
+  }
+  await postMessageToWebview(page, { type: 'tasksUpdated', tasks: sampleTasks, conflicts: [] });
+  await expect(warning).toBeHidden();
+});
+
 async function setupListViewWithTasks(
   page: ReturnType<typeof test.info>['page'],
   tasks: (Task & { blocksTaskIds?: string[] })[]

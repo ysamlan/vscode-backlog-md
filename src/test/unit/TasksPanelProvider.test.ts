@@ -58,6 +58,7 @@ describe('TasksPanelProvider', () => {
       getMilestones: vi.fn().mockResolvedValue([]),
       getDrafts: vi.fn().mockResolvedValue([]),
       getCompletedTasks: vi.fn().mockResolvedValue([]),
+      getTaskConflicts: vi.fn().mockResolvedValue([]),
       getArchivedTasks: vi.fn().mockResolvedValue([]),
     } as unknown as BacklogParser;
   });

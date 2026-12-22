@@ -17,6 +17,7 @@ export type {
   TaskIdDisplayMode,
   TaskSource,
   TaskFolder,
+  TaskConflict,
   TasksViewSettings,
   ChecklistItem,
   Milestone,

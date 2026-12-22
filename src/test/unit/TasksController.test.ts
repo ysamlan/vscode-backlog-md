@@ -42,6 +42,7 @@ describe('TasksController', () => {
     host = createHost();
 
     mockParser = {
+      getTaskConflicts: vi.fn().mockResolvedValue([]),
       getTasks: vi.fn().mockResolvedValue([]),
       getTasksWithCrossBranch: vi.fn().mockResolvedValue([]),
       getTask: vi.fn(),
@@ -59,6 +60,34 @@ describe('TasksController', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('sends conflicts and only opens a file still claiming the selected ID', async () => {
+    const groups = [
+      {
+        id: 'TASK-1',
+        files: [{ path: '/fake/backlog/tasks/task-1.md', label: 'tasks/task-1.md' }],
+      },
+    ];
+    vi.mocked(mockParser.getTaskConflicts).mockResolvedValue(groups);
+    const controller = new TasksController(host, mockParser, mockContext);
+    await controller.refresh();
+    expect(posted.find((m) => m.type === 'tasksUpdated')).toMatchObject({ conflicts: groups });
+    const message = {
+      type: 'openConflictFile' as const,
+      id: 'TASK-1',
+      path: groups[0].files[0].path,
+    };
+    await controller.handleMessage({ ...message, path: '/unrelated' });
+    expect(vscode.commands.executeCommand).not.toHaveBeenCalled();
+    await controller.handleMessage(message);
+    expect(vscode.commands.executeCommand).toHaveBeenCalledWith(
+      'vscode.open',
+      vscode.Uri.file(message.path)
+    );
+    vi.mocked(mockParser.getTaskConflicts).mockResolvedValue([]);
+    await controller.handleMessage(message);
+    expect(vscode.commands.executeCommand).toHaveBeenCalledTimes(1);
   });
 
   it('exposes the host kind discriminator path (works with an editor host)', async () => {
