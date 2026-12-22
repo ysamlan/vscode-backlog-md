@@ -14,6 +14,12 @@
 
   // Decision state
   let decision = $state<BacklogDecision | null>(null);
+  let links = $state<{sourceTask?:string; successor?:string}>({});
+
+  function openLink(link: 'sourceTask' | 'successor') {
+    vscode.postMessage({ type: 'openDecisionLink', decisionId: decision?.id, link, target: links[link] });
+  }
+
   let decisionSections = $state<Record<string, string>>({});
 
   onMessage((message) => {
@@ -25,6 +31,7 @@
         break;
       case 'decisionData':
         decision = message.decision as BacklogDecision;
+        links = (message.links as typeof links) ?? {};
         decisionSections = (message.sections as Record<string, string>) || {};
         viewMode = 'decision';
         break;
@@ -57,7 +64,7 @@
   }
 
   function getStatusBadgeClass(status?: string): string {
-    switch (status) {
+    switch (status?.toLowerCase()) {
       case 'accepted': return 'status-accepted';
       case 'proposed': return 'status-proposed';
       case 'rejected': return 'status-rejected';
@@ -140,12 +147,41 @@
       <h1 class="detail-title">{decision.title}</h1>
       <div class="detail-meta">
         {#if decision.status}
-          <span class="status-badge {getStatusBadgeClass(decision.status)}">{decision.status}</span>
+          <span class={['status-badge', getStatusBadgeClass(decision.status), { configured: decision.modern }]}>{decision.status}</span>
         {/if}
         {#if decision.date}
           <span class="date-label">{@render storedDate(decision.date)}</span>
         {/if}
       </div>
+      {#if decision.modern}
+        <div class="decision-links">
+          {#if decision.archived}<span>Archived</span>{/if}
+          {#if decision.promotionPending}<span>Promotion pending</span>{/if}
+          {#if decision.sourceDecisionId || decision.sourceProject}
+            <span>From {[decision.sourceProject, decision.sourceDecisionId].filter(Boolean).join('::')}</span>
+          {/if}
+          {#if decision.sourceQuestion}
+            <span>
+              Answer from
+              {#if links.sourceTask}
+                <button data-testid="source-question" onclick={() => openLink('sourceTask')}>{decision.sourceQuestion}</button>
+              {:else}
+                {decision.sourceQuestion}
+              {/if}
+            </span>
+          {/if}
+          {#if decision.supersededBy}
+            <span>
+              Superseded by
+              {#if links.successor}
+                <button data-testid="successor" onclick={() => openLink('successor')}>{decision.supersededBy}</button>
+              {:else}
+                {decision.supersededBy}
+              {/if}
+            </span>
+          {/if}
+        </div>
+      {/if}
     </div>
     <div class="detail-body" data-testid="decision-body">
       {#if decisionSections.context}
@@ -306,6 +342,34 @@
     border-radius: 3px;
     text-transform: capitalize;
     font-weight: 500;
+  }
+
+  .decision-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+    color: var(--vscode-descriptionForeground);
+  }
+
+  .decision-links:not(:empty) {
+    margin-top: 8px;
+  }
+
+  .decision-links button {
+    all: unset;
+    cursor: pointer;
+    color: var(--vscode-textLink-foreground);
+    text-decoration: underline;
+  }
+
+  .decision-links button:focus-visible {
+    outline: 1px solid var(--vscode-focusBorder);
+  }
+
+  .status-badge.configured {
+    text-transform: none;
   }
 
   .status-accepted {

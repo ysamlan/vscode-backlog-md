@@ -1,3 +1,10 @@
+import {
+  decisionLinks,
+  decisionStatuses,
+  readDecisions,
+  parseModernDecision,
+} from './modernDecisions';
+import { findRecord } from './contentRecords';
 import { parseModernDocument, selectDocument, readDocuments } from './modernDocuments';
 import * as fs from 'fs';
 import { createHash } from 'node:crypto';
@@ -1103,6 +1110,8 @@ export class BacklogParser {
    * Get all decisions from backlog/decisions/
    */
   async getDecisions(): Promise<BacklogDecision[]> {
+    if (this.format.resolve() === '2.x')
+      return readDecisions(this.backlogPath).filter((d) => !d.archived);
     const decisionsPath = path.join(this.backlogPath, 'decisions');
     if (!fs.existsSync(decisionsPath)) return [];
 
@@ -1141,7 +1150,29 @@ export class BacklogParser {
   /**
    * Get a single decision by ID
    */
-  async getDecision(decisionId: string): Promise<BacklogDecision | undefined> {
+  async getDecisionStatuses() {
+    return decisionStatuses(this.format.resolve() === '2.x' ? await this.getConfig() : {});
+  }
+  async getDecisionLinks(id: string): Promise<import('./modernDecisions').DecisionLinks> {
+    if (this.format.resolve() !== '2.x') return {};
+    return decisionLinks(readDecisions(this.backlogPath), id, async (key) => {
+      if (/^draft-/i.test(key)) return;
+      const [local, visible] = await Promise.all([this.getTask(key), this.getVisibleTask(key)]);
+      if (
+        !local ||
+        !visible ||
+        local.filePath !== visible.filePath ||
+        visible.source === 'remote' ||
+        visible.source === 'local-branch' ||
+        local.fileRevision !== visible.fileRevision
+      )
+        return;
+      return local;
+    });
+  }
+  async getDecision(decisionId: string, strict = false): Promise<BacklogDecision | undefined> {
+    if (this.format.resolve() === '2.x')
+      return findRecord('decision', readDecisions(this.backlogPath, strict), decisionId);
     const decisions = await this.getDecisions();
     return decisions.find((d) => d.id === decisionId);
   }
@@ -1261,6 +1292,7 @@ export class BacklogParser {
    * Parse decision content from markdown with YAML frontmatter
    */
   parseDecisionContent(content: string, filePath: string): BacklogDecision | undefined {
+    if (this.format.resolve() === '2.x') return parseModernDecision(content, filePath);
     const lines = content.split('\n');
 
     // Extract ID from filename (decision-N pattern)

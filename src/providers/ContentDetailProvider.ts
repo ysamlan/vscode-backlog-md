@@ -15,6 +15,7 @@ import { createMarkdownRenderer, getWebviewResourceRoots } from './webviewMarkdo
 export class ContentDetailProvider {
   private static currentPanel: vscode.WebviewPanel | undefined;
   private request = 0;
+  private decisionId?: string;
   private static currentEntityFilePath: string | undefined;
 
   constructor(
@@ -50,6 +51,7 @@ export class ContentDetailProvider {
       return;
     }
 
+    this.decisionId = undefined;
     const panel = this.ensurePanel(`${doc.id || doc.path}: ${doc.title}`);
     ContentDetailProvider.currentEntityFilePath = doc.filePath;
 
@@ -73,13 +75,21 @@ export class ContentDetailProvider {
     }
 
     const request = ++this.request;
-    const decision = await this.parser.getDecision(decisionId);
-    if (request !== this.request) return;
+    const decision = await this.parser.getDecision(decisionId).catch((error: unknown) => {
+      if (request === this.request) vscode.window.showErrorMessage(String(error));
+      return null;
+    });
+    if (request !== this.request || decision === null) return;
     if (!decision) {
       vscode.window.showErrorMessage(`Decision ${decisionId} not found`);
       return;
     }
 
+    const links = decision.modern
+      ? await this.parser.getDecisionLinks(decision.id).catch(() => ({}))
+      : {};
+    if (request !== this.request) return;
+    this.decisionId = decision.id;
     const panel = this.ensurePanel(`${decision.id}: ${decision.title}`);
     ContentDetailProvider.currentEntityFilePath = decision.filePath;
 
@@ -96,7 +106,7 @@ export class ContentDetailProvider {
     if (decision.alternatives) sections.alternatives = await parseMarkdown(decision.alternatives);
 
     if (request !== this.request || ContentDetailProvider.currentPanel !== panel) return;
-    panel.webview.postMessage({ type: 'decisionData', decision, sections });
+    panel.webview.postMessage({ type: 'decisionData', decision, sections, links });
   }
 
   /**
@@ -128,6 +138,32 @@ export class ContentDetailProvider {
         message.filePath === ContentDetailProvider.currentEntityFilePath
       ) {
         vscode.commands.executeCommand('vscode.open', vscode.Uri.file(message.filePath));
+      } else if (
+        message.type === 'openDecisionLink' &&
+        this.parser &&
+        this.decisionId &&
+        this.decisionId === message.decisionId
+      ) {
+        const request = this.request;
+        const links = await this.parser.getDecisionLinks(this.decisionId).catch(() => undefined);
+        if (request !== this.request || ContentDetailProvider.currentPanel !== panel) return;
+        if (
+          message.link === 'successor' &&
+          links?.successor &&
+          message.target === links.successor
+        ) {
+          await this.openDecision(links.successor);
+        } else if (
+          message.link === 'sourceTask' &&
+          links?.sourceTask &&
+          message.target === links.sourceTask
+        ) {
+          await vscode.commands.executeCommand('backlog.openTaskDetail', links.sourceTask);
+        } else {
+          vscode.window.showWarningMessage(
+            'This decision link changed. Reopen the decision to refresh it.'
+          );
+        }
       } else if (message.type === 'openWorkspaceFile') {
         if (!isValidLinkString(message.relativePath)) return;
         const fragment = message.fragment ?? null;

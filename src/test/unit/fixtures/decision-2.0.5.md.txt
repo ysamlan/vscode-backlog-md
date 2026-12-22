@@ -1,0 +1,22 @@
+---
+id: decision-1
+title: Use Markdown
+date: '2026-12-22T16:51:09Z'
+status: Needs RFC
+---
+## Context
+
+<!-- SECTION:CONTEXT:BEGIN -->
+Contributors need a readable format.
+<!-- SECTION:CONTEXT:END -->
+
+## Decision
+
+<!-- SECTION:DECISION:BEGIN -->
+Default to Markdown.
+<!-- SECTION:DECISION:END -->
+
+## Consequences
+
+<!-- SECTION:CONSEQUENCES:BEGIN -->
+<!-- SECTION:CONSEQUENCES:END -->

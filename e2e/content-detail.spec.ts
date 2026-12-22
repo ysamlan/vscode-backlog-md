@@ -256,6 +256,48 @@ test.describe('Decision Detail - Mermaid', () => {
 });
 
 test.describe('Decision Detail', () => {
+  test('displays stored spelling and only makes verified decision links interactive', async ({
+    page,
+  }) => {
+    const decision = {
+      ...sampleDecision,
+      modern: true,
+      status: 'Ready for review',
+      sourceQuestion: 'TASK-1#q1',
+      supersededBy: 'decision-2',
+    };
+    await postMessageToWebview(page, {
+      type: 'decisionData',
+      decision,
+      sections: {},
+      links: { sourceTask: 'TASK-1', successor: 'decision-2' },
+    });
+    await expect(page.locator('.status-badge')).toHaveText('Ready for review');
+    await expect(page.locator('.status-badge')).toHaveCSS('text-transform', 'none');
+    await page.getByTestId('source-question').click();
+    expect(await getLastPostedMessage(page)).toEqual({
+      type: 'openDecisionLink',
+      link: 'sourceTask',
+      decisionId: decision.id,
+      target: 'TASK-1',
+    });
+    await page.getByTestId('successor').click();
+    expect(await getLastPostedMessage(page)).toEqual({
+      type: 'openDecisionLink',
+      link: 'successor',
+      decisionId: decision.id,
+      target: 'decision-2',
+    });
+    await postMessageToWebview(page, {
+      type: 'decisionData',
+      decision: { ...decision, sourceQuestion: 'api::TASK-1#q1', promotionPending: true },
+      sections: {},
+    });
+    await expect(page.getByTestId('source-question')).toHaveCount(0);
+    await expect(page.getByTestId('successor')).toHaveCount(0);
+    await expect(page.locator('.decision-links')).toContainText('api::TASK-1#q1');
+    await expect(page.locator('.decision-links')).toContainText('Promotion pending');
+  });
   test.beforeEach(async ({ page }) => {
     await setupContentDetail(page);
   });

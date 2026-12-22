@@ -130,7 +130,6 @@ describe('project data format', () => {
     );
     const parser = new BacklogParser(custom, config, root);
     await expect(writer.createMilestone(custom, 'Next')).rejects.toThrow(/2\.x/);
-    await expect(writer.createDecision(custom, 'Decision')).rejects.toThrow(/2\.x/);
     fs.writeFileSync(config, 'project_name: Test\nbacklog_directory: other');
     await expect(writer.createDraft(custom, parser)).rejects.toThrow(/config/i);
     fs.unlinkSync(config);
@@ -230,11 +229,7 @@ describe('project data format', () => {
   it('blocks unsupported creates before making a directory or writing data', async () => {
     const { backlog } = project('new', 'backlog_data_version: 2');
     const before = snapshot();
-    for (const attempt of [
-      () => writer.createMilestone(backlog, 'Next'),
-      () => writer.createDecision(backlog, 'Decision'),
-    ])
-      await expect(attempt()).rejects.toThrow(/2\.x/);
+    await expect(writer.createMilestone(backlog, 'Next')).rejects.toThrow(/2\.x/);
     expect(snapshot()).toEqual(before);
   });
 });
