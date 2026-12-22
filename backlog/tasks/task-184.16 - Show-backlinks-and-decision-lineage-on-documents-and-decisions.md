@@ -1,9 +1,15 @@
 ---
 id: TASK-184.16
 title: Show backlinks and decision lineage on documents and decisions
-status: To Do
-assignee: []
+status: Done
+assignee:
+  - '@codex'
 created_date: '2026-12-22T14:08:19Z'
+updated_date: '2026-12-22T18:07:32Z'
+field_updated_at:
+  status: '2026-12-22T18:07:32.191Z'
+  assignee: '2026-12-22T17:57:33.436Z'
+  content: '2026-12-22T18:07:32.191Z'
 labels: []
 dependencies:
   - TASK-184.15
@@ -13,12 +19,31 @@ references:
   - https://github.com/MrLesk/Backlog.md/blob/v2.0.5/src/core/record-links.ts
   - >-
     https://github.com/MrLesk/Backlog.md/blob/v2.0.5/src/core/record-lifecycle.ts
+modified_files:
+  - e2e/content-detail.spec.ts
+  - e2e/webview-fixtures/content-detail.html
+  - src/core/recordLinks.ts
+  - src/extension.ts
+  - src/providers/ContentDetailProvider.ts
+  - src/providers/TaskDetailProvider.ts
+  - src/test/cdp/cross-view.test.ts
+  - src/test/unit/webviewMarkdown.test.ts
+  - src/webview/components/content-detail/ContentDetail.svelte
+  - src/core/recordBacklinks.ts
+  - src/test/unit/recordBacklinks.test.ts
 parent_task_id: TASK-184
 priority: medium
 type: feature
 workflow_history:
   - at: '2026-12-22T14:08:19Z'
     status: To Do
+  - at: '2026-12-22T17:57:33Z'
+    from: To Do
+    status: In Progress
+  - at: '2026-12-22T18:07:32Z'
+    from: In Progress
+    status: Done
+    checked: {ac: [1, 2, 3, 4]}
 ---
 
 ## Description
@@ -29,8 +54,26 @@ A reader needs to find affected tasks and the decision that replaced an old one.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Show deduplicated referring tasks, documents and decisions with the correct relation. Navigate source questions, predecessors, successors and the current decision safely.
-- [ ] #2 Match upstream mention rules. Ignore code, existing Markdown links and bare URLs. Respect originating project and revision for scoped links and historic records.
-- [ ] #3 Cycles, ambiguous IDs and unavailable targets never give a guessed destination or infinite traversal. External edits and project changes refresh the results.
-- [ ] #4 Unit tests cover indexing and lineage. Playwright and CDP verify navigation and refresh in mixed workspaces.
+- [x] #1 Show deduplicated referring tasks, documents and decisions with the correct relation. Navigate source questions, predecessors, successors and the current decision safely.
+- [x] #2 Match upstream mention rules. Ignore code, existing Markdown links and bare URLs. Respect originating project and revision for scoped links and historic records.
+- [x] #3 Cycles, ambiguous IDs and unavailable targets never give a guessed destination or infinite traversal. External edits and project changes refresh the results.
+- [x] #4 Unit tests cover indexing and lineage. Playwright and CDP verify navigation and refresh in mixed workspaces.
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+Index active tasks and local documents and decisions from verified workspace projects. Match 2.0.5 Markdown mentions, validate source answers and lineage, and resolve each action again before opening it. Refresh active and related project changes without stealing focus. Exercise indexing, UI, scoped links and live refresh in unit, browser and CDP tests. Run CI and independent review.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Addressed review findings on changes during navigation, archived decisions, worktree-specific sources, ambiguous IDs and legacy promotions. Re-review clear. Local CI passed 1568 unit, 330 Playwright, 19 CDP, 4 smoke tests. Doctor, lint, types and local Showboat verified.
+<!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Show deduplicated links from working-copy tasks, documents, and decisions with source answer and successor navigation. Track live edits across configured projects while a record is open.
+<!-- SECTION:FINAL_SUMMARY:END -->

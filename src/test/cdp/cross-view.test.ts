@@ -316,6 +316,67 @@ describe('Cross-view CDP tests', () => {
     }
   }, 60000);
 
+  it('refreshes scoped backlinks on external edits and opens the exact local referring task', async () => {
+    const cdp = instance.cdp;
+    const root = path.join(workspacePath, 'backlog');
+    const config = path.join(root, 'config.yml');
+    const previous = fs.readFileSync(config, 'utf8');
+    const file = taskFilePath(workspacePath, 'task-1 - Test-task-for-e2e.md');
+    const before = fs.readFileSync(file, 'utf8');
+    const child = fs.mkdtempSync(path.join(workspacePath, 'scope-'));
+    const name = path.basename(child);
+    const target = path.join(root, 'docs', 'backlinks.md');
+    const childTask = path.join(child, 'backlog', 'tasks', 'task-1.md');
+    const marker = '\nbacklog_data_version: v2.0.2\nfilesystem_only: true\n';
+    const click = async (id: string) => {
+      const sel = '[data-testid="' + id + '"]';
+      await waitForElement(cdp, 'tasks', sel);
+      expect(await clickInWebview(cdp, 'tasks', sel)).toBe(true);
+    };
+    try {
+      fs.mkdirSync(path.dirname(childTask), { recursive: true });
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, '---\nid: doc-813\ntitle: Scoped references\n---\n\nQuick start', {
+        flag: 'wx',
+      });
+      fs.writeFileSync(path.join(child, 'backlog/config.yml'), 'project_name: Child' + marker);
+      fs.writeFileSync(
+        childTask,
+        before.replace(/title:.*/, 'title: Child reference') + '\n\nSee .::doc-813\n'
+      );
+      fs.writeFileSync(file, before + '\n\nSee DOC-0813\n');
+      fs.writeFileSync(config, previous + marker + 'projects: [' + name + ']\n');
+      await expect
+        .poll(() => cdpEval(cdp, "document.querySelector('.statusbar')?.innerText"), {
+          timeout: 12000,
+        })
+        .toContain('(.)');
+      await executeCommand(cdp, 'backlog.openKanban');
+      await click('overflow-menu-btn');
+      await click('tab-docs');
+      await click('doc-item-doc-813');
+      await waitForWebviewContent(cdp, 'content', name.toLowerCase() + '::TASK-1');
+      fs.writeFileSync(childTask, before + '\n\nOnly a local doc-813\n');
+      await expect
+        .poll(() => getWebviewTextContent(cdp, 'content'), { timeout: 10000 })
+        .not.toContain('::TASK-1');
+      fs.writeFileSync(
+        childTask,
+        before.replace(/title:.*/, 'title: Updated in child') + '\n\n.::doc-813\n'
+      );
+      await waitForWebviewContent(cdp, 'content', 'Updated in child');
+      expect(await clickInWebview(cdp, 'content', '[data-testid="related-TASK-1"]')).toBe(true);
+      await waitForWebviewContent(cdp, 'detail', 'TASK-1');
+      expect(await getWebviewTextContent(cdp, 'detail')).not.toContain('Updated in child');
+    } finally {
+      fs.writeFileSync(config, previous);
+      fs.writeFileSync(file, before);
+      fs.rmSync(target, { force: true });
+      fs.rmSync(child, { recursive: true, force: true });
+      await executeCommand(cdp, 'backlog.showKanbanView');
+    }
+  }, 45000);
+
   it('opens same-named 2.x Docs by path without adopting either file', async () => {
     const cdp = instance.cdp;
     const dir = path.join(workspacePath, 'backlog');

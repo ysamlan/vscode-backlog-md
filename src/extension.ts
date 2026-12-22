@@ -227,7 +227,10 @@ export function activate(context: vscode.ExtensionContext) {
   });
 
   // Create Content Detail provider for opening docs/decisions in editor
-  const contentDetailProvider = new ContentDetailProvider(context.extensionUri, parser);
+  const contentDetailProvider = new ContentDetailProvider(context.extensionUri, parser, () =>
+    manager.linkRoots()
+  );
+  context.subscriptions.push(manager.onDidChangeRoots(() => contentDetailProvider.refresh()));
   console.log('[Backlog.md] Content detail provider created');
 
   // --- switchActiveBacklog: consolidated reinit logic ---
@@ -421,6 +424,7 @@ export function activate(context: vscode.ExtensionContext) {
         options?: {
           preserveFocus?: boolean;
           viewColumn?: vscode.ViewColumn;
+          expectedRevision?: string;
           questionIndex?: number;
         }
       ) => {

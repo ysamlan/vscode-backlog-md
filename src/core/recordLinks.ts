@@ -15,7 +15,7 @@ import {
 } from './types';
 
 type Kind = 'doc' | 'decision';
-type Project = { key: string; root: string; backlog: string };
+type Project = { config?: string; key: string; root: string; backlog: string };
 export type LinkField = 'references' | 'documentation' | 'decisions' | 'modifiedFiles';
 export type Destination = {
   url?: string;
@@ -49,6 +49,7 @@ export function recordCatalog(parser: BacklogParser, roots?: BacklogRoot[]) {
           root: r.projectRoot ?? r.workspaceFolder.uri.fsPath,
           key: r.selector ?? '.',
           backlog: r.backlogPath,
+          config: r.configPath,
         }))
     );
   }
@@ -209,22 +210,32 @@ export class RecordCatalog {
     }
   }
   successor(target: Destination) {
+    return this.lineage(target).current;
+  }
+  /** A verified direct link can still be read when the chain ends in
+   * an archived or missing record. Cycles invalidate the entire chain. */
+  lineage(target: Destination): { direct?: Destination; current?: Destination } {
     const seen = new Set<string>();
     let current = target;
+    let direct: Destination | undefined;
     while (current.kind === 'decision' && current.file && current.record) {
-      if (seen.has(current.file)) return;
+      if (seen.has(current.file)) return {};
       seen.add(current.file);
       const decision = current.record as BacklogDecision;
       if (!decision.supersededBy)
-        return current !== target &&
-          !decision.archived &&
-          decision.status?.toLowerCase() !== 'superseded'
-          ? current
-          : undefined;
+        return {
+          direct,
+          current:
+            direct && !decision.archived && decision.status?.trim().toLowerCase() !== 'superseded'
+              ? current
+              : undefined,
+        };
       const next = this.resolve('decisions', decision.supersededBy, current.project);
-      if (!next) return;
+      if (!next) return { direct };
+      direct ??= next;
       current = next;
     }
+    return {};
   }
   reference(entry: Entry) {
     return (entry.project === this.current ? '' : entry.project + '::') + entry.record.id;

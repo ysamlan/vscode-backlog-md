@@ -256,6 +256,65 @@ test.describe('Decision Detail - Mermaid', () => {
 });
 
 test.describe('Decision Detail', () => {
+  test('shows scoped source questions, decision lineage and mentions and drops stale actions on refresh', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 330, height: 620 });
+    const related = {
+      version: 4,
+      rows: [
+        {
+          kind: 'task',
+          label: 'api::TASK-1',
+          file: 'one.md',
+          relation: 'origin',
+          questionIndex: 2,
+          title: 'Prepare release',
+        },
+        {
+          kind: 'decision',
+          label: 'decision-2',
+          file: 'new.md',
+          relation: 'successor',
+          title: 'Switch formats',
+        },
+        { kind: 'doc', label: 'doc-004', file: 'guide.md', relation: 'mention', title: 'My guide' },
+      ],
+    };
+    await postMessageToWebview(page, {
+      type: 'decisionData',
+      decision: {
+        ...sampleDecision,
+        modern: true,
+        sourceQuestion: 'api::TASK-1#q2',
+        supersededBy: 'decision-2',
+      },
+      sections: {},
+      related,
+    });
+    const region = page.getByRole('region', { name: 'Related records' });
+    await expect(region).toContainText('Mentioned in');
+    await expect(region).toContainText('Superseded by');
+    await region.getByRole('button', { name: /api::TASK-1#q2/ }).press('Enter');
+    expect(await getLastPostedMessage(page)).toEqual({ type: 'openRelated', version: 4, index: 0 });
+    await region.getByRole('button', { name: /decision-2/ }).click();
+    expect(await getLastPostedMessage(page)).toEqual({ type: 'openRelated', version: 4, index: 1 });
+    await postMessageToWebview(page, {
+      type: 'documentData',
+      document: sampleDocument,
+      contentHtml: '<p>Text</p>',
+      related: { version: 5, rows: [related.rows[2]] },
+    });
+    await expect(region.getByRole('button')).toHaveCount(1);
+    await region.getByRole('button').click();
+    expect(await getLastPostedMessage(page)).toEqual({ type: 'openRelated', version: 5, index: 0 });
+    await postMessageToWebview(page, {
+      type: 'documentData',
+      document: sampleDocument,
+      contentHtml: '',
+    });
+    await expect(region).toHaveCount(0);
+  });
   test('displays stored spelling and only makes verified decision links interactive', async ({
     page,
   }) => {

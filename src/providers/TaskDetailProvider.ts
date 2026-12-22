@@ -56,7 +56,11 @@ export class TaskDetailProvider {
   private links?: TaskDetailData['recordLinks'];
   private linkTask?: Task;
   private linkVersion = 0;
-  private mounting?: { taskId: string; filePath?: string; questionIndex?: number };
+  private mounting?: {
+    taskId: string;
+    filePath?: string;
+    questionIndex?: number;
+  };
   private static currentTaskRef: OpenTaskRequest | undefined;
   private static currentFileHash: string | undefined;
   private static currentFilePath: string | undefined;
@@ -219,7 +223,12 @@ export class TaskDetailProvider {
    */
   async openTask(
     taskRef: string | OpenTaskRequest,
-    options?: { preserveFocus?: boolean; viewColumn?: vscode.ViewColumn; questionIndex?: number }
+    options?: {
+      preserveFocus?: boolean;
+      viewColumn?: vscode.ViewColumn;
+      expectedRevision?: string;
+      questionIndex?: number;
+    }
   ): Promise<void> {
     if (!this.parser) {
       vscode.window.showErrorMessage('No backlog folder found');
@@ -238,6 +247,15 @@ export class TaskDetailProvider {
       return;
     }
 
+    if (
+      options?.expectedRevision &&
+      (task.fileRevision !== options.expectedRevision ||
+        task.filePath !== requestedTask.filePath ||
+        task.fieldSources?.content)
+    ) {
+      void vscode.window.showWarningMessage('The referring task changed. Reopen the link.');
+      return;
+    }
     if (TaskDetailProvider.currentTaskId !== task.id) this.unsaved.clear();
     this.displayed = task;
     // Capture file state for conflict detection and auto-refresh

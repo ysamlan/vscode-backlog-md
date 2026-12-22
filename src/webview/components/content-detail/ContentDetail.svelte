@@ -1,5 +1,7 @@
 <script lang="ts">
   import type { BacklogDocument, BacklogDecision } from '../../lib/types';
+  import { onMount } from 'svelte';
+  import type { RelatedRecord, Relation } from '../../../core/recordBacklinks';
   import { vscode, onMessage } from '../../stores/vscode.svelte';
   import { renderMermaidAction } from '../../lib/mermaidAction';
   import { formatStoredUtcDateForDisplay } from '../../lib/date-display';
@@ -16,6 +18,18 @@
   let decision = $state<BacklogDecision | null>(null);
   let links = $state<{sourceTask?:string; successor?:string}>({});
 
+  type Related = { version: number; rows: RelatedRecord[] };
+  let related = $state<Related>();
+  const relations: Record<Relation,string> = {
+    explicit: 'Linked from', mention: 'Mentioned in', origin: 'Answer from',
+    predecessor: 'Supersedes', successor: 'Superseded by', current: 'Current decision'
+  };
+  function follow(index:number) {
+    vscode.postMessage({ type: 'openRelated', version: related?.version, index });
+  }
+
+  onMount(() => { vscode.postMessage({ type:'contentReady' }); });
+
   function openLink(link: 'sourceTask' | 'successor') {
     vscode.postMessage({ type: 'openDecisionLink', decisionId: decision?.id, link, target: links[link] });
   }
@@ -25,11 +39,13 @@
   onMessage((message) => {
     switch (message.type) {
       case 'documentData':
+        related = message.related as Related | undefined;
         document = message.document as BacklogDocument;
         contentHtml = (message.contentHtml as string) || '';
         viewMode = 'document';
         break;
       case 'decisionData':
+        related = message.related as Related | undefined;
         decision = message.decision as BacklogDecision;
         links = (message.links as typeof links) ?? {};
         decisionSections = (message.sections as Record<string, string>) || {};
@@ -87,6 +103,22 @@
   <time datetime={value} title={value}>{formatStoredUtcDateForDisplay(value)}</time>
 {/snippet}
 
+{#snippet backlinks()}
+  {#if related?.rows.length}
+    <section class="backlinks" aria-label="Related records" data-testid="related-records">
+      <h2>Related records</h2>
+      {#each related.rows as row, index (row.file)}
+        <div>
+          <span>{relations[row.relation]}</span>
+          <button data-testid={'related-'+row.label} onclick={() => follow(index)}>
+            {row.label}{row.questionIndex ? '#q' + row.questionIndex : ''} · {row.title}{row.archived?' · Archived':''}
+          </button>
+        </div>
+      {/each}
+    </section>
+  {/if}
+{/snippet}
+
 <div class="content-detail" data-testid="content-detail">
   {#if viewMode === 'loading'}
     <div class="loading-state">
@@ -123,6 +155,7 @@
         </div>
       {/if}
     </div>
+    {@render backlinks()}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div
       class="detail-body"
@@ -160,7 +193,7 @@
           {#if decision.sourceDecisionId || decision.sourceProject}
             <span>From {[decision.sourceProject, decision.sourceDecisionId].filter(Boolean).join('::')}</span>
           {/if}
-          {#if decision.sourceQuestion}
+          {#if decision.sourceQuestion && !related?.rows.some(row=>row.relation==='origin')}
             <span>
               Answer from
               {#if links.sourceTask}
@@ -170,7 +203,7 @@
               {/if}
             </span>
           {/if}
-          {#if decision.supersededBy}
+          {#if decision.supersededBy && !related?.rows.some(row=>row.relation==='successor')}
             <span>
               Superseded by
               {#if links.successor}
@@ -183,6 +216,7 @@
         </div>
       {/if}
     </div>
+    {@render backlinks()}
     <div class="detail-body" data-testid="decision-body">
       {#if decisionSections.context}
         <div class="decision-section">
@@ -217,6 +251,25 @@
 </div>
 
 <style>
+  .backlinks {
+    padding: 12px 20px;
+    border-bottom: 1px solid var(--vscode-panel-border);
+    overflow-wrap: anywhere;
+  }
+  .backlinks h2 { margin: 0 0 6px; font-size: 1em; font-weight: 600; }
+  .backlinks > div { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: 8px; }
+  .backlinks span { color: var(--vscode-descriptionForeground); }
+  .backlinks button {
+    color: var(--vscode-textLink-foreground);
+    background: none;
+    border: 0;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+    padding: 3px 0;
+  }
+  .backlinks button:hover { text-decoration: underline; }
   .content-detail {
     display: flex;
     flex-direction: column;
