@@ -18,6 +18,7 @@ import {
 } from './types';
 import { ProjectFormat, ownerOf } from './projectFormat';
 import { GitBranchService } from './GitBranchService';
+import { changeMembership, type DeletionOptions } from './taskLifecycle';
 import { TaskLocks, publishTask } from './taskLocks';
 import { nextTaskId, refreshTaskRefs, reserveTasks } from './taskAllocation';
 import { boardHistory, readFieldTimes, recordTaskEdit, type TaskState } from './taskHistory';
@@ -679,8 +680,14 @@ export class BacklogWriter {
    * Archive a task (archive/tasks/) or draft (archive/drafts/). As in upstream Backlog.md
    * v1.54+, the record keeps its ID and status, and the links other tasks hold to it stay.
    */
-  async archiveTask(taskId: string, parser: BacklogParser): Promise<string> {
-    parser.format.assertLegacyWrite();
+  async archiveTask(taskId: string, parser: BacklogParser, expected?: Task): Promise<string> {
+    if (
+      parser.format.taskEditFormat(undefined, expected?.fileRevision ? '2.x' : undefined) === '2.x'
+    ) {
+      return changeMembership(parser, taskId, 'archive', { expected }, (task) =>
+        this.assertSingleArchivedRecord(task, parser)
+      );
+    }
     const task = await this.getTaskOrThrow(taskId, parser);
     if (isArchivedTask(task)) {
       throw new Error(`Task ${task.id} is already archived`);
@@ -693,8 +700,18 @@ export class BacklogWriter {
    * Restore an archived task to tasks/, or an archived draft to drafts/. Tasks in the legacy
    * completed/ folder are archived tasks too and restore to tasks/.
    */
-  async restoreArchivedTask(taskId: string, parser: BacklogParser): Promise<string> {
-    parser.format.assertLegacyWrite();
+  async restoreArchivedTask(
+    taskId: string,
+    parser: BacklogParser,
+    expected?: Task
+  ): Promise<string> {
+    if (
+      parser.format.taskEditFormat(undefined, expected?.fileRevision ? '2.x' : undefined) === '2.x'
+    ) {
+      return changeMembership(parser, taskId, 'restore', { expected }, (task) =>
+        this.assertSingleArchivedRecord(task, parser)
+      );
+    }
     const task = await this.getTaskOrThrow(taskId, parser);
     if (!isArchivedTask(task)) {
       throw new Error(`Task ${task.id} is not archived`);
@@ -712,8 +729,43 @@ export class BacklogWriter {
    * dependencies and references other tasks and drafts hold to it are removed. A task that
    * other tasks name as their parent cannot be deleted.
    */
-  async deleteTask(taskId: string, parser: BacklogParser): Promise<void> {
-    parser.format.assertLegacyWrite();
+  async deleteTask(
+    taskId: string,
+    parser: BacklogParser,
+    options: DeletionOptions = {}
+  ): Promise<void> {
+    if (
+      parser.format.taskEditFormat(
+        undefined,
+        options.expected?.fileRevision ? '2.x' : undefined
+      ) === '2.x'
+    ) {
+      await changeMembership(parser, taskId, 'delete', options, async (task) => {
+        await this.assertSingleArchivedRecord(task, parser);
+        // Linked deletion shares the retargeting path with demotion (TASK-184.5).
+        for (const file of this.listMarkdownFiles(
+          ['tasks', 'drafts', ...ARCHIVED_TASK_FOLDERS].map((folder) =>
+            path.join(parser.getBacklogPath(), folder)
+          )
+        )) {
+          if (file === task.filePath) continue;
+          const record = await parser.parseTaskFile(file);
+          if (!record) throw new Error('Cannot check links in ' + file);
+          const { frontmatter } = this.readFrontmatterForRewrite(record);
+          // A bare dependency always names a task, including in a draft.
+          const taskNamespace = /^draft-/i.test(task.id) ? 'TASK-1' : task.id;
+          if (record.parentTaskId && isLinkTo(record.parentTaskId, task.id, taskNamespace))
+            throw new Error('Reparent subtasks before deleting ' + task.id);
+          if (removeLinksTo(frontmatter, task.id, taskNamespace))
+            throw new Error(
+              'Remove links from ' +
+                record.id +
+                ' or use the Backlog.md CLI before deleting this record.'
+            );
+        }
+      });
+      return;
+    }
     const task = await this.getTaskOrThrow(taskId, parser);
     if (!isArchivedTask(task)) {
       throw new Error(`Task ${task.id} is not archived. Archive it before deleting it.`);
@@ -930,7 +982,7 @@ export class BacklogWriter {
   private async getLinkCorpus(parser: BacklogParser): Promise<Task[]> {
     const [active, archived, drafts] = await Promise.all([
       parser.getTasks(),
-      parser.getArchivedTasks(),
+      parser.getHistoryTasks(),
       parser.getDrafts(),
     ]);
     return [...active, ...archived, ...drafts];

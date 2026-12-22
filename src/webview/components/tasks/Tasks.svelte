@@ -59,6 +59,7 @@
 
   // Draft count for tab badge
   let draftCount = $state(0);
+  let historyCounts = $state<{ completed: number; archived: number }>();
   let taskIdDisplay = $state<TaskIdDisplayMode>('full');
 
   // Keyboard shortcuts popup state
@@ -96,7 +97,7 @@
 
       // Backward compatibility with old messages
       case 'viewModeChanged':
-        if (activeTab !== 'drafts' && activeTab !== 'archived') {
+        if (activeTab !== 'drafts' && activeTab !== 'archived' && activeTab !== 'completed') {
           activeTab = message.viewMode;
         }
         break;
@@ -159,6 +160,10 @@
         currentFilter = 'not-done';
         break;
 
+
+      case 'historyCountsUpdated':
+        historyCounts = message.counts;
+        break;
 
       case 'draftCountUpdated':
         draftCount = message.count;
@@ -452,6 +457,7 @@
 <TabBar
   {activeTab}
   {draftCount}
+  {historyCounts}
   onTabChange={handleTabChange}
   onCreateTask={() => vscode.postMessage({ type: 'requestCreateTask' })}
   onRefresh={() => vscode.postMessage({ type: 'refresh' })}
@@ -461,7 +467,7 @@
   <AgentSetupBanner prompt={integrationPrompt} />
 {/if}
 
-{#if !noBacklog && conflicts.length && ['kanban', 'list', 'archived'].includes(activeTab)}
+{#if !noBacklog && conflicts.length && ['kanban', 'list', 'archived', 'completed'].includes(activeTab)}
   <TaskConflictWarning {conflicts} />
 {/if}
 
@@ -565,8 +571,8 @@
       onReadOnlyDragAttempt={handleReadOnlyDragAttempt}
     />
   </div>
-{:else if activeTab === 'archived'}
-  <div id="archived-view" class="view-content">
+{:else if activeTab === 'archived' || activeTab === 'completed'}
+  <div id="{activeTab}-view" class="view-content">
     <ListView
       {tasks}
       {statuses}
@@ -580,6 +586,7 @@
       {currentPriority}
       {searchQuery}
       isArchivedView={true}
+      isCompletedView={activeTab === 'completed'}
       onSelectTask={handleSelectTask}
       onOpenTask={handleOpenTask}
       onFilterChange={handleFilterChange}

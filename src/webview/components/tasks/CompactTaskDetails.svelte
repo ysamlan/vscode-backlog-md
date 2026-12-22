@@ -140,7 +140,7 @@
   {#if isReadOnly}
       <div class="compact-readonly" data-testid="compact-readonly-banner">
         {#if isArchived}
-          Archived task — read-only. Restore it to make changes.
+          {task.folder === 'completed' ? 'Completed' : 'Archived'} task — read-only. Restore it to make changes.
         {:else}
           Read-only task from {readOnlyContext}.
         {/if}

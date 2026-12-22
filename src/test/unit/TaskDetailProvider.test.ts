@@ -1319,6 +1319,38 @@ describe('TaskDetailProvider', () => {
     expect(mockPanel.dispose).not.toHaveBeenCalled();
   });
 
+  it('ignores actions from the previous project when switching to the same ID in 2.x', async () => {
+    const provider = new TaskDetailProvider(extensionUri, mockParser);
+    const task = {
+      id: 'TASK-1',
+      title: 'Old',
+      folder: 'tasks',
+      status: 'Done',
+      filePath: '/old/backlog/tasks/task-1.md',
+      assignee: [],
+      labels: [],
+      dependencies: [],
+      acceptanceCriteria: [],
+      definitionOfDone: [],
+    };
+    vi.mocked(mockParser.getTask).mockResolvedValue(task as never);
+    await provider.openTask('TASK-1');
+    const handler = (mockWebview.onDidReceiveMessage as Mock).mock.calls[0][0];
+    const next = {
+      ...mockParser,
+      format: { resolve: () => '2.x' },
+      getVisibleTask: vi.fn().mockResolvedValue({
+        ...task,
+        filePath: '/new/backlog/tasks/task-1.md',
+        fileRevision: 'new',
+      }),
+    } as unknown as BacklogParser;
+    provider.setParser(next);
+    await handler({ type: 'archiveTask', taskId: 'TASK-1' });
+    await handler({ type: 'restoreTask', taskId: 'TASK-1' });
+    expect(mockWriter.archiveTask).not.toHaveBeenCalled();
+    expect(mockWriter.restoreArchivedTask).not.toHaveBeenCalled();
+  });
   describe('handleMessage restoreTask', () => {
     it('should call restoreArchivedTask and close panel', async () => {
       const filePath = '/test/backlog/archive/tasks/task-5.md';

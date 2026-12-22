@@ -191,6 +191,11 @@ export class ProjectFormat {
     }
   }
 
+  /** An explicit choice does not migrate completed records out of the old archive. */
+  isUnmarkedModern(): boolean {
+    return this.resolve() === '2.x' && this.choice === '2.x';
+  }
+
   choose(format: KnownFormat): void {
     if (this.resolve() === 'ambiguous') this.choice = format;
   }

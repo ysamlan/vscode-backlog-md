@@ -249,6 +249,57 @@ describe('Cross-view CDP tests', () => {
     }
   }, 45_000);
 
+  it('moves a 2.x final task to Completed and restores the original bytes', async () => {
+    const cdp = instance.cdp;
+    const dir = path.join(workspacePath, 'backlog');
+    const config = path.join(dir, 'config.yml');
+    const previous = fs.readFileSync(config, 'utf8');
+    const name = 'task-5 - Write-API-documentation.md';
+    const source = taskFilePath(workspacePath, name);
+    const dest = path.join(dir, 'completed', name);
+    const contents = fs.readFileSync(source, 'utf8').replace('status: Done', 'status: Released');
+    const click = async (role: 'tasks' | 'preview' | 'detail', id: string) => {
+      const selector = '[data-testid="' + id + '"]';
+      await expect
+        .poll(() => elementExistsInWebview(cdp, role, selector), { timeout: 10000 })
+        .toBe(true);
+      expect(await clickInWebview(cdp, role, selector)).toBe(true);
+    };
+    try {
+      fs.writeFileSync(
+        config,
+        previous.replace('"Done"]', '"Done", "Released"]') + '\nbacklog_data_version: v2.0.2\n'
+      );
+      fs.writeFileSync(source, contents);
+      await executeCommand(cdp, 'backlog.openKanban');
+      await waitForWebviewContent(cdp, 'tasks', 'Released', { timeoutMs: 10000 });
+      await click('tasks', 'task-TASK-5');
+      await waitForWebviewContent(cdp, 'preview', 'TASK-5');
+      await click('preview', 'open-full-detail-btn');
+      await waitForWebviewContent(cdp, 'detail', 'TASK-5');
+      await click('detail', 'archive-btn');
+      await expect
+        .poll(() => fs.existsSync(dest) && !fs.existsSync(source), { timeout: 10000 })
+        .toBe(true);
+      expect(fs.readFileSync(dest, 'utf8')).toBe(contents);
+      await click('tasks', 'overflow-menu-btn');
+      await click('tasks', 'tab-completed');
+      await click('tasks', 'task-row-TASK-5');
+      await waitForWebviewContent(cdp, 'preview', 'Completed task');
+      clearWebviewSessionCache();
+      await click('preview', 'open-full-detail-btn');
+      await waitForWebviewContent(cdp, 'detail', 'Completed');
+      await click('detail', 'restore-btn');
+      await expect
+        .poll(() => fs.existsSync(source) && !fs.existsSync(dest), { timeout: 10000 })
+        .toBe(true);
+      expect(fs.readFileSync(source, 'utf8')).toBe(contents);
+    } finally {
+      fs.writeFileSync(config, previous);
+      await executeCommand(cdp, 'backlog.showKanbanView');
+    }
+  }, 60000);
+
   it('drag-and-drop in kanban updates file on disk', async () => {
     // 1. Open kanban view
     await executeCommand(instance.cdp, 'backlog.openKanban');

@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { confirmDeletion } from './taskDeletion';
 import { taskMarkdownUri } from './ConflictFileProvider';
 import { createDependencyLookup, resolveDependencyBlockers } from '../core/dependencyReadiness';
 import * as fs from 'fs';
@@ -123,6 +124,10 @@ export class TaskDetailProvider {
   }
 
   setParser(parser: BacklogParser): void {
+    if (parser !== this.parser) {
+      TaskDetailProvider.currentPanel?.dispose();
+      this.displayed = undefined;
+    }
     this.parser = parser;
   }
 
@@ -180,6 +185,7 @@ export class TaskDetailProvider {
       return;
     }
 
+    this.displayed = task;
     // Capture file state for conflict detection and auto-refresh
     if (task.filePath && fs.existsSync(task.filePath)) {
       const fileContent = fs.readFileSync(task.filePath, 'utf-8');
@@ -246,7 +252,8 @@ export class TaskDetailProvider {
 
     // Handle messages from the webview
     panel.webview.onDidReceiveMessage(async (message) => {
-      await this.handleMessage(message);
+      if (parser === this.parser && TaskDetailProvider.currentPanel === panel)
+        await this.handleMessage(message);
     });
 
     // Track visibility changes for active task highlighting
@@ -360,7 +367,7 @@ export class TaskDetailProvider {
       parser.getUniqueLabels(),
       parser.getUniqueAssignees(),
       parser.getMilestones(),
-      parser.getArchivedTasks(),
+      parser.format?.resolve() === '2.x' ? parser.getHistoryTasks() : parser.getArchivedTasks(),
       parser.getTasks(),
     ]);
     return {
@@ -502,6 +509,11 @@ export class TaskDetailProvider {
         subtaskSummaries,
       };
 
+      if (
+        webview !== TaskDetailProvider.currentPanel?.webview ||
+        task.id !== TaskDetailProvider.currentTaskId
+      )
+        return;
       this.displayed = contextTask;
       webview.postMessage({ type: 'taskData', data });
     } catch (error) {
@@ -821,12 +833,24 @@ export class TaskDetailProvider {
 
       case 'archiveTask': {
         if (!TaskDetailProvider.currentTaskId || !this.parser) break;
-        const task = await this.getCurrentTaskFromContext();
+        const parser = this.parser;
+        const id = TaskDetailProvider.currentTaskId;
+        if (message.taskId && message.taskId !== id) break;
+        const task =
+          this.displayed?.id === id ? this.displayed : await this.getCurrentTaskFromContext();
+        if (parser.format?.resolve() === '2.x' && !task?.fileRevision) break;
+        if (!task || this.parser !== parser || TaskDetailProvider.currentTaskId !== id) break;
         if (this.blockReadOnlyMutation(task, 'archive this task')) break;
 
         try {
-          await this.writer.archiveTask(TaskDetailProvider.currentTaskId, this.parser);
-          vscode.window.showInformationMessage(`Task ${TaskDetailProvider.currentTaskId} archived`);
+          const destination = task.fileRevision
+            ? await this.writer.archiveTask(id, parser, task)
+            : await this.writer.archiveTask(id, parser);
+          if (this.parser !== parser || TaskDetailProvider.currentTaskId !== id) break;
+          const completed = destination && path.basename(path.dirname(destination)) === 'completed';
+          vscode.window.showInformationMessage(
+            completed ? 'Moved ' + id + ' to Completed.' : 'Task ' + id + ' archived'
+          );
           TaskDetailProvider.currentPanel?.dispose();
         } catch (error) {
           vscode.window.showErrorMessage(`Failed to archive task: ${error}`);
@@ -836,11 +860,19 @@ export class TaskDetailProvider {
 
       case 'restoreTask': {
         if (!TaskDetailProvider.currentTaskId || !this.parser) break;
-        const task = await this.getCurrentTaskFromContext();
+        const parser = this.parser;
+        const id = TaskDetailProvider.currentTaskId;
+        if (message.taskId && message.taskId !== id) break;
+        const task =
+          this.displayed?.id === id ? this.displayed : await this.getCurrentTaskFromContext();
+        if (parser.format?.resolve() === '2.x' && !task?.fileRevision) break;
+        if (!task || this.parser !== parser || TaskDetailProvider.currentTaskId !== id) break;
         if (this.blockReadOnlyMutation(task, 'restore this task')) break;
 
         try {
-          await this.writer.restoreArchivedTask(TaskDetailProvider.currentTaskId, this.parser);
+          if (task.fileRevision) await this.writer.restoreArchivedTask(id, parser, task);
+          else await this.writer.restoreArchivedTask(id, parser);
+          if (this.parser !== parser || TaskDetailProvider.currentTaskId !== id) break;
           vscode.window.showInformationMessage(`Task ${TaskDetailProvider.currentTaskId} restored`);
           TaskDetailProvider.currentPanel?.dispose();
         } catch (error) {
@@ -852,26 +884,21 @@ export class TaskDetailProvider {
       case 'deleteTask': {
         if (!TaskDetailProvider.currentTaskId || !this.parser) break;
 
-        const deleteTarget = await this.getCurrentTaskFromContext();
-        if (this.blockReadOnlyMutation(deleteTarget, 'delete this task')) break;
-        if (!deleteTarget) break;
-
-        const deleteConfirmation = await vscode.window.showWarningMessage(
-          `Permanently delete task "${deleteTarget.title}"? This cannot be undone.`,
-          { modal: true },
-          'Delete'
-        );
-
-        if (deleteConfirmation === 'Delete') {
-          try {
-            await this.writer.deleteTask(TaskDetailProvider.currentTaskId, this.parser);
-            vscode.window.showInformationMessage(
-              `Task ${TaskDetailProvider.currentTaskId} deleted`
-            );
+        const parser = this.parser;
+        const id = TaskDetailProvider.currentTaskId;
+        if (message.taskId && message.taskId !== id) break;
+        const task =
+          this.displayed?.id === id ? this.displayed : await this.getCurrentTaskFromContext();
+        if (parser.format?.resolve() === '2.x' && !task?.fileRevision) break;
+        const current = () => this.parser === parser && TaskDetailProvider.currentTaskId === id;
+        if (!task || !current() || this.blockReadOnlyMutation(task, 'delete this task')) break;
+        try {
+          if ((await confirmDeletion(task, parser, this.writer, current)) && current()) {
+            vscode.window.showInformationMessage('Task ' + id + ' deleted');
             TaskDetailProvider.currentPanel?.dispose();
-          } catch (error) {
-            vscode.window.showErrorMessage(`Failed to delete task: ${error}`);
           }
+        } catch (error) {
+          vscode.window.showErrorMessage('Failed to delete task. ' + error);
         }
         break;
       }

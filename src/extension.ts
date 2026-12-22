@@ -400,7 +400,7 @@ export function activate(context: vscode.ExtensionContext) {
   const savedViewMode = savedDraftsMode
     ? 'drafts'
     : context.globalState.get<
-        'kanban' | 'list' | 'drafts' | 'archived' | 'dashboard' | 'docs' | 'decisions'
+        'kanban' | 'list' | 'drafts' | 'completed' | 'archived' | 'dashboard' | 'docs' | 'decisions'
       >('backlog.viewMode', 'kanban');
   vscode.commands.executeCommand('setContext', 'backlog.viewMode', savedViewMode);
 
