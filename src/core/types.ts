@@ -314,6 +314,10 @@ export interface TaskComment {
  * Represents a Backlog.md document (from backlog/docs/)
  */
 export interface BacklogDocument {
+  /** On 2.x a plain file has no ID. Its path is relative to docs/, with / separators. */
+  kind?: 'file' | 'managed';
+  path?: string;
+  labels?: string[];
   id: string;
   title: string;
   type?: DocumentType;

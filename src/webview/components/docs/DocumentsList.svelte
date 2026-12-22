@@ -15,7 +15,8 @@
       ? documents.filter(
           (d) =>
             d.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-            d.tags.some((t) => t.toLowerCase().includes(searchQuery.toLowerCase()))
+            d.path?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+            (d.labels ?? d.tags).some((t) => t.toLowerCase().includes(searchQuery.toLowerCase()))
         )
       : documents
   );
@@ -66,12 +67,13 @@
     </div>
   {:else}
     <div class="list-items" data-testid="docs-list-items">
-      {#each filteredDocs as doc (doc.id)}
+      {#each filteredDocs as doc (doc.path ?? doc.id)}
+        {@const selector = doc.kind === 'file' || (doc.path && doc.id.startsWith('./')) ? './' + doc.path : doc.id}
         <button
           class="list-item"
-          data-testid="doc-item-{doc.id}"
-          data-doc-id={doc.id}
-          onclick={() => handleOpenDocument(doc.id)}
+          data-testid="doc-item-{doc.id || doc.path}"
+          data-doc-id={selector}
+          onclick={() => handleOpenDocument(selector)}
         >
           <div class="item-icon">
             <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -84,7 +86,10 @@
               {#if doc.type}
                 <span class="type-badge {getTypeBadgeClass(doc.type)}">{doc.type}</span>
               {/if}
-              {#each doc.tags as tag}
+              {#if doc.path}
+                <span class="item-path">{doc.path}</span>
+              {/if}
+              {#each doc.labels ?? doc.tags as tag, i (i)}
                 <span class="tag-badge">{tag}</span>
               {/each}
             </div>
@@ -213,6 +218,12 @@
     flex-wrap: wrap;
     gap: 4px;
     margin-top: 4px;
+  }
+
+  .item-path {
+    color: var(--vscode-descriptionForeground);
+    font-size: 11px;
+    overflow-wrap: anywhere;
   }
 
   .type-badge {

@@ -47,6 +47,35 @@ test.describe('Document Detail', () => {
     await setupContentDetail(page);
   });
 
+  test('replaces managed labels with an exact file path and opens the matching Markdown', async ({
+    page,
+  }) => {
+    await postMessageToWebview(page, {
+      type: 'documentData',
+      document: { ...sampleDocument, kind: 'managed', labels: ['examples'] },
+      contentHtml: '<p>Example</p>',
+    });
+    await expect(page.locator('.tag-badge')).toHaveText('examples');
+    const filePath = '/test/docs/web/README.md';
+    await postMessageToWebview(page, {
+      type: 'documentData',
+      document: {
+        kind: 'file',
+        id: '',
+        title: 'Getting started',
+        path: 'web/README.md',
+        tags: [],
+        filePath,
+        content: 'Notes',
+      },
+      contentHtml: '<p>Notes</p>',
+    });
+    await expect(page.locator('.entity-id')).toHaveText('web/README.md');
+    await expect(page.locator('.tag-badge')).toHaveCount(0);
+    await page.getByTestId('open-file-btn').click();
+    expect(await getLastPostedMessage(page)).toMatchObject({ type: 'openFile', filePath });
+  });
+
   test('shows loading state initially', async ({ page }) => {
     await expect(page.locator('[data-testid="content-detail"]')).toBeVisible();
     await expect(page.locator('.loading-state')).toBeVisible();

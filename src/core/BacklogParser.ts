@@ -1,3 +1,4 @@
+import { parseModernDocument, selectDocument, readDocuments } from './modernDocuments';
 import * as fs from 'fs';
 import { createHash } from 'node:crypto';
 import * as path from 'path';
@@ -1071,10 +1072,15 @@ export class BacklogParser {
     const docsPath = path.join(this.backlogPath, 'docs');
     if (!fs.existsSync(docsPath)) return [];
 
-    const files = this.getMarkdownFilesRecursive(docsPath);
+    if (this.format.resolve() === '2.x')
+      return readDocuments(this.backlogPath)
+        .filter((doc) => !doc.hidden)
+        .sort(
+          (a, b) => a.title.localeCompare(b.title) || (a.path ?? '').localeCompare(b.path ?? '')
+        );
     const documents: BacklogDocument[] = [];
 
-    for (const filePath of files) {
+    for (const filePath of this.getMarkdownFilesRecursive(docsPath)) {
       try {
         const doc = this.parseDocumentFile(filePath);
         if (doc) documents.push(doc);
@@ -1086,12 +1092,11 @@ export class BacklogParser {
     return documents.sort((a, b) => a.title.localeCompare(b.title));
   }
 
-  /**
-   * Get a single document by ID
-   */
-  async getDocument(docId: string): Promise<BacklogDocument | undefined> {
-    const docs = await this.getDocuments();
-    return docs.find((d) => d.id === docId);
+  /** In 2.x select against every identity before checking visibility. */
+  async getDocument(docId: string, strict = false): Promise<BacklogDocument | undefined> {
+    if (this.format.resolve() === '2.x')
+      return selectDocument(readDocuments(this.backlogPath, true, strict), docId);
+    return (await this.getDocuments()).find((d) => d.id === docId);
   }
 
   /**
@@ -1173,6 +1178,8 @@ export class BacklogParser {
    * Parse document content from markdown with YAML frontmatter
    */
   parseDocumentContent(content: string, filePath: string): BacklogDocument | undefined {
+    if (this.format.resolve() === '2.x')
+      return parseModernDocument(content, filePath, this.backlogPath);
     const lines = content.split('\n');
 
     // Extract ID from filename (doc-N pattern)

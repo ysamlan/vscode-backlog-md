@@ -14,13 +14,14 @@
 import { CdpClient } from './CdpClient';
 
 /** Webview role corresponds to the body class set by each provider */
-export type WebviewRole = 'tasks' | 'tasksEditor' | 'preview' | 'detail';
+export type WebviewRole = 'tasks' | 'tasksEditor' | 'preview' | 'detail' | 'content';
 
 const ROLE_CLASS_MAP: Record<WebviewRole, string> = {
   tasks: 'tasks-page',
   tasksEditor: 'tasks-editor-page',
   preview: 'task-preview-page',
   detail: 'task-detail-page',
+  content: 'content-detail-page',
 };
 
 /**
