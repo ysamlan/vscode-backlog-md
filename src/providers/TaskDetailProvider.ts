@@ -129,9 +129,65 @@ export class TaskDetailProvider {
     this.backlogPath = backlogPath;
   }
 
-  setParser(parser: BacklogParser): void {
+  private readonly saves = new Set<Promise<void>>();
+  private flushId = 0;
+  private readonly unsaved = new Map<string, string>();
+
+  private async recoverEdits(content: string) {
+    const doc = await vscode.workspace.openTextDocument({ language: 'markdown', content });
+    await vscode.window.showTextDocument(doc, { preview: false });
+    void vscode.window.showWarningMessage(
+      'Some task changes could not be saved. A copy is open in an untitled editor.'
+    );
+  }
+
+  /** The webview posts any debounced saves before acknowledging the request.
+   * Keep their parser and conflict checks alive until the writes finish. */
+  async flushPendingEdits(
+    recover: (content: string) => Promise<void> = (content) => this.recoverEdits(content)
+  ): Promise<void> {
+    const panel = TaskDetailProvider.currentPanel;
+    if (!panel) return;
+    const requestId = ++this.flushId;
+    const acknowledged = await new Promise<boolean>((resolve) => {
+      const finish = (result: boolean) => {
+        clearTimeout(timer);
+        listener.dispose();
+        close.dispose();
+        resolve(result);
+      };
+      const listener = panel.webview.onDidReceiveMessage((message) => {
+        if (message.type === 'editsFlushed' && message.requestId === requestId) finish(true);
+      });
+      const close = panel.onDidDispose(() => finish(true));
+      const timer = setTimeout(() => finish(false), 3000);
+      void panel.webview.postMessage({ type: 'flushEdits', requestId }).then(
+        (sent) => {
+          if (!sent) finish(false);
+        },
+        () => finish(false)
+      );
+    });
+    if (!acknowledged && panel === TaskDetailProvider.currentPanel)
+      throw new Error(
+        'The task editor did not respond. Save or close it before switching backlogs.'
+      );
+    await Promise.all([...this.saves]);
+    if (panel !== TaskDetailProvider.currentPanel || !this.unsaved.size) return;
+    const sections = [...this.unsaved].map(([field, value]) => '## ' + field + '\n\n' + value);
+    await recover(
+      [
+        '# ' + (TaskDetailProvider.currentTaskId ?? 'Task') + ' — unsaved changes',
+        ...sections,
+      ].join('\n\n')
+    );
+    this.unsaved.clear();
+  }
+
+  setParser(parser: BacklogParser | undefined): void {
     if (parser !== this.parser) {
       TaskDetailProvider.currentPanel?.dispose();
+      TaskDetailProvider.editSessions.clear();
       this.displayed = undefined;
     }
     this.parser = parser;
@@ -191,6 +247,7 @@ export class TaskDetailProvider {
       return;
     }
 
+    if (TaskDetailProvider.currentTaskId !== task.id) this.unsaved.clear();
     this.displayed = task;
     // Capture file state for conflict detection and auto-refresh
     if (task.filePath && fs.existsSync(task.filePath)) {
@@ -222,7 +279,8 @@ export class TaskDetailProvider {
         branch: task.branch,
       };
       await this.sendTaskData(TaskDetailProvider.currentPanel.webview, task, snapshot);
-      TaskDetailProvider.notifyActiveTaskChanged(task.id);
+      if (this.parser === parser && TaskDetailProvider.currentTaskId === task.id)
+        TaskDetailProvider.notifyActiveTaskChanged(task.id);
       return;
     }
 
@@ -258,8 +316,19 @@ export class TaskDetailProvider {
 
     // Handle messages from the webview
     panel.webview.onDidReceiveMessage(async (message) => {
-      if (parser === this.parser && TaskDetailProvider.currentPanel === panel)
-        await this.handleMessage(message);
+      if (parser !== this.parser || TaskDetailProvider.currentPanel !== panel) return;
+      const pending = this.handleMessage(message);
+      if (
+        message.type === 'updateField' &&
+        message.field !== 'status' &&
+        message.field !== 'assignee'
+      )
+        this.saves.add(pending);
+      try {
+        await pending;
+      } finally {
+        this.saves.delete(pending);
+      }
     });
 
     // Track visibility changes for active task highlighting
@@ -273,6 +342,8 @@ export class TaskDetailProvider {
 
     // Reset when the panel is closed
     panel.onDidDispose(() => {
+      if (TaskDetailProvider.currentPanel !== panel) return;
+      this.unsaved.clear();
       TaskDetailProvider.currentPanel = undefined;
       TaskDetailProvider.currentTaskId = undefined;
       TaskDetailProvider.currentTaskRef = undefined;
@@ -597,6 +668,10 @@ export class TaskDetailProvider {
     relativePath?: string;
     fragment?: string | null;
   }): Promise<void> {
+    const origin = this.parser;
+    const originalId = TaskDetailProvider.currentTaskId;
+    const stillOpen = () =>
+      origin === this.parser && originalId === TaskDetailProvider.currentTaskId;
     switch (message.type) {
       case 'refresh':
         if (TaskDetailProvider.currentTaskId) {
@@ -609,6 +684,7 @@ export class TaskDetailProvider {
       case 'openFile':
         if (TaskDetailProvider.currentTaskId && this.parser) {
           const task = await this.getCurrentTaskFromContext();
+          if (!stillOpen()) return;
           if (task?.filePath) {
             vscode.commands.executeCommand('vscode.open', taskMarkdownUri(task));
           }
@@ -646,6 +722,7 @@ export class TaskDetailProvider {
           message.itemId !== undefined
         ) {
           const currentTask = await this.getCurrentTaskFromContext();
+          if (!stillOpen()) return;
           if (this.blockReadOnlyMutation(currentTask, 'update checklist items')) break;
           try {
             await this.writer.toggleChecklistItem(
@@ -655,6 +732,7 @@ export class TaskDetailProvider {
               this.parser,
               shownChecklistItem(message)
             );
+            if (!stillOpen()) return;
             await this.openTask(
               TaskDetailProvider.currentTaskRef ?? { taskId: TaskDetailProvider.currentTaskId },
               { preserveFocus: true }
@@ -677,14 +755,20 @@ export class TaskDetailProvider {
             TaskDetailProvider.currentTaskId === id &&
             TaskDetailProvider.currentPanel === panel;
           if (message.taskId && message.taskId !== id) break;
+          if (
+            typeof message.value === 'string' &&
+            (typeof message.base === 'string' || message.field === 'title')
+          )
+            this.unsaved.set(message.field, message.value);
           const task = await this.getCurrentTaskFromContext();
+          if (!stillOpen()) return;
           if (!active() || this.blockReadOnlyMutation(task, `update ${message.field}`)) break;
           if (!task?.filePath || !fs.existsSync(task.filePath)) {
             const choice = await vscode.window.showErrorMessage(
               'The task file has been deleted or moved.',
               'Close Panel'
             );
-            if (choice === 'Close Panel') {
+            if (choice === 'Close Panel' && active()) {
               TaskDetailProvider.currentPanel?.dispose();
             }
             return;
@@ -733,6 +817,8 @@ export class TaskDetailProvider {
                     },
                   }
             );
+            if (active() && this.unsaved.get(message.field) === message.value)
+              this.unsaved.delete(message.field);
             if (base !== undefined && active()) {
               TaskDetailProvider.editSessions.set(message.field, {
                 filePath: task.filePath,
@@ -754,7 +840,8 @@ export class TaskDetailProvider {
                   oldStatus,
                   newStatus: String(message.value),
                   taskTitle: task.title,
-                }
+                },
+                owner.getProjectRoot?.()
               );
             }
             if (!active()) return;
@@ -795,6 +882,7 @@ export class TaskDetailProvider {
       case 'promoteDraft': {
         if (!TaskDetailProvider.currentTaskId || !this.parser) break;
         const task = await this.getCurrentTaskFromContext();
+        if (!stillOpen()) return;
         if (this.blockReadOnlyMutation(task, 'promote this draft')) break;
 
         try {
@@ -804,6 +892,7 @@ export class TaskDetailProvider {
             undefined,
             { expected: this.displayed ?? task }
           );
+          if (!stillOpen()) return;
           vscode.window.showInformationMessage(`Draft promoted to task: ${newTaskId}`);
           await this.openTask(newTaskId);
         } catch (error) {
@@ -816,6 +905,7 @@ export class TaskDetailProvider {
       case 'demoteTask': {
         if (!TaskDetailProvider.currentTaskId || !this.parser) break;
         const taskToDemote = await this.getCurrentTaskFromContext();
+        if (!stillOpen()) return;
         if (this.blockReadOnlyMutation(taskToDemote, 'demote this task')) break;
 
         try {
@@ -824,6 +914,7 @@ export class TaskDetailProvider {
             this.parser,
             this.displayed ?? taskToDemote
           );
+          if (!stillOpen()) return;
           vscode.window.showInformationMessage(`Task demoted to draft: ${newDraftId}`);
           await this.openTask(newDraftId);
         } catch (error) {
@@ -858,6 +949,7 @@ export class TaskDetailProvider {
             if (draftTask.fileRevision)
               await this.writer.discardDraft(draftTask.filePath, owner, draftTask);
             else this.writer.discardDraft(draftTask.filePath, owner);
+            if (!stillOpen()) return;
             vscode.window.showInformationMessage('Draft discarded');
             TaskDetailProvider.currentPanel?.dispose();
           } catch (error) {
@@ -946,6 +1038,7 @@ export class TaskDetailProvider {
           TaskDetailProvider.currentTaskRef.taskId === message.parentTaskId
             ? await this.resolveTaskForOpen(TaskDetailProvider.currentTaskRef)
             : await this.parser.getTask(message.parentTaskId);
+        if (!stillOpen()) return;
         if (this.blockReadOnlyMutation(parentTask, 'create a subtask')) break;
 
         try {
@@ -958,6 +1051,7 @@ export class TaskDetailProvider {
             backlogPath,
             this.parser
           );
+          if (!stillOpen()) return;
 
           // Open the new subtask in the detail panel
           await this.openTask(result.id);
@@ -970,6 +1064,7 @@ export class TaskDetailProvider {
       case 'createMilestone': {
         if (!this.parser) break;
         const currentTask = await this.getCurrentTaskFromContext();
+        if (!stillOpen()) return;
         if (this.blockReadOnlyMutation(currentTask, 'create a milestone')) break;
 
         const backlogPath =
@@ -993,7 +1088,7 @@ export class TaskDetailProvider {
             })
           )?.trim();
 
-        if (!milestoneTitle) {
+        if (!milestoneTitle || !stillOpen()) {
           break;
         }
 
@@ -1005,6 +1100,7 @@ export class TaskDetailProvider {
             this.parser
           );
 
+          if (!stillOpen()) return;
           this.parser.invalidateMilestoneCache();
 
           if (TaskDetailProvider.currentTaskId && currentTask?.filePath) {
@@ -1014,6 +1110,7 @@ export class TaskDetailProvider {
               this.parser,
               TaskDetailProvider.currentFileHash
             );
+            if (!stillOpen()) return;
             const newContent = fs.readFileSync(currentTask.filePath, 'utf-8');
             TaskDetailProvider.currentFileHash = computeContentHash(newContent);
           }
@@ -1034,6 +1131,7 @@ export class TaskDetailProvider {
       case 'addBlockedByLink': {
         if (!message.taskId || !this.parser || !TaskDetailProvider.currentTaskId) break;
         const currentTask = await this.getCurrentTaskFromContext();
+        if (!stillOpen()) return;
         if (this.blockReadOnlyMutation(currentTask, 'add blocked-by links')) break;
         if (!currentTask) break;
         if (message.taskId === currentTask.id) {
@@ -1042,6 +1140,7 @@ export class TaskDetailProvider {
         }
 
         const localTasks = await this.parser.getTasks();
+        if (!stillOpen()) return;
         const linkedTask = localTasks.find((task) => task.id === message.taskId);
         if (!linkedTask) {
           vscode.window.showErrorMessage(`Cannot link task ${message.taskId}: task not found.`);
@@ -1057,6 +1156,7 @@ export class TaskDetailProvider {
             this.parser,
             TaskDetailProvider.currentFileHash
           );
+          if (!stillOpen()) return;
           if (currentTask.filePath && fs.existsSync(currentTask.filePath)) {
             const newContent = fs.readFileSync(currentTask.filePath, 'utf-8');
             TaskDetailProvider.currentFileHash = computeContentHash(newContent);
@@ -1074,6 +1174,7 @@ export class TaskDetailProvider {
       case 'addBlocksLink': {
         if (!message.taskId || !this.parser || !TaskDetailProvider.currentTaskId) break;
         const currentTask = await this.getCurrentTaskFromContext();
+        if (!stillOpen()) return;
         if (this.blockReadOnlyMutation(currentTask, 'add blocks links')) break;
         if (!currentTask) break;
         if (message.taskId === currentTask.id) {
@@ -1082,6 +1183,7 @@ export class TaskDetailProvider {
         }
 
         const localTasks = await this.parser.getTasks();
+        if (!stillOpen()) return;
         const targetTask = localTasks.find((task) => task.id === message.taskId);
         if (!targetTask) {
           vscode.window.showErrorMessage(`Cannot link task ${message.taskId}: task not found.`);
@@ -1097,6 +1199,7 @@ export class TaskDetailProvider {
             { dependencies: [...targetTask.dependencies, currentTask.id] },
             this.parser
           );
+          if (!stillOpen()) return;
           await this.openTask(
             TaskDetailProvider.currentTaskRef ?? { taskId: TaskDetailProvider.currentTaskId },
             { preserveFocus: true }
@@ -1110,6 +1213,7 @@ export class TaskDetailProvider {
       case 'removeBlockedByLink': {
         if (!message.taskId || !this.parser || !TaskDetailProvider.currentTaskId) break;
         const currentTask = await this.getCurrentTaskFromContext();
+        if (!stillOpen()) return;
         if (this.blockReadOnlyMutation(currentTask, 'remove blocked-by links')) break;
         if (!currentTask) break;
 
@@ -1122,6 +1226,7 @@ export class TaskDetailProvider {
             this.parser,
             TaskDetailProvider.currentFileHash
           );
+          if (!stillOpen()) return;
           if (currentTask.filePath && fs.existsSync(currentTask.filePath)) {
             const newContent = fs.readFileSync(currentTask.filePath, 'utf-8');
             TaskDetailProvider.currentFileHash = computeContentHash(newContent);
@@ -1139,10 +1244,12 @@ export class TaskDetailProvider {
       case 'removeBlocksLink': {
         if (!message.taskId || !this.parser || !TaskDetailProvider.currentTaskId) break;
         const currentTask = await this.getCurrentTaskFromContext();
+        if (!stillOpen()) return;
         if (this.blockReadOnlyMutation(currentTask, 'remove blocks links')) break;
         if (!currentTask) break;
 
         const localTasks = await this.parser.getTasks();
+        if (!stillOpen()) return;
         const targetTask = localTasks.find((task) => task.id === message.taskId);
         if (!targetTask) break;
         if (this.blockReadOnlyMutation(targetTask, 'remove blocks links')) break;
@@ -1155,6 +1262,7 @@ export class TaskDetailProvider {
             { dependencies: targetTask.dependencies.filter((dep) => dep !== currentTask.id) },
             this.parser
           );
+          if (!stillOpen()) return;
           await this.openTask(
             TaskDetailProvider.currentTaskRef ?? { taskId: TaskDetailProvider.currentTaskId },
             { preserveFocus: true }
@@ -1171,6 +1279,8 @@ export class TaskDetailProvider {
    * Handle file conflict when saving changes
    */
   private async handleConflict(field: string, value: unknown): Promise<void> {
+    const originalId = TaskDetailProvider.currentTaskId;
+    const owner = this.parser;
     const choice = await vscode.window.showWarningMessage(
       'This file has been modified externally since you opened it.',
       { modal: true },
@@ -1180,12 +1290,13 @@ export class TaskDetailProvider {
     );
 
     const taskId = TaskDetailProvider.currentTaskId;
-    if (!taskId || !this.parser) return;
-
+    if (!taskId || !this.parser || owner !== this.parser || originalId !== taskId) return;
     const task = await this.parser.getTask(taskId);
+    if (owner !== this.parser || taskId !== TaskDetailProvider.currentTaskId) return;
 
     switch (choice) {
       case 'Reload from Disk':
+        this.unsaved.delete(field);
         await this.openTask(taskId);
         break;
 
@@ -1194,6 +1305,8 @@ export class TaskDetailProvider {
           const updates: Record<string, unknown> = {};
           updates[field] = value;
           await this.writer.updateTask(taskId, updates, this.parser);
+          if (owner !== this.parser || taskId !== TaskDetailProvider.currentTaskId) return;
+          this.unsaved.delete(field);
           if (task?.filePath && fs.existsSync(task.filePath)) {
             const newContent = fs.readFileSync(task.filePath, 'utf-8');
             TaskDetailProvider.currentFileHash = computeContentHash(newContent);

@@ -77,7 +77,11 @@ export const vscode = {
    * Send a message to the extension host
    */
   postMessage(message: VsCodeMessage): void {
-    getApi().postMessage(message);
+    // Bound to this document's lifetime. A queued event from the former
+    // project must not mutate a matching ID after the board is replaced.
+    const session =
+      typeof document !== 'undefined' ? document.body?.dataset?.backlogSession : undefined;
+    getApi().postMessage(session ? { ...message, session } : message);
   },
 
   /**

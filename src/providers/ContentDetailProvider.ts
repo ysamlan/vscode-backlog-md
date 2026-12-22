@@ -23,7 +23,7 @@ export class ContentDetailProvider {
     private parser: BacklogParser | undefined
   ) {}
 
-  setParser(parser: BacklogParser): void {
+  setParser(parser: BacklogParser | undefined): void {
     if (this.parser !== parser) {
       this.request++;
       ContentDetailProvider.currentPanel?.dispose();

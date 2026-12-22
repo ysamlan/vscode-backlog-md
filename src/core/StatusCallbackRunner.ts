@@ -1,5 +1,6 @@
 import { exec } from 'child_process';
-import * as path from 'path';
+import * as vscode from 'vscode';
+import { ownerOf } from './projectFormat';
 
 /**
  * Executes onStatusChange callbacks when a task's status changes.
@@ -9,7 +10,7 @@ import * as path from 'path';
 export class StatusCallbackRunner {
   /**
    * Run the status change callback if configured.
-   * @param backlogPath - Path to the backlog directory (used as cwd)
+   * @param backlogPath - Path to the backlog directory
    * @param taskOnStatusChange - Per-task onStatusChange value (overrides global)
    * @param globalOnStatusChange - Global onStatusChange from config.yml
    * @param variables - Substitution variables
@@ -23,10 +24,11 @@ export class StatusCallbackRunner {
       oldStatus: string;
       newStatus: string;
       taskTitle: string;
-    }
+    },
+    projectRoot?: string
   ): Promise<void> {
     const callback = taskOnStatusChange || globalOnStatusChange;
-    if (!callback) return;
+    if (!callback || !vscode.workspace.isTrusted) return;
 
     // Skip if status didn't actually change
     if (variables.oldStatus === variables.newStatus) return;
@@ -37,7 +39,7 @@ export class StatusCallbackRunner {
       .replace(/\$NEW_STATUS/g, variables.newStatus)
       .replace(/\$TASK_TITLE/g, variables.taskTitle);
 
-    const workDir = path.resolve(backlogPath, '..');
+    const workDir = projectRoot ?? ownerOf(backlogPath);
 
     return new Promise<void>((resolve) => {
       exec(command, { cwd: workDir, timeout: 30000 }, (error, _stdout, stderr) => {

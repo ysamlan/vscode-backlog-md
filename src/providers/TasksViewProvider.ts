@@ -31,8 +31,12 @@ export class TasksViewProvider implements vscode.WebviewViewProvider {
     this.controller = new TasksController(host, parser, context);
   }
 
-  setParser(parser: BacklogParser): void {
+  setParser(parser: BacklogParser | undefined): void {
     this.controller.setParser(parser);
+    if (this._view)
+      this._view.webview.html = getTasksWebviewHtml(this._view.webview, this.extensionUri, {
+        session: this.controller.projectSession,
+      });
   }
 
   setTaskSelectionHandler(handler: (taskRef: TaskSelectionRef) => void | Promise<void>): void {
@@ -82,16 +86,21 @@ export class TasksViewProvider implements vscode.WebviewViewProvider {
   ): void | Thenable<void> {
     console.log('[Backlog.md] resolveWebviewView called for backlog.kanban');
     this._view = webviewView;
+    webviewView.onDidDispose?.(() => {
+      if (this._view === webviewView) this._view = undefined;
+    });
 
     webviewView.webview.options = {
       enableScripts: true,
       localResourceRoots: [this.extensionUri],
     };
 
-    webviewView.webview.html = getTasksWebviewHtml(webviewView.webview, this.extensionUri);
+    webviewView.webview.html = getTasksWebviewHtml(webviewView.webview, this.extensionUri, {
+      session: this.controller.projectSession,
+    });
 
     webviewView.webview.onDidReceiveMessage(async (message: WebviewMessage) => {
-      await this.controller.handleMessage(message);
+      if (this._view === webviewView) await this.controller.receive(message);
     });
 
     // Load saved view mode / collapse state, then trigger the initial data load

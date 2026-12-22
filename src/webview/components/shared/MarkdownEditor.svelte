@@ -145,6 +145,14 @@
     onExit();
   }
 
+  onMount(() => {
+    const flush = () => {
+      if (hasPendingChanges) flushAndExit();
+    };
+    window.addEventListener('backlog-flush-edits', flush);
+    return () => window.removeEventListener('backlog-flush-edits', flush);
+  });
+
   function handleClickOutside(e: PointerEvent) {
     if (containerEl && !containerEl.contains(e.target as Node)) {
       flushAndExit();

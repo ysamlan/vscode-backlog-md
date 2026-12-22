@@ -493,6 +493,27 @@ test.describe('Task Detail', () => {
       await expect(page.locator('[data-testid="markdown-editor"]')).not.toBeVisible();
     });
 
+    test('flushes the pending description before acknowledging a project switch', async ({
+      page,
+    }) => {
+      await page.getByTestId('edit-description-btn').click();
+      await page.locator('.TinyMDE').click();
+      await page.keyboard.press('ControlOrMeta+End');
+      await clearPostedMessages(page);
+      await page.keyboard.type(' Pending');
+      await postMessageToWebview(page, { type: 'flushEdits', requestId: 3 });
+      await expect
+        .poll(() => getPostedMessages(page), { timeout: 850 })
+        .toEqual([
+          expect.objectContaining({
+            type: 'updateField',
+            field: 'description',
+            value: expect.stringContaining('Pending'),
+          }),
+          { type: 'editsFlushed', requestId: 3 },
+        ]);
+    });
+
     test('sends each save with the text editing started from, and Escape sends that text', async ({
       page,
     }) => {

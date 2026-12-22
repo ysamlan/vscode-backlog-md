@@ -1,3 +1,4 @@
+import { checkStorage, localPath } from './storagePaths';
 import { newDecision, editDecision } from './modernDecisions';
 import { createRecord, editRecord, recordKey } from './contentRecords';
 import {
@@ -529,6 +530,7 @@ export class BacklogWriter {
     const frontmatter: FrontmatterData = { id, title: normalizedTitle };
     const body = `\n## Description\n\n${milestoneDescription}\n`;
     const content = this.reconstructFile(frontmatter, body, 'milestone');
+    checkStorage(backlogPath, filePath);
     fs.writeFileSync(filePath, content, 'utf-8');
 
     return { id, name: normalizedTitle, description: milestoneDescription };
@@ -610,6 +612,7 @@ export class BacklogWriter {
     }
 
     const filePath = path.join(milestonesDir, file);
+    checkStorage(milestonesDir, filePath);
     const rawContent = fs.readFileSync(filePath, 'utf-8');
     const hasCRLF = detectCRLF(rawContent);
     const content = normalizeToLF(rawContent);
@@ -631,6 +634,7 @@ export class BacklogWriter {
     const safeTitle = this.sanitizeMilestoneTitle(newName.trim());
     const newFileName = `${milestone.id} - ${safeTitle}.md`;
     const newFilePath = path.join(milestonesDir, newFileName);
+    checkStorage(milestonesDir, newFilePath);
     fs.writeFileSync(newFilePath, updatedContent, 'utf-8');
     if (newFilePath !== filePath) {
       fs.unlinkSync(filePath);
@@ -673,6 +677,7 @@ export class BacklogWriter {
     }
 
     const filePath = path.join(milestonesDir, file);
+    checkStorage(milestonesDir, filePath);
     const rawContent = fs.readFileSync(filePath, 'utf-8');
     const hasCRLF = detectCRLF(rawContent);
     const content = normalizeToLF(rawContent);
@@ -1945,6 +1950,7 @@ export class BacklogWriter {
 
     // Build content
     const content = this.reconstructFile(frontmatter, body);
+    checkStorage(backlogPath, filePath);
     fs.writeFileSync(filePath, content, 'utf-8');
 
     return { id: taskId, filePath };
@@ -2028,6 +2034,7 @@ export class BacklogWriter {
 
     // Build content; 'wx' refuses to replace an existing file
     const content = this.reconstructFile(frontmatter, body);
+    checkStorage(backlogPath, filePath);
     fs.writeFileSync(filePath, content, { encoding: 'utf-8', flag: 'wx' });
 
     return { id: draftId, filePath };
@@ -2121,6 +2128,7 @@ export class BacklogWriter {
     }
 
     const content = this.reconstructFile(frontmatter, body);
+    checkStorage(backlogPath, filePath);
     fs.writeFileSync(filePath, content, 'utf-8');
 
     return { id: taskId, filePath };
@@ -2160,7 +2168,7 @@ export class BacklogWriter {
       fs.existsSync(dir)
         ? fs
             .readdirSync(dir)
-            .filter((name) => name.endsWith('.md'))
+            .filter((name) => name.endsWith('.md') && localPath(dir, name))
             .map((name) => path.join(dir, name))
         : []
     );
@@ -2226,6 +2234,7 @@ export class BacklogWriter {
     const ids: number[] = [];
     for (const file of files) {
       const filePath = path.join(dirPath, file);
+      if (!localPath(dirPath, filePath)) continue;
       let candidateId = '';
 
       try {
@@ -3155,7 +3164,7 @@ export class BacklogWriter {
       const fullPath = path.join(dirPath, entry.name);
       if (entry.isDirectory()) {
         results.push(...this.getMarkdownFilesRecursive(fullPath));
-      } else if (entry.name.endsWith('.md')) {
+      } else if (entry.name.endsWith('.md') && localPath(dirPath, fullPath)) {
         results.push(fullPath);
       }
     }
@@ -3214,6 +3223,7 @@ export class BacklogWriter {
 
     const body = `\n${options?.content || ''}\n`;
     const content = this.reconstructFile(frontmatter, body, 'document');
+    checkStorage(backlogPath, filePath);
     fs.writeFileSync(filePath, content, 'utf-8');
 
     return { id: docId.toUpperCase(), filePath };
@@ -3243,6 +3253,7 @@ export class BacklogWriter {
       throw new Error(`Document ${docId} not found`);
     }
 
+    checkStorage(parser.getBacklogPath(), doc.filePath);
     const rawContent = fs.readFileSync(doc.filePath, 'utf-8');
     const hasCRLF = detectCRLF(rawContent);
     const content = normalizeToLF(rawContent);
@@ -3358,6 +3369,7 @@ export class BacklogWriter {
     }
 
     const content = this.reconstructFile(frontmatter, body, 'decision');
+    checkStorage(backlogPath, filePath);
     fs.writeFileSync(filePath, content, 'utf-8');
 
     return { id: decisionId.toUpperCase(), filePath };
@@ -3501,6 +3513,7 @@ export class BacklogWriter {
       throw new Error(`Decision ${decisionId} not found`);
     }
 
+    checkStorage(parser.getBacklogPath(), dec.filePath);
     const rawContent = fs.readFileSync(dec.filePath, 'utf-8');
     const hasCRLF = detectCRLF(rawContent);
     const content = normalizeToLF(rawContent);

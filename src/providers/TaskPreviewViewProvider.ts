@@ -44,6 +44,14 @@ export class TaskPreviewViewProvider extends BaseViewProvider {
     super(extensionUri, parser, context);
   }
 
+  override setParser(parser: BacklogParser | undefined) {
+    if (parser === this.parser) return;
+    this.selectedTaskRef = null;
+    this.displayed = undefined;
+    super.setParser(parser);
+    this.postMessage({ type: 'taskPreviewCleared' });
+  }
+
   protected get viewType(): string {
     return 'backlog.taskPreview';
   }
@@ -63,7 +71,7 @@ export class TaskPreviewViewProvider extends BaseViewProvider {
     <link href="${componentStyleUri}" rel="stylesheet">
     <title>Task Preview</title>
 </head>
-<body class="task-preview-page">
+<body class="task-preview-page" data-backlog-session="${this.session}">
     <div id="app"></div>
     <script type="module" src="${scriptUri}"></script>
 </body>
@@ -90,6 +98,7 @@ export class TaskPreviewViewProvider extends BaseViewProvider {
     }
 
     const selected = this.selectedTaskRef;
+    const owner = this.parser;
     const [task, contextTasks] = await Promise.all([
       this.resolveTask(selected),
       this.getContextTasks(selected),
@@ -104,12 +113,12 @@ export class TaskPreviewViewProvider extends BaseViewProvider {
       this.resolveTaskFromCollection(contextTasks, this.selectedTaskRef) ?? task;
     const taskWithBlocks = this.enrichTaskWithBlocks(taskInContext, contextTasks);
     const subtaskSummaries = this.resolveSubtaskSummaries(taskWithBlocks, selected, contextTasks);
-    const statuses = await this.parser.getStatuses();
-    const priorities = await this.parser.getPriorityOptions();
+    const statuses = await owner.getStatuses();
+    const priorities = await owner.getPriorityOptions();
     const parseMarkdown = createMarkdownRenderer(
       this._view.webview,
       taskWithBlocks.filePath,
-      this.parser.getBacklogPath()
+      owner.getBacklogPath()
     );
     const descriptionHtml = taskWithBlocks.description
       ? await parseMarkdown(taskWithBlocks.description)
@@ -123,6 +132,7 @@ export class TaskPreviewViewProvider extends BaseViewProvider {
     const finalSummaryHtml = taskWithBlocks.finalSummary
       ? await parseMarkdown(taskWithBlocks.finalSummary)
       : '';
+    if (owner !== this.parser || this.selectedTaskRef !== selected) return;
     this.displayed = taskWithBlocks;
     this.postMessage({
       type: 'taskPreviewData',
@@ -146,6 +156,7 @@ export class TaskPreviewViewProvider extends BaseViewProvider {
   protected async handleMessage(message: WebviewMessage): Promise<void> {
     if (!this.parser) return;
 
+    const owner = this.parser;
     switch (message.type) {
       case 'refresh':
         await this.refresh();
@@ -173,6 +184,7 @@ export class TaskPreviewViewProvider extends BaseViewProvider {
         const sourceFilePath = this.selectedTaskRef
           ? (await this.resolveTask(this.selectedTaskRef))?.filePath
           : undefined;
+        if (owner !== this.parser) return;
         await openWorkspaceFile(message.relativePath, fragment, sourceFilePath);
         return;
       }
@@ -231,7 +243,7 @@ export class TaskPreviewViewProvider extends BaseViewProvider {
           source: message.source,
           branch: message.branch,
         });
-        if (!task) return;
+        if (!task || owner !== this.parser) return;
         if (this.blockReadOnlyMutation(task, 'update checklist items')) return;
 
         try {
@@ -240,7 +252,7 @@ export class TaskPreviewViewProvider extends BaseViewProvider {
             task.id,
             message.listType,
             message.itemId,
-            this.parser,
+            owner,
             shownChecklistItem(message)
           );
           this.onTaskUpdated?.();
