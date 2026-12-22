@@ -228,7 +228,7 @@ describe('project data format', () => {
     expect(parser.format.resolve()).toBe('2.x');
   });
 
-  it('blocks unsupported creates, moves and deletes before making a directory or writing data', async () => {
+  it('blocks unsupported creates and draft conversions before making a directory or writing data', async () => {
     const { backlog, parser } = project('new', 'backlog_data_version: 2');
     const before = snapshot();
     for (const attempt of [
@@ -236,11 +236,8 @@ describe('project data format', () => {
       () => writer.createMilestone(backlog, 'Next'),
       () => writer.createDocument(backlog, 'Doc'),
       () => writer.createDecision(backlog, 'Decision'),
-      () => writer.archiveTask('TASK-1', parser),
       () => writer.promoteDraft('DRAFT-1', parser),
       () => writer.demoteTask('TASK-1', parser),
-      () => writer.deleteTask('TASK-1', parser),
-      () => writer.restoreArchivedTask('TASK-1', parser),
     ])
       await expect(attempt()).rejects.toThrow(/2\.x/);
     expect(snapshot()).toEqual(before);

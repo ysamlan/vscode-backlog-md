@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { confirmDeletion } from './taskDeletion';
 import { conflictUri } from './ConflictFileProvider';
 import { createDependencyLookup, resolveDependencyBlockers } from '../core/dependencyReadiness';
 import {
@@ -21,7 +22,7 @@ import { StatusCallbackRunner } from '../core/StatusCallbackRunner';
 import { detectIntegration, integrationPrompt } from '../core/AgentIntegrationDetector';
 
 export type TasksViewMode =
-  'kanban' | 'list' | 'drafts' | 'archived' | 'dashboard' | 'docs' | 'decisions';
+  'kanban' | 'list' | 'drafts' | 'completed' | 'archived' | 'dashboard' | 'docs' | 'decisions';
 
 export interface TaskSelectionRef {
   taskId: string;
@@ -171,6 +172,8 @@ export class TasksController {
     }
 
     try {
+      if (this.viewMode === 'completed' && this.parser.format?.resolve() !== '2.x')
+        this.viewMode = 'archived';
       // Determine which tasks to load based on mode (the dashboard sends config itself)
       if (this.viewMode === 'dashboard') {
         await this.refreshDashboard();
@@ -202,8 +205,13 @@ export class TasksController {
       }
 
       const archivedLoader = this.parser.getArchivedTasks();
+      const completedLoader =
+        this.parser.format?.resolve() === '2.x'
+          ? this.parser.getCompletedTasks()
+          : Promise.resolve([] as Task[]);
       let taskLoader: Promise<Task[]>;
-      if (this.viewMode === 'archived') {
+      if (this.viewMode === 'completed') taskLoader = completedLoader;
+      else if (this.viewMode === 'archived') {
         taskLoader = archivedLoader;
       } else if (this.viewMode === 'drafts') {
         taskLoader = this.parser.getDrafts();
@@ -214,17 +222,25 @@ export class TasksController {
       }
 
       const parser = this.parser;
-      const [tasks, statuses, milestones, draftCountFromFolder, archivedTasks, conflicts] =
-        await Promise.all([
-          taskLoader,
-          this.parser.getStatuses(),
-          this.parser.getMilestones(),
-          this.viewMode !== 'drafts'
-            ? this.parser.getDrafts().then((d) => d.length)
-            : Promise.resolve(0),
-          archivedLoader,
-          parser.getTaskConflicts(),
-        ]);
+      const [
+        tasks,
+        statuses,
+        milestones,
+        draftCountFromFolder,
+        archivedTasks,
+        conflicts,
+        completed,
+      ] = await Promise.all([
+        taskLoader,
+        this.parser.getStatuses(),
+        this.parser.getMilestones(),
+        this.viewMode !== 'drafts'
+          ? this.parser.getDrafts().then((d) => d.length)
+          : Promise.resolve(0),
+        archivedLoader,
+        parser.getTaskConflicts(),
+        completedLoader,
+      ]);
       if (parser !== this.parser) return;
 
       this.displayed.clear();
@@ -232,7 +248,8 @@ export class TasksController {
       // Compute subtask relationships from parentTaskId fields
       computeSubtasks(tasks);
 
-      const dependencyLookup = createDependencyLookup(tasks, archivedTasks);
+      this.sendHistoryCounts(parser, archivedTasks, completed);
+      const dependencyLookup = createDependencyLookup(tasks, [...archivedTasks, ...completed]);
 
       // Build reverse dependency map and task-by-id lookup once — O(n)
       const taskById = new Map<string, Task>();
@@ -287,7 +304,11 @@ export class TasksController {
       this.host.postMessage({
         type: 'viewModeChanged',
         viewMode:
-          this.viewMode === 'drafts' || this.viewMode === 'archived' ? 'list' : this.viewMode,
+          this.viewMode === 'drafts' ||
+          this.viewMode === 'archived' ||
+          this.viewMode === 'completed'
+            ? 'list'
+            : this.viewMode,
       });
       this.host.postMessage({
         type: 'columnCollapseChanged',
@@ -625,7 +646,9 @@ export class TasksController {
 
       case 'archiveTask': {
         if (!this.parser || !message.taskId) break;
-        const task = await this.parser.getTask(message.taskId);
+        const parser = this.parser;
+        const task = this.displayed.get(message.taskId) ?? (await parser.getTask(message.taskId));
+        if (!task) break;
         if (task && isReadOnlyTask(task)) {
           vscode.window.showErrorMessage(
             `Cannot archive task: ${task.id} is read-only from ${getReadOnlyTaskContext(task)}.`
@@ -638,9 +661,9 @@ export class TasksController {
           'Archive'
         );
 
-        if (confirmation === 'Archive') {
+        if (confirmation === 'Archive' && this.parser === parser) {
           try {
-            await this.writer.archiveTask(message.taskId, this.parser);
+            await this.writer.archiveTask(message.taskId, parser, task);
             await this.refresh();
           } catch (error) {
             vscode.window.showErrorMessage(`Failed to archive: ${error}`);
@@ -669,7 +692,9 @@ export class TasksController {
 
       case 'restoreTask': {
         if (!this.parser || !message.taskId) break;
-        const task = await this.parser.getTask(message.taskId);
+        const parser = this.parser;
+        const task = this.displayed.get(message.taskId) ?? (await parser.getTask(message.taskId));
+        if (!task || parser !== this.parser) break;
         if (task && isReadOnlyTask(task)) {
           vscode.window.showErrorMessage(
             `Cannot restore task: ${task.id} is read-only from ${getReadOnlyTaskContext(task)}.`
@@ -677,7 +702,9 @@ export class TasksController {
           break;
         }
         try {
-          await this.writer.restoreArchivedTask(message.taskId, this.parser);
+          if (task.fileRevision)
+            await this.writer.restoreArchivedTask(message.taskId, parser, task);
+          else await this.writer.restoreArchivedTask(message.taskId, parser);
           await this.refresh();
         } catch (error) {
           vscode.window.showErrorMessage(`Failed to restore task: ${error}`);
@@ -687,26 +714,14 @@ export class TasksController {
 
       case 'deleteTask': {
         if (!this.parser || !message.taskId) break;
-        const taskToDelete = await this.parser.getTask(message.taskId);
-        if (taskToDelete && isReadOnlyTask(taskToDelete)) {
-          vscode.window.showErrorMessage(
-            `Cannot delete task: ${taskToDelete.id} is read-only from ${getReadOnlyTaskContext(taskToDelete)}.`
-          );
-          break;
-        }
-        const deleteConfirmation = await vscode.window.showWarningMessage(
-          `Permanently delete task "${taskToDelete?.title}"? This cannot be undone.`,
-          { modal: true },
-          'Delete'
-        );
-
-        if (deleteConfirmation === 'Delete') {
-          try {
-            await this.writer.deleteTask(message.taskId, this.parser);
+        const parser = this.parser;
+        const task = this.displayed.get(message.taskId) ?? (await parser.getTask(message.taskId));
+        if (!task || isReadOnlyTask(task) || parser !== this.parser) break;
+        try {
+          if (await confirmDeletion(task, parser, this.writer, () => this.parser === parser))
             await this.refresh();
-          } catch (error) {
-            vscode.window.showErrorMessage(`Failed to delete task: ${error}`);
-          }
+        } catch (error) {
+          vscode.window.showErrorMessage('Failed to delete task. ' + error);
         }
         break;
       }
@@ -865,7 +880,7 @@ export class TasksController {
     this.viewMode = mode;
 
     const isDrafts = mode === 'drafts';
-    const isArchived = mode === 'archived';
+    const isArchived = mode === 'archived' || mode === 'completed';
     const isDashboard = mode === 'dashboard';
     const isDocs = mode === 'docs';
     const isDecisions = mode === 'decisions';
@@ -903,7 +918,7 @@ export class TasksController {
     }
 
     // Refresh to load correct task set when switching to/from special modes
-    const specialModes = ['drafts', 'archived', 'dashboard', 'docs', 'decisions'];
+    const specialModes = ['drafts', 'completed', 'archived', 'dashboard', 'docs', 'decisions'];
     const needsRefresh = specialModes.includes(mode) || specialModes.includes(previousMode);
     if (needsRefresh) {
       this.refresh();
@@ -956,10 +971,29 @@ export class TasksController {
     }
   }
 
+  private sendHistoryCounts(parser: BacklogParser, archived: Task[], completed: Task[]) {
+    this.host.postMessage({
+      type: 'historyCountsUpdated',
+      counts:
+        parser.format?.resolve() === '2.x'
+          ? { completed: completed.length, archived: archived.length }
+          : undefined,
+    });
+  }
+
   /** Every tab needs the project name and the configured priorities. */
   private async postConfig(): Promise<void> {
     if (!this.parser) return;
-    const config = await this.parser.getConfig();
+    const parser = this.parser;
+    const config = await parser.getConfig();
+    if (['docs', 'decisions', 'dashboard'].includes(this.viewMode)) {
+      const history =
+        parser.format?.resolve() === '2.x'
+          ? await Promise.all([parser.getArchivedTasks(), parser.getCompletedTasks()])
+          : [[], []];
+      if (parser !== this.parser) return;
+      this.sendHistoryCounts(parser, history[0], history[1]);
+    }
     this.host.postMessage({
       type: 'configUpdated',
       config: {

@@ -32,6 +32,7 @@
     searchQuery: string;
     isDraftsView?: boolean;
     isArchivedView?: boolean;
+    isCompletedView?: boolean;
     onSelectTask: (taskId: string, taskMeta?: Pick<Task, 'filePath' | 'source' | 'branch'>) => void;
     onOpenTask: (taskId: string, taskMeta?: Pick<Task, 'filePath' | 'source' | 'branch'>) => void;
     onFilterChange: (filter: string) => void;
@@ -57,6 +58,7 @@
     searchQuery,
     isDraftsView = false,
     isArchivedView = false,
+    isCompletedView = false,
     onSelectTask,
     onOpenTask,
     onFilterChange,
@@ -136,15 +138,15 @@
       );
     }
 
-    if (currentMilestone) {
+    if (!isArchivedView && currentMilestone) {
       filtered = filtered.filter((t) => t.milestone === currentMilestone);
     }
 
-    if (currentLabel) {
+    if (!isArchivedView && currentLabel) {
       filtered = filtered.filter((t) => t.labels.includes(currentLabel));
     }
 
-    if (currentPriority) {
+    if (!isArchivedView && currentPriority) {
       filtered = filtered.filter((t) => (t.priority || '') === currentPriority);
     }
 
@@ -426,11 +428,11 @@
 
   {#if isArchivedView}
     <div class="filter-buttons">
-      <span class="drafts-label" data-testid="archived-label">
+      <span class="drafts-label" data-testid={isCompletedView ? 'completed-label' : 'archived-label'}>
         <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>
         </svg>
-        Archived
+        {isCompletedView ? 'Completed' : 'Archived'}
       </span>
     </div>
   {:else if isDraftsView}
@@ -498,7 +500,7 @@
     {#if displayTasks.length === 0}
       <div class="empty-state" data-testid="empty-state">
         {#if isArchivedView}
-          No archived tasks. Tasks you archive will appear here.
+          {isCompletedView ? 'No completed tasks. Archive a finished task to move it here.' : 'No archived tasks. Tasks you archive will appear here.'}
         {:else}
           No tasks found
         {/if}

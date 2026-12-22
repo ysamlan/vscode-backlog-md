@@ -1198,6 +1198,35 @@ test.describe('Tasks View', () => {
       await setupTasksView(page);
     });
 
+    test('separates Completed and Archived with counts only in modern projects', async ({
+      page,
+    }) => {
+      const menu = page.getByTestId('overflow-menu-btn');
+      await menu.click();
+      await expect(page.getByTestId('tab-completed')).toHaveCount(0);
+      await postMessageToWebview(page, { type: 'setLabelFilter', label: 'hidden-in-history' });
+      await postMessageToWebview(page, {
+        type: 'historyCountsUpdated',
+        counts: { completed: 1, archived: 3 },
+      });
+      await expect(page.getByTestId('tab-completed')).toContainText('(1)');
+      await expect(page.getByTestId('tab-archived')).toContainText('(3)');
+      await page.getByTestId('tab-completed').click();
+      await expect
+        .poll(() => getLastPostedMessage(page))
+        .toEqual({ type: 'setViewMode', mode: 'completed' });
+      await postMessageToWebview(page, { type: 'viewModeChanged', viewMode: 'list' });
+      await postMessageToWebview(page, {
+        type: 'tasksUpdated',
+        tasks: [{ ...sampleTasks[0], source: 'completed', folder: 'completed' }],
+      });
+      await expect(page.getByTestId('completed-label')).toContainText('Completed');
+      await expect(page.getByTestId('task-row-TASK-1')).toBeVisible();
+      await expect(page.getByTestId('task-row-TASK-1')).not.toHaveAttribute('draggable', 'true');
+      await menu.click();
+      await page.getByTestId('tab-archived').click();
+      await expect(page.getByTestId('archived-label')).toBeVisible();
+    });
     test('only 3 primary tabs visible plus overflow trigger', async ({ page }) => {
       await expect(page.locator('[data-testid="tab-kanban"]')).toBeVisible();
       await expect(page.locator('[data-testid="tab-list"]')).toBeVisible();

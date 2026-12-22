@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import { createHash } from 'node:crypto';
 import * as path from 'path';
 import * as yaml from 'js-yaml';
 import {
@@ -197,7 +198,7 @@ export class BacklogParser {
   private cachedConfig: BacklogConfig | undefined;
   private cachedConfigMtime: number | undefined;
   private cachedConfigFilePath: string | undefined;
-  private taskCache = new Map<string, { mtimeMs: number; task: Task }>();
+  private taskCache = new Map<string, { mtimeMs: number; ctimeMs: number; task: Task }>();
   private pendingIndex?: Promise<TaskIndex>;
   private indexRevision = 0;
   /**
@@ -350,6 +351,7 @@ export class BacklogParser {
     const files = fs.readdirSync(folderPath).filter((f) => f.endsWith('.md'));
     console.log(`[Backlog.md Parser] Found ${files.length} .md files:`, files.slice(0, 5));
     const tasks: Task[] = [];
+    const modern = this.format.resolve() === '2.x';
     const currentPaths = new Set<string>();
     const milestones = this.getMilestonesFromFiles();
 
@@ -361,19 +363,32 @@ export class BacklogParser {
         const cached = this.taskCache.get(filePath);
         let task: Task | undefined;
 
-        if (cached && cached.mtimeMs === stat.mtimeMs) {
+        if (
+          cached &&
+          cached.mtimeMs === stat.mtimeMs &&
+          cached.ctimeMs === stat.ctimeMs &&
+          !!cached.task.fileRevision === modern
+        ) {
           task = cached.task;
         } else {
-          task = await this.parseTaskFile(filePath);
+          if (modern) {
+            const raw = fs.readFileSync(filePath, 'utf8');
+            task = this.parseTaskContent(raw, filePath);
+            if (task) task.fileRevision = createHash('sha256').update(raw).digest('hex');
+          } else task = await this.parseTaskFile(filePath);
           if (task) {
-            this.taskCache.set(filePath, { mtimeMs: stat.mtimeMs, task });
+            this.taskCache.set(filePath, { mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs, task });
           }
         }
 
         if (task) {
           task.milestone = this.resolveMilestoneValue(task.milestone, milestones);
           task.folder = (
-            ARCHIVED_TASK_FOLDERS.includes(folderName) ? 'archive' : folderName
+            modern && folderName === 'completed'
+              ? 'completed'
+              : ARCHIVED_TASK_FOLDERS.includes(folderName)
+                ? 'archive'
+                : folderName
           ) as TaskFolder;
           tasks.push(task);
         }
@@ -418,9 +433,20 @@ export class BacklogParser {
    */
   async getArchivedTasks(): Promise<Task[]> {
     const groups = await Promise.all(
-      ARCHIVED_TASK_FOLDERS.map((folder) => this.getTasksFromFolder(folder))
+      ARCHIVED_TASK_FOLDERS.filter(
+        (folder) => folder !== 'completed' || this.format.resolve() !== '2.x'
+      ).map((folder) => this.getTasksFromFolder(folder))
     );
     return groups.flat();
+  }
+
+  async getHistoryTasks(): Promise<Task[]> {
+    if (this.format.resolve() !== '2.x') return this.getArchivedTasks();
+    const [archived, completed] = await Promise.all([
+      this.getArchivedTasks(),
+      this.getCompletedTasks(),
+    ]);
+    return [...archived, ...completed];
   }
 
   /**

@@ -117,7 +117,7 @@ export type TaskSource = 'local' | 'remote' | 'completed' | 'local-branch';
  */
 /** 'archive' covers archive/tasks/, archive/drafts/ and the legacy completed/ folder */
 export const TASK_FOLDERS = ['tasks', 'completed', 'archive/tasks'];
-export type TaskFolder = 'tasks' | 'drafts' | 'archive';
+export type TaskFolder = 'tasks' | 'drafts' | 'archive' | 'completed';
 
 /**
  * Represents a Backlog.md task
@@ -163,6 +163,8 @@ export interface Task {
   dueDate?: string;
   parentTaskId?: string;
   folder?: TaskFolder;
+  /** The exact local bytes seen when choosing a 2.x record for a move or deletion. */
+  fileRevision?: string;
   filePath: string;
   createdAt?: string;
   updatedAt?: string;
@@ -245,7 +247,7 @@ export function taskIdsEqual(left: string, right: string): boolean {
  * Archived tasks are read-only until restored (upstream Backlog.md v1.54+).
  */
 export function isArchivedTask(task?: Pick<Task, 'folder'>): boolean {
-  return task?.folder === 'archive';
+  return task?.folder === 'archive' || task?.folder === 'completed';
 }
 
 export function isReadOnlyTask(task?: Pick<Task, 'source' | 'branch'>): boolean {
@@ -452,7 +454,15 @@ export type WebviewMessage =
   | { type: 'deleteTask'; taskId: string }
   | {
       type: 'setViewMode';
-      mode: 'kanban' | 'list' | 'drafts' | 'archived' | 'dashboard' | 'docs' | 'decisions';
+      mode:
+        | 'kanban'
+        | 'list'
+        | 'drafts'
+        | 'completed'
+        | 'archived'
+        | 'dashboard'
+        | 'docs'
+        | 'decisions';
     }
   | { type: 'focusTaskPreview' }
   | { type: 'requestCreateTask' }
@@ -496,8 +506,17 @@ export type ExtensionMessage =
   | { type: 'completedTasksUpdated'; tasks: Task[] }
   | {
       type: 'activeTabChanged';
-      tab: 'kanban' | 'list' | 'drafts' | 'archived' | 'dashboard' | 'docs' | 'decisions';
+      tab:
+        | 'kanban'
+        | 'list'
+        | 'drafts'
+        | 'completed'
+        | 'archived'
+        | 'dashboard'
+        | 'docs'
+        | 'decisions';
     }
+  | { type: 'historyCountsUpdated'; counts?: { completed: number; archived: number } }
   | { type: 'draftCountUpdated'; count: number }
   | { type: 'settingsUpdated'; settings: TasksViewSettings }
   | {

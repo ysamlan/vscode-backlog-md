@@ -2,7 +2,7 @@
  * Tab modes for the unified Tasks view
  */
 export type TabMode =
-  'kanban' | 'list' | 'drafts' | 'archived' | 'dashboard' | 'docs' | 'decisions';
+  'kanban' | 'list' | 'drafts' | 'completed' | 'archived' | 'dashboard' | 'docs' | 'decisions';
 
 /**
  * Re-export core types for use in webview components

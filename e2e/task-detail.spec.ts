@@ -1652,6 +1652,18 @@ test.describe('Task Detail', () => {
       await expect(page.getByText('Archived — read-only')).toBeVisible();
     });
 
+    test('identifies completed records as read-only and allows restoring', async ({ page }) => {
+      await postMessageToWebview(page, {
+        type: 'taskData',
+        data: { ...sampleTaskData, task: { ...sampleTask, folder: 'completed' }, isArchived: true },
+      });
+      await expect(page.locator('.archived-banner')).toContainText('Completed');
+      await expect(page.getByTestId('status-select')).toBeDisabled();
+      await page.getByTestId('restore-btn').click();
+      await expect
+        .poll(() => getLastPostedMessage(page))
+        .toEqual({ type: 'restoreTask', taskId: sampleTask.id });
+    });
     test('restore sends restoreTask', async ({ page }) => {
       await page.locator('[data-testid="restore-btn"]').click();
       const message = await getLastPostedMessage(page);

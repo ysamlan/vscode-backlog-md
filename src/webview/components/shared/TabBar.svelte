@@ -15,6 +15,7 @@
 
   const overflowTabs: Tab[] = [
     { mode: 'drafts', label: 'Drafts' },
+    { mode: 'completed', label: 'Completed' },
     { mode: 'archived', label: 'Archived' },
     { mode: 'docs', label: 'Docs' },
     { mode: 'decisions', label: 'Decisions' },
@@ -25,12 +26,14 @@
   let {
     activeTab,
     draftCount = 0,
+    historyCounts,
     onTabChange,
     onCreateTask,
     onRefresh,
   }: {
     activeTab: TabMode;
     draftCount?: number;
+    historyCounts?: { completed: number; archived: number };
     onTabChange: (tab: TabMode) => void;
     onCreateTask: () => void;
     onRefresh: () => void;
@@ -167,7 +170,7 @@
         bind:this={overflowMenuEl}
         onkeydown={handleOverflowKeydown}
       >
-        {#each overflowTabs as tab (tab.mode)}
+        {#each overflowTabs.filter(t => t.mode !== 'completed' || historyCounts) as tab (tab.mode)}
           <button
             class="overflow-item"
             class:active={activeTab === tab.mode}
@@ -185,11 +188,16 @@
                   <span class="overflow-item-count">({draftCount})</span>
                 {/if}
               </span>
+            {:else if tab.mode === 'completed' && historyCounts}
+              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>
+              </svg>
+              <span class="overflow-item-label">Completed <span class="overflow-item-count">({historyCounts.completed})</span></span>
             {:else if tab.mode === 'archived'}
               <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>
               </svg>
-              <span class="overflow-item-label">Archived</span>
+              <span class="overflow-item-label">Archived{#if historyCounts} <span class="overflow-item-count">({historyCounts.archived})</span>{/if}</span>
             {:else if tab.mode === 'docs'}
               <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>
