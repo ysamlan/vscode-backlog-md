@@ -27,15 +27,29 @@ VS Code extension providing a beautiful UI for browsing and managing Backlog.md 
 **Test-Driven Development (TDD)**: Write tests BEFORE or alongside implementation, not after.
 
 ```
-1. Mark task as In Progress
+1. Create a task branch and mark the task as In Progress
 2. Write failing tests for the new functionality
 3. Implement the feature to make tests pass
 4. Run ALL tests (`bun run test`) to verify nothing broke
 5. Run lint and typecheck
-6. Mark task as Done
-7. Commit with message referencing the task ID
-8. Move to next task
+6. Run an independent review agent and address findings
+7. Rerun affected checks, then mark the task as Done
+8. Commit with a message referencing the task ID
+9. Push the branch and open or update the task's pull request
 ```
+
+**Review every task** with a separate review agent before opening its PR. Include the
+full diff against the intended base, including uncommitted and new files. Check
+findings against the acceptance criteria, fix verified issues and get material
+changes reviewed again. Report the review outcome and actual test results in the PR.
+
+For an agreed sequence, continue to the next task after opening each PR. If a
+prerequisite is still under review, branch from it and target that branch in the
+dependent PR. Link the prerequisite. GitHub CI runs only against `main`, so run
+`bun run ci` locally for each PR. After the prerequisite merges, check the diff
+and base, retarget to `main` when ready and verify a fresh GitHub CI run on the
+current head. Synchronize the branch if retargeting alone did not trigger CI.
+Pause for decisions or blocking findings. Leave merging to the maintainer unless asked.
 
 **When TDD doesn't apply**:
 

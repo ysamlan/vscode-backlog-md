@@ -4,12 +4,14 @@ title: Archive and edit documents and decisions
 status: To Do
 assignee: []
 created_date: '2026-12-13T15:56:00Z'
-updated_date: '2026-12-22T14:09:57Z'
+updated_date: '2026-12-22T14:25:47Z'
 field_updated_at:
-  content: '2026-12-22T14:09:57.705Z'
+  content: '2026-12-22T14:25:47.974Z'
 labels: []
 dependencies:
   - TASK-167.5
+  - TASK-184.7
+  - TASK-184.8
 references:
   - https://github.com/MrLesk/Backlog.md/releases/tag/v1.56.0
   - TASK-167.3
