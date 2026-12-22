@@ -285,6 +285,12 @@ export type DocumentType = 'readme' | 'guide' | 'specification' | 'other';
  */
 export type DecisionStatus = 'proposed' | 'accepted' | 'rejected' | 'superseded';
 
+/** Draft IDs and filenames can be reused after promotion. For these and
+ * undated records require the exact file the composer opened on. */
+export function questionOwner(task: Task) {
+  return task.folder === 'drafts' || !task.createdAt ? task.fileRevision : task.createdAt;
+}
+
 export interface TaskQuestionMessage {
   author?: string;
   createdDate: string;

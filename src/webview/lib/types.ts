@@ -65,6 +65,15 @@ export interface MilestoneStats {
  * Task detail view data sent from extension
  */
 export interface TaskDetailData {
+  questions?: {
+    writable: boolean;
+    rows: Array<{
+      question: import('../../core/types').TaskQuestion;
+      html: string;
+      answerHtml?: string;
+      decision?: { title: string; status: string; archived?: boolean };
+    }>;
+  };
   task: import('../../core/types').Task;
   statuses: string[];
   /** Configured priorities, highest first */

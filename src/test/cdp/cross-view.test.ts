@@ -31,6 +31,8 @@ import {
   setSelectValueInWebview,
   dragAndDropInWebview,
   typeInWebviewContentEditable,
+  typeInWebviewInput,
+  getInputValueInWebview,
   isFocusInsideWebviewElement,
   getContentEditableTextInWebview,
   elementExistsInWebview,
@@ -476,6 +478,65 @@ describe('Cross-view CDP tests', () => {
       expect(cleared).not.toContain('@alice');
     } finally {
       fs.writeFileSync(config, previous);
+      await executeCommand(cdp, 'backlog.refresh');
+    }
+  }, 60000);
+
+  it('posts questions and answers, retains drafts across tasks and handles concurrent answers', async () => {
+    const { cdp } = instance;
+    const config = path.join(workspacePath, 'backlog/config.yml');
+    const previous = fs.readFileSync(config, 'utf8');
+    const file = taskFilePath(workspacePath, 'task-1 - Test-task-for-e2e.md');
+    const original = fs.readFileSync(file, 'utf8');
+    const click = async (role: 'tasks' | 'preview' | 'detail', id: string) => {
+      const selector = '[data-testid="' + id + '"]';
+      await waitForElement(cdp, role, selector);
+      expect(await clickInWebview(cdp, role, selector)).toBe(true);
+    };
+    const input = async (index: number, text: string) => {
+      const selector = '[data-testid="question-text-' + index + '"]';
+      await waitForElement(cdp, 'detail', selector);
+      expect(await typeInWebviewInput(cdp, 'detail', selector, text, { delayMs: 5 })).toBe(true);
+    };
+    try {
+      fs.writeFileSync(
+        config,
+        previous + '\nbacklog_data_version: v2.0.2\nfilesystem_only: true\n'
+      );
+      await executeCommand(cdp, 'backlog.refresh');
+      await executeCommand(cdp, 'backlog.openKanban');
+      await click('tasks', 'task-TASK-1');
+      await click('preview', 'open-full-detail-btn');
+      await click('detail', 'ask-question');
+      await input(0, 'What format?');
+      await click('detail', 'question-submit-0');
+      await waitForFileContent(file, '> What format?');
+      await click('detail', 'answer-question-1');
+      await input(1, 'Markdown.');
+      await click('detail', 'question-submit-1');
+      await waitForFileContent(file, '> Markdown.');
+      await waitForWebviewContent(cdp, 'detail', 'Markdown.');
+      await click('detail', 'ask-question');
+      await input(0, 'Where?');
+      await click('detail', 'question-submit-0');
+      await waitForFileContent(file, '> Where?');
+      await click('detail', 'answer-question-2');
+      await input(2, 'My reply');
+      await click('tasks', 'task-TASK-3');
+      await waitForWebviewContent(cdp, 'detail', 'TASK-3');
+      await click('tasks', 'task-TASK-1');
+      const reply = () => getInputValueInWebview(cdp, 'detail', '[data-testid="question-text-2"]');
+      await expect.poll(reply).toBe('My reply');
+      const concurrent = fs
+        .readFileSync(file, 'utf8')
+        .replace('> Where?', '> Where?\n\nAnswered 2026-12-22T12:00:00Z\n\n> Another reply');
+      fs.writeFileSync(file, concurrent);
+      await waitForWebviewContent(cdp, 'detail', 'Another reply');
+      expect(await reply()).toBe('My reply');
+      expect(fs.readFileSync(file, 'utf8')).toBe(concurrent);
+    } finally {
+      fs.writeFileSync(config, previous);
+      fs.writeFileSync(file, original);
       await executeCommand(cdp, 'backlog.refresh');
     }
   }, 60000);

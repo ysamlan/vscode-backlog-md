@@ -1,3 +1,5 @@
+import { answerDecision } from '../../core/modernDecisions';
+import { execFileSync } from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -182,5 +184,124 @@ describe('task questions', () => {
       /question/i
     );
     expect(readFileSync(file, 'utf8')).toBe(input);
+  });
+});
+
+describe('2.x question editing', () => {
+  async function open(source = fixture) {
+    writeFileSync(
+      join(root, 'backlog/config.yml'),
+      'project_name: test\nbacklog_data_version: v2.0.2\nfilesystem_only: true\n'
+    );
+    writeFileSync(file, source);
+    return (await parser.getTask('TASK-1'))!;
+  }
+  it('asks and answers under the task lock with stable numbers and CLI-compatible messages', async () => {
+    const task = await open(fixture.replace('### Q2', '### Q8').replaceAll('\n', '\r\n'));
+    await writer.postQuestion(parser, task, {
+      body: '  **Why?**\n\nNext line ',
+      author: '  Alex   Smith ',
+    });
+    await writer.postQuestion(parser, task, {
+      body: 'Here.\r\n\r\n## Details',
+      replyTo: task.questions![1],
+    });
+    const saved = (await parser.getTask('TASK-1'))!;
+    expect(saved.questions).toMatchObject([
+      task.questions![0],
+      { index: 8, answer: { body: 'Here.\n\n## Details' } },
+      { index: 9, author: 'Alex Smith', body: '**Why?**\n\nNext line' },
+    ]);
+    expect(saved.fieldUpdatedAt?.content).not.toBe(task.fieldUpdatedAt?.content);
+    expect(saved.workflowHistory).toEqual(task.workflowHistory);
+    expect(readFileSync(file, 'utf8')).not.toMatch(/(?<!\r)\n/);
+    const result = execFileSync(
+      process.execPath,
+      [join(process.cwd(), 'node_modules/backlog.md/cli.js'), 'task', 'view', 'TASK-1', '--plain'],
+      {
+        cwd: root,
+        env: { PATH: process.env.PATH, HOME: root, SystemRoot: process.env.SystemRoot },
+        encoding: 'utf8',
+      }
+    );
+    expect(result).toContain('Next line');
+    expect(result).toContain('Here.');
+  });
+  it('preserves a changed question or another contributor’s answer instead of replacing it', async () => {
+    const task = await open();
+    const answer = { body: 'My reply', replyTo: task.questions![1] };
+    await writer.postQuestion(parser, task, answer);
+    const changed = readFileSync(file, 'utf8');
+    await expect(writer.postQuestion(parser, task, answer)).rejects.toThrow(/answer/i);
+    expect(readFileSync(file, 'utf8')).toBe(changed);
+    const edited = fixture.replace('Where?', 'When?');
+    writeFileSync(file, edited);
+    await expect(writer.postQuestion(parser, task, answer)).rejects.toThrow(/changed/i);
+    expect(readFileSync(file, 'utf8')).toBe(edited);
+  });
+  it('guards legacy, read-only, stale, empty and malformed requests', async () => {
+    writeFileSync(file, header);
+    const old = (await parser.getTask('TASK-1'))!;
+    await expect(writer.postQuestion(parser, old, { body: 'Oops' })).rejects.toThrow();
+    expect(readFileSync(file, 'utf8')).toBe(header);
+    const task = await open();
+    await expect(writer.postQuestion(parser, task, { body: ' \n ' })).rejects.toThrow(/empty/i);
+    await expect(
+      writer.postQuestion(parser, { ...task, filePath: file + '2' }, { body: 'Oops' })
+    ).rejects.toThrow();
+    await expect(
+      writer.postQuestion(parser, { ...task, source: 'remote' }, { body: 'Oops' })
+    ).rejects.toThrow();
+    expect(readFileSync(file, 'utf8')).toBe(fixture);
+    const broken = fixture.replace(end, '');
+    await open(broken);
+    await expect(writer.postQuestion(parser, task, { body: 'Oops' })).rejects.toThrow();
+    expect(readFileSync(file, 'utf8')).toBe(broken);
+  });
+  it('refuses a replacement at the same path and ID', async () => {
+    const task = await open();
+    const newer = fixture.replace(
+      "created_date: '2026-12-22T14:49:47Z'",
+      "created_date: '2026-12-23T12:00:00Z'"
+    );
+    writeFileSync(file, newer);
+    await expect(writer.postQuestion(parser, task, { body: 'For the old task' })).rejects.toThrow(
+      /changed/i
+    );
+    expect(readFileSync(file, 'utf8')).toBe(newer);
+  });
+
+  it('checks the complete source, promotion and answer on decision links', async () => {
+    const task = await open();
+    const question = { ...task.questions![0], decisionId: 'decision-7', promotionId: 'a' };
+    const decision = {
+      id: 'decision-07',
+      title: 'Format',
+      status: 'accepted',
+      filePath: 'decision.md',
+      sourceQuestion: 'TASK-001#q1',
+      promotionId: 'a',
+      archived: true,
+    };
+    expect(answerDecision([decision], task.id, question)).toMatchObject({
+      title: 'Format',
+      archived: true,
+    });
+    for (const change of [
+      { sourceQuestion: 'TASK-1#Q1' },
+      { sourceProject: 'other' },
+      { promotionId: 'b' },
+    ]) {
+      expect(answerDecision([{ ...decision, ...change }], task.id, question)).toBeUndefined();
+    }
+    expect(answerDecision([decision, decision], task.id, question)).toBeUndefined();
+  });
+
+  it('keeps the first question outside an unfinished code fence', async () => {
+    const task = await open(header + '\n## Description\n\nBefore\n\n~~~md\nUnfinished\n');
+    await writer.postQuestion(parser, task, { body: 'What about this?' });
+    const updated = await parser.getTask(task.id);
+    expect(updated?.questions?.[0].index).toBe(1);
+    expect(updated?.description).toEqual(task.description);
   });
 });
