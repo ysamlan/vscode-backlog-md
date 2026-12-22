@@ -183,6 +183,7 @@
     }
   },
   "scripts": {
+    "backlog": "./node_modules/.bin/backlog",
     "compile": "bun scripts/build.ts",
     "compile:webview": "vite build --config vite.webview.config.mts",
     "watch": "bun scripts/build.ts --watch",
@@ -232,6 +233,7 @@
     "@types/mocha": "^10.0.10",
     "@types/node": "^25.9.12",
     "@types/vscode": "1.110.0",
+    "backlog.md": "2.0.5",
     "chai": "^6.3.0",
     "depcheck": "^1.4.7",
     "esbuild": "^0.28",

@@ -4,10 +4,15 @@ title: Link task IDs in rendered task markdown
 status: To Do
 assignee: []
 created_date: '2026-12-13T15:56:00Z'
+updated_date: '2026-12-22T14:09:57Z'
+field_updated_at:
+  content: '2026-12-22T14:09:57.128Z'
 labels: []
 dependencies: []
 references:
   - https://github.com/MrLesk/Backlog.md/releases/tag/v1.50.0
+  - >-
+    https://github.com/MrLesk/Backlog.md/blob/v2.0.5/src/web/utils/task-id-links.ts
 parent_task_id: TASK-167
 priority: medium
 type: feature
@@ -28,4 +33,5 @@ Research upstream first (AGENTS.md behavior alignment policy): `git show v1.57.4
 - [ ] #3 Clicking a link opens that task in the task detail view, including archived tasks
 - [ ] #4 Linking goes through the existing markdown sanitization and does not weaken the webview CSP
 - [ ] #5 Unit tests cover the linking rules; a Playwright test covers clicking a link; bun run test, lint, typecheck and test:playwright pass
+- [ ] #6 Cover 2.0.5 double-bracket mentions such as [[TASK-1]], duplicate canonical IDs, scoped targets and completed history. Leave unresolved names readable and coordinate with TASK-184.15.
 <!-- AC:END -->

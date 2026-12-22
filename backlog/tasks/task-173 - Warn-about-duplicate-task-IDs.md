@@ -4,12 +4,18 @@ title: Warn about duplicate task IDs
 status: To Do
 assignee: []
 created_date: '2026-12-13T15:56:00Z'
+updated_date: '2026-12-22T14:09:57Z'
+field_updated_at:
+  content: '2026-12-22T14:09:57.825Z'
 labels: []
 dependencies: []
 references:
   - https://github.com/MrLesk/Backlog.md/releases/tag/v1.48.0
   - TASK-167.3
-priority: low
+  - >-
+    https://github.com/MrLesk/Backlog.md/blob/v2.0.5/src/core/task-identity-index.ts
+  - https://github.com/MrLesk/Backlog.md/blob/v2.0.5/src/utils/readiness.ts
+priority: high
 type: feature
 ---
 
@@ -27,4 +33,5 @@ Research upstream first (AGENTS.md behavior alignment policy): at the `v1.57.4` 
 - [ ] #2 The Tasks view shows a warning listing each duplicate ID and its files, which can be opened
 - [ ] #3 The warning points to upstream's doctor command for resolving duplicates
 - [ ] #4 Unit tests cover detection; a Playwright test covers the warning; bun run test, lint, typecheck and test:playwright pass
+- [ ] #5 For 2.x retain identity conflicts before BacklogParser deduplicates. Block ambiguous mutations, link navigation and Ready results. Test active versus historical claims, aliases, independent worktree additions and legitimate repeated IDs across projects.
 <!-- AC:END -->

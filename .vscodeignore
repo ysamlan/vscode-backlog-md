@@ -27,7 +27,7 @@ backlog/**
 # Documentation / AI agent configs (not needed in extension)
 docs/**
 CLAUDE.md
-AGENTS.MD
+AGENTS.md
 CONTRIBUTING.md
 .claude/**
 .codex/**

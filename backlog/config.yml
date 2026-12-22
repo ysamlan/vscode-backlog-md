@@ -13,3 +13,6 @@ bypass_git_hooks: false
 check_active_branches: true
 active_branch_days: 30
 task_prefix: "task"
+backlog_data_version: "v2.0.2"
+browser_hostname: "127.0.0.1"
+filesystem_only: false

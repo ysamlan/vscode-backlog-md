@@ -136,5 +136,3 @@ COPY --from=oven/bun:latest /usr/local/bin/bunx /usr/local/bin/bunx
 RUN bun i -g @openai/codex
 RUN bun i -g agent-browser
 RUN agent-browser install --with-deps
-RUN bun i -g backlog.md 
-# you'll need to run `claude mcp add backlog --scope user -- backlog mcp start` the first time you use it
