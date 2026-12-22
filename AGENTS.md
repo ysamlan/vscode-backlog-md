@@ -161,7 +161,7 @@ The test library lives in `src/test/cdp/lib/` and uses Chrome DevTools Protocol 
 3. Open a folder containing a `backlog/` directory with task files
 4. Click the **Backlog** icon in the activity bar to see views
 
-The extension activates when it detects `backlog/tasks/*.md` files.
+Workspace activation covers task files or config in `backlog/` or `.backlog/`, plus a root `backlog.config.yml` for custom locations.
 
 ### Architecture
 
@@ -179,15 +179,17 @@ The extension activates when it detects `backlog/tasks/*.md` files.
 
 ### Language Providers (Editor Intelligence)
 
-The `src/language/` directory contains VS Code language providers that enhance raw Markdown editing for backlog task files. These are scoped via `BACKLOG_DOCUMENT_SELECTOR` to only match files inside `backlog/{tasks,drafts,completed,archive}/` — they do not interfere with other Markdown files or extensions.
+The `src/language/` providers support Markdown files under the active backlog’s
+`tasks/`, `drafts/`, `completed/` and `archive/` directories. Switching projects
+registers them again for the selected backlog.
 
-- `documentSelector.ts` — Shared `DocumentSelector` constant used by all providers
+- `documentSelector.ts` — `createBacklogDocumentSelector` scopes providers to the active path
 - `frontmatterContext.ts` — Determines if a cursor position is inside YAML frontmatter and which field
 - `BacklogCompletionProvider.ts` — Autocomplete for frontmatter fields and task ID references
 - `BacklogDocumentLinkProvider.ts` — Clickable links for task ID references
 - `BacklogHoverProvider.ts` — Hover tooltips showing task details
 
-All providers use `BacklogParser` as their data source (already mtime-cached). Registered in `extension.ts` inside the `if (parser)` block.
+All providers use `BacklogParser` as their data source (already mtime-cached). Registered by `registerLanguageProviders` in `extension.ts`.
 
 ### UI Guidelines
 
@@ -211,9 +213,11 @@ All providers use `BacklogParser` as their data source (already mtime-cached). R
 
 ### Upstream Backlog.md Reference
 
-The repository's own `backlog/` uses Backlog.md 2.x. The reference below describes the extension's
-v1.57.4 compatibility baseline. Keep the 1.x fixtures intact. Use copies when running the 2.x CLI
-against old data because even a list command can migrate files.
+The extension supports **v1.57.4 and v2.0.5** through native file access. This repository’s
+`backlog/` uses the pinned **2.0.5** CLI. Keep the 1.x fixtures intact. Only run the 2.x
+CLI against disposable copies of old data because even `task list` can migrate files.
+See the [compatibility guide](docs/backlog-2-compatibility.md) for the verification steps
+and the [upgrade instructions](README.md#upgrading-a-1x-project-by-choice) for users.
 
 Upstream source: **https://github.com/MrLesk/Backlog.md**.
 
@@ -221,7 +225,33 @@ Upstream source: **https://github.com/MrLesk/Backlog.md**.
 
 > **Behavior alignment policy**: When there is a functionality/behavior question ("how should this work?"), first research how upstream Backlog.md implements it in TUI/web UI and come prepared with that context before proposing changes or asking the user to choose. You may still ask the user for preference or approval, but default behavior should match upstream unless there is a clear, documented reason to diverge.
 
-#### Task YAML Frontmatter (all fields)
+#### Backlog.md 2.x differences
+
+- Resolve the format with `ProjectFormat` for each project. The 2.0.5 CLI writes
+  `backlog_data_version: v2.0.2`. Keep CLI, instruction and data versions independent.
+  Opening or switching backlogs must never invoke the CLI or rewrite project files.
+- A 2.x `projects` entry identifies a folder. Keep IDs, pending saves, watchers and links
+  scoped to the chosen project. Respect workspace trust and `filesystem_only`.
+- Use the 2.x write paths with locks, revision checks and fresh ID allocation.
+  Preserve `decisions`, Q&A and unknown metadata. Update `field_updated_at` for
+  status, assignee, labels and content as applicable. Record workflow events locally.
+  Never copy combined branch history or foreign content into a local save.
+- Archive final-status tasks to `completed/` and other tasks to `archive/tasks/`.
+  Preserve links on archive. Retarget exact references and dependencies on promotion
+  and demotion. Confirm incomplete acceptance criteria, assignment takeovers and
+  deletion of completed history.
+- Derive hierarchy from `parent_task_id`. Keep 2.x document labels, path-only
+  documents and configurable decision statuses intact. Reading a document or an
+  answer must never create a record.
+- Before changing compatibility behavior, compare the two release tags and test
+  both formats, including refused writes and mixed workspaces.
+
+#### Backlog.md 1.x reference
+
+The detailed field, body, folder and operation rules below describe **v1.57.4**.
+For 2.x use the differences above and the tagged v2.0.5 source.
+
+#### Task YAML Frontmatter (1.x)
 
 As written by upstream Backlog.md v1.57.4 (`src/markdown/serializer.ts`):
 
