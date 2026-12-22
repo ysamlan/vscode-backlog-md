@@ -249,6 +249,45 @@ describe('Cross-view CDP tests', () => {
     }
   }, 45_000);
 
+  it('opens same-named 2.x Docs by path without adopting either file', async () => {
+    const cdp = instance.cdp;
+    const dir = path.join(workspacePath, 'backlog');
+    const config = path.join(dir, 'config.yml');
+    const previous = fs.readFileSync(config, 'utf8');
+    const created: string[] = [];
+    const files = ['web', 'api'].map((name) => ({
+      relative: name + '/README.md',
+      body: '# Getting started\n\nNotes for ' + name + '\n',
+    }));
+    const click = async (id: string) => {
+      const selector = '[data-testid="' + id + '"]';
+      await waitForElement(cdp, 'tasks', selector);
+      expect(await clickInWebview(cdp, 'tasks', selector)).toBe(true);
+    };
+    try {
+      for (const { relative, body } of files) {
+        const file = path.join(dir, 'docs', relative);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, body, { flag: 'wx' });
+        created.push(file);
+      }
+      fs.writeFileSync(config, previous + '\nbacklog_data_version: v2.0.2\n');
+      await executeCommand(cdp, 'backlog.openKanban');
+      await click('overflow-menu-btn');
+      await click('tab-docs');
+      for (const { relative, body } of files) {
+        await click('doc-item-' + relative);
+        const text = await waitForWebviewContent(cdp, 'content', relative);
+        expect(text).toContain(body.split('\n')[2]);
+        expect(fs.readFileSync(path.join(dir, 'docs', relative), 'utf8')).toBe(body);
+      }
+    } finally {
+      for (const file of created) fs.rmSync(file, { force: true });
+      fs.writeFileSync(config, previous);
+      await executeCommand(cdp, 'backlog.showKanbanView');
+    }
+  }, 30000);
+
   it('moves a 2.x final task to Completed and restores the original bytes', async () => {
     const cdp = instance.cdp;
     const dir = path.join(workspacePath, 'backlog');

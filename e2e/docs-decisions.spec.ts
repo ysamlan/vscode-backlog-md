@@ -106,6 +106,63 @@ test.describe('Documents List View', () => {
     await setupTasksView(page);
   });
 
+  test('filters duplicate Markdown titles by path and managed documents by label', async ({
+    page,
+  }) => {
+    await switchToDocsView(page);
+    await postMessageToWebview(page, {
+      type: 'documentsUpdated',
+      documents: [
+        ...['api', 'web'].map((dir) => ({
+          kind: 'file',
+          id: '',
+          path: dir + '/README.md',
+          title: 'Getting started',
+          tags: [],
+          filePath: '/test/docs/' + dir + '/README.md',
+          content: '',
+        })),
+        {
+          kind: 'managed',
+          id: './web/README.md',
+          path: 'managed.md',
+          title: 'Collision',
+          tags: [],
+          filePath: '/test/docs/managed.md',
+          content: '',
+        },
+        {
+          kind: 'managed',
+          id: 'doc-8',
+          path: 'examples.md',
+          tags: [],
+          labels: ['advanced'],
+          title: 'Code samples',
+          filePath: '/test/docs/examples.md',
+          content: '',
+        },
+      ],
+    });
+    const items = page.getByTestId('docs-list-items').getByRole('button');
+    const search = page.getByTestId('docs-search-input');
+    await expect(items).toHaveCount(4);
+    for (const [query, text, selector] of [
+      ['web/', 'web/README.md', './web/README.md'],
+      ['API/', 'api/README.md', './api/README.md'],
+      ['Advanced', 'advanced', 'doc-8'],
+      ['Collision', 'Collision', './managed.md'],
+    ]) {
+      await search.fill(query);
+      await expect(items).toHaveCount(1);
+      await expect(items).toContainText(text);
+      await items.click();
+      expect(await getLastPostedMessage(page)).toMatchObject({
+        type: 'openDocument',
+        documentId: selector,
+      });
+    }
+  });
+
   test('docs tab switches to docs view and shows empty state', async ({ page }) => {
     await clearPostedMessages(page);
     await switchToDocsView(page);

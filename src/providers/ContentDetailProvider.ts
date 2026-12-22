@@ -14,7 +14,7 @@ import { createMarkdownRenderer, getWebviewResourceRoots } from './webviewMarkdo
  */
 export class ContentDetailProvider {
   private static currentPanel: vscode.WebviewPanel | undefined;
-  private static currentEntityId: string | undefined;
+  private request = 0;
   private static currentEntityFilePath: string | undefined;
 
   constructor(
@@ -23,6 +23,10 @@ export class ContentDetailProvider {
   ) {}
 
   setParser(parser: BacklogParser): void {
+    if (this.parser !== parser) {
+      this.request++;
+      ContentDetailProvider.currentPanel?.dispose();
+    }
     this.parser = parser;
   }
 
@@ -35,14 +39,18 @@ export class ContentDetailProvider {
       return;
     }
 
-    const doc = await this.parser.getDocument(docId);
+    const request = ++this.request;
+    const doc = await this.parser.getDocument(docId).catch((error: unknown) => {
+      if (request === this.request) vscode.window.showErrorMessage(String(error));
+      return null;
+    });
+    if (request !== this.request || doc === null) return;
     if (!doc) {
       vscode.window.showErrorMessage(`Document ${docId} not found`);
       return;
     }
 
-    const panel = this.ensurePanel(`${doc.id}: ${doc.title}`);
-    ContentDetailProvider.currentEntityId = docId;
+    const panel = this.ensurePanel(`${doc.id || doc.path}: ${doc.title}`);
     ContentDetailProvider.currentEntityFilePath = doc.filePath;
 
     const parseMarkdown = createMarkdownRenderer(
@@ -51,6 +59,7 @@ export class ContentDetailProvider {
       this.parser.getBacklogPath()
     );
     const contentHtml = doc.content ? await parseMarkdown(doc.content) : '';
+    if (request !== this.request || ContentDetailProvider.currentPanel !== panel) return;
     panel.webview.postMessage({ type: 'documentData', document: doc, contentHtml });
   }
 
@@ -63,14 +72,15 @@ export class ContentDetailProvider {
       return;
     }
 
+    const request = ++this.request;
     const decision = await this.parser.getDecision(decisionId);
+    if (request !== this.request) return;
     if (!decision) {
       vscode.window.showErrorMessage(`Decision ${decisionId} not found`);
       return;
     }
 
     const panel = this.ensurePanel(`${decision.id}: ${decision.title}`);
-    ContentDetailProvider.currentEntityId = decisionId;
     ContentDetailProvider.currentEntityFilePath = decision.filePath;
 
     // Render each section to HTML
@@ -85,6 +95,7 @@ export class ContentDetailProvider {
     if (decision.consequences) sections.consequences = await parseMarkdown(decision.consequences);
     if (decision.alternatives) sections.alternatives = await parseMarkdown(decision.alternatives);
 
+    if (request !== this.request || ContentDetailProvider.currentPanel !== panel) return;
     panel.webview.postMessage({ type: 'decisionData', decision, sections });
   }
 
@@ -110,7 +121,12 @@ export class ContentDetailProvider {
     panel.webview.html = this.getHtmlContent(panel.webview);
 
     panel.webview.onDidReceiveMessage(async (message) => {
-      if (message.type === 'openFile' && message.filePath) {
+      if (ContentDetailProvider.currentPanel !== panel) return;
+      if (
+        message.type === 'openFile' &&
+        message.filePath &&
+        message.filePath === ContentDetailProvider.currentEntityFilePath
+      ) {
         vscode.commands.executeCommand('vscode.open', vscode.Uri.file(message.filePath));
       } else if (message.type === 'openWorkspaceFile') {
         if (!isValidLinkString(message.relativePath)) return;
@@ -126,7 +142,6 @@ export class ContentDetailProvider {
 
     panel.onDidDispose(() => {
       ContentDetailProvider.currentPanel = undefined;
-      ContentDetailProvider.currentEntityId = undefined;
       ContentDetailProvider.currentEntityFilePath = undefined;
     });
 

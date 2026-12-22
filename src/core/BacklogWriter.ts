@@ -1,3 +1,11 @@
+import { createRecord, editRecord } from './contentRecords';
+import {
+  documentSource,
+  documentLockKey,
+  editDocument,
+  newDocument,
+  type DocumentChanges,
+} from './modernDocuments';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
@@ -3159,9 +3167,22 @@ export class BacklogWriter {
   async createDocument(
     backlogPath: string,
     title: string,
-    options?: { type?: string; tags?: string[]; content?: string },
+    options?: Omit<DocumentChanges, 'title'>,
     parser?: BacklogParser
   ): Promise<{ id: string; filePath: string }> {
+    const project = this.boardProject(backlogPath, parser);
+    if (project) {
+      if (path.resolve(project.getBacklogPath()) !== path.resolve(backlogPath))
+        throw new Error('The selected backlog changed.');
+      return createRecord(
+        project,
+        'doc',
+        title,
+        (s) => documentSource(s).data.id,
+        (id) => newDocument(id, title, options ?? {}, nowTimestamp())
+      );
+    }
+    if (options?.labels !== undefined) throw new Error('Use tags for 1.x documents.');
     checkCreate(backlogPath, parser);
     const docsDir = path.join(backlogPath, 'docs');
     if (!fs.existsSync(docsDir)) {
@@ -3202,9 +3223,19 @@ export class BacklogWriter {
    */
   async updateDocument(
     docId: string,
-    updates: { title?: string; content?: string; type?: string; tags?: string[] },
+    updates: DocumentChanges,
     parser: BacklogParser
   ): Promise<void> {
+    if (parser.format.resolve() === '2.x') {
+      return editRecord(
+        parser,
+        'document',
+        () => parser.getDocument(docId, true),
+        documentLockKey,
+        (source, doc) => editDocument(source, doc, updates, nowTimestamp())
+      );
+    }
+    if (updates.labels !== undefined) throw new Error('Use tags for 1.x documents.');
     const doc = await parser.getDocument(docId);
     parser.format.assertLegacyWrite();
     if (!doc) {

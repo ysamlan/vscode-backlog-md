@@ -77,7 +77,11 @@ export async function refreshTaskRefs(
 
 /** The allocation scope includes every live checkout even with branch reads
  * disabled. Committed tips (including uncommitted deletions) have no age limit. */
-async function gitSources(backlog: string, config: BacklogConfig) {
+export async function gitSources(
+  backlog: string,
+  config: BacklogConfig,
+  content?: 'docs' | 'decisions'
+) {
   const run = async (args: string[]) =>
     (await git('git', args, { cwd: backlog, timeout: 10000, maxBuffer: 8 * 1024 * 1024 })).stdout;
   const root = (await run(['rev-parse', '--show-toplevel'])).trimEnd();
@@ -109,10 +113,12 @@ async function gitSources(backlog: string, config: BacklogConfig) {
     ]);
     const tips = new Set(refs.split(/\r?\n/).filter(Boolean));
     for (const tip of tips) {
-      const listing = await run(['ls-tree', '-z', '-r', tip, ...folders]);
+      const scope = content ? ['--', content, 'archive/' + content] : folders;
+      const listing = await run(['ls-tree', '-z', '-r', tip, ...scope]);
       for (const line of listing.split('\0')) {
-        const entry =
-          /^\d+ blob ([a-f0-9]+)\t((?:tasks|completed|archive\/tasks)\/[^/]+\.md)$/.exec(line);
+        const entry = content
+          ? /^\d+ blob ([a-f0-9]+)\t([\s\S]+\.md)$/i.exec(line)
+          : /^\d+ blob ([a-f0-9]+)\t((?:tasks|completed|archive\/tasks)\/[^/]+\.md)$/.exec(line);
         if (!entry) continue;
         const files = blobs.get(entry[1]) ?? new Set<string>();
         files.add(entry[2]);

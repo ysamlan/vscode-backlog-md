@@ -129,7 +129,7 @@ describe('project data format', () => {
       'project_name: Test\nbacklog_directory: data/work\nbacklog_data_version: 2'
     );
     const parser = new BacklogParser(custom, config, root);
-    await expect(writer.createDocument(custom, 'Doc')).rejects.toThrow(/2\.x/);
+    await expect(writer.createMilestone(custom, 'Next')).rejects.toThrow(/2\.x/);
     await expect(writer.createDecision(custom, 'Decision')).rejects.toThrow(/2\.x/);
     fs.writeFileSync(config, 'project_name: Test\nbacklog_directory: other');
     await expect(writer.createDraft(custom, parser)).rejects.toThrow(/config/i);
@@ -146,7 +146,7 @@ describe('project data format', () => {
       path.join(root, 'backlog.config.yml'),
       'project_name: Test\nbacklog_directory: data/backlog\nbacklog_data_version: 2'
     );
-    await expect(writer.createDocument(custom, 'Doc')).rejects.toThrow(/2\.x/);
+    await expect(writer.createMilestone(custom, 'Next')).rejects.toThrow(/2\.x/);
     expect(fs.readdirSync(custom)).toEqual(['config.yml']);
   });
 
@@ -232,7 +232,6 @@ describe('project data format', () => {
     const before = snapshot();
     for (const attempt of [
       () => writer.createMilestone(backlog, 'Next'),
-      () => writer.createDocument(backlog, 'Doc'),
       () => writer.createDecision(backlog, 'Decision'),
     ])
       await expect(attempt()).rejects.toThrow(/2\.x/);

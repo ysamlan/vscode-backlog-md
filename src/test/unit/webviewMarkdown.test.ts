@@ -137,6 +137,33 @@ describe('webview Markdown images', () => {
     );
   });
 
+  it('opens the requested path and drops a late document after a project switch', async () => {
+    const parser = new BacklogParser('/repo/backlog');
+    const doc = {
+      id: '',
+      kind: 'file' as const,
+      title: 'Read me',
+      path: 'web/README.md',
+      tags: [],
+      filePath: '/repo/backlog/docs/web/README.md',
+      content: 'Notes',
+    };
+    const get = vi.spyOn(parser, 'getDocument').mockResolvedValue(doc);
+    const panel = { webview, dispose: vi.fn(), reveal: vi.fn(), onDidDispose: vi.fn() };
+    vi.mocked(vscode.window.createWebviewPanel).mockReturnValue(
+      panel as unknown as vscode.WebviewPanel
+    );
+    const provider = new ContentDetailProvider(extensionUri, parser);
+    await provider.openDocument('./web/README.md');
+    expect(get).toHaveBeenCalledWith('./web/README.md');
+    expect(webview.postMessage).toHaveBeenCalledWith(expect.objectContaining({ document: doc }));
+    const pending = provider.openDocument('./web/README.md');
+    provider.setParser(new BacklogParser('/other/backlog'));
+    await pending;
+    expect(webview.postMessage).toHaveBeenCalledTimes(1);
+    expect(panel.dispose).toHaveBeenCalled();
+  });
+
   it('resolves images in documents and every decision section', async () => {
     const parser = new BacklogParser('/repo/backlog');
     const image = '![Diagram](../assets/diagram.png)';

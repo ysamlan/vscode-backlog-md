@@ -978,7 +978,9 @@ export class TasksController {
     if (!this.host.isReady() || !this.parser) return;
 
     try {
-      const documents = await this.parser.getDocuments();
+      const parser = this.parser;
+      const documents = await parser.getDocuments();
+      if (this.parser !== parser) return;
       this.host.postMessage({ type: 'activeTabChanged', tab: 'docs' });
       this.host.postMessage({ type: 'documentsUpdated', documents });
     } catch (error) {

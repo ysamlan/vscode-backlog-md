@@ -93,6 +93,7 @@ async function checkout(backlog: string, config: BacklogConfig): Promise<Checkou
 }
 
 export interface LockRequest {
+  content?: { kind: 'document' | 'decision'; key: string };
   allocate?: boolean;
   dependencies?: boolean;
   fields?: string[];
@@ -151,6 +152,20 @@ export class TaskLocks {
         .replace(/[^a-z0-9._-]+/g, '-')
         .replace(/^\.+/, '');
       targets.set(path.join(this.local, scope + '-' + (key || 'unknown')), task.filePath);
+    }
+    if (request.content) {
+      const { kind, key } = request.content;
+      const safe = key
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9._-]+/g, '-')
+        .replace(/^\.+/, '');
+      const name = kind + '-' + (safe || 'unknown');
+      const file = path.join(
+        this.local,
+        safe !== key || name.length > 255 || name.endsWith('.') ? kind + '-' + hash(key) : name
+      );
+      targets.set(file, file);
     }
     let compromised: Error | undefined;
     const verify = () => {

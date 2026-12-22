@@ -88,7 +88,7 @@
   {:else if viewMode === 'document' && document}
     <div class="detail-header" data-testid="document-header">
       <div class="header-top">
-        <span class="entity-id">{document.id}</span>
+        <span class="entity-id" class:file-path={document.kind === 'file'}>{document.id || document.path}</span>
         <button class="open-file-btn" data-testid="open-file-btn" onclick={handleOpenFile} title="Open markdown file">
           <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" x2="21" y1="14" y2="3"/>
@@ -101,7 +101,7 @@
         {#if document.type}
           <span class="type-badge {getTypeBadgeClass(document.type)}">{document.type}</span>
         {/if}
-        {#each document.tags as tag}
+        {#each document.labels ?? document.tags as tag, i (i)}
           <span class="tag-badge">{tag}</span>
         {/each}
       </div>
@@ -213,6 +213,11 @@
     color: var(--vscode-descriptionForeground, #888);
     font-weight: 600;
     text-transform: uppercase;
+  }
+
+  .entity-id.file-path {
+    text-transform: none;
+    overflow-wrap: anywhere;
   }
 
   .open-file-btn {

@@ -10,10 +10,12 @@
         "js-yaml": "^4.3.2",
         "marked": "^18",
         "mdast-util-from-markdown": "2.1.0",
+        "mdast-util-to-string": "4.0.0",
         "mermaid": "^11.17.2",
         "proper-lockfile": "^4.1.2",
         "svelte": "^5.60.2",
         "tiny-markdown-editor": "0.2.28",
+        "yaml": "2.9.1",
       },
       "devDependencies": {
         "@eslint/js": "^10.0.1",
