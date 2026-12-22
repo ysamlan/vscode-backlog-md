@@ -1,6 +1,6 @@
 <script lang="ts">
   import FieldSources from '../shared/FieldSources.svelte';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { onMessage, vscode } from '../../stores/vscode.svelte';
   import type { TaskDetailData, Task, PriorityOption } from '../../lib/types';
   import TaskQuestions from './TaskQuestions.svelte';
@@ -58,6 +58,14 @@
           const data = message.data as TaskDetailData;
           task = data.task;
           questions = data.questions;
+          if (data.focusQuestion) {
+            void tick().then(() => {
+              if (task?.filePath !== data.task.filePath || task?.id !== data.task.id) return;
+              const target = document.getElementById('question-' + data.focusQuestion);
+              target?.focus({ preventScroll: true });
+              target?.scrollIntoView({ block: 'center' });
+            });
+          }
           statuses = data.statuses;
           priorities = data.priorities;
           uniqueLabels = data.uniqueLabels;

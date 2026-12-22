@@ -65,6 +65,7 @@ export interface MilestoneStats {
  * Task detail view data sent from extension
  */
 export interface TaskDetailData {
+  focusQuestion?: number;
   questions?: {
     writable: boolean;
     rows: Array<{

@@ -261,6 +261,32 @@ describe('TaskDetailProvider', () => {
   });
 
   describe('openTask', () => {
+    it('delivers the latest question requested during mount only on the initial refresh', async () => {
+      const task = {
+        id: 'TASK-1',
+        title: 'Example',
+        status: 'To Do',
+        labels: [],
+        assignee: [],
+        dependencies: [],
+        acceptanceCriteria: [],
+        definitionOfDone: [],
+        filePath: '/test/backlog/tasks/task-1.md',
+        questions: [{ index: 1, createdDate: '2026-12-22T12:00:00Z', body: 'What?' }],
+      };
+      (mockParser.getTask as Mock).mockResolvedValue(task);
+      (mockParser.getTasks as Mock).mockResolvedValue([task]);
+      const provider = new TaskDetailProvider(extensionUri, mockParser);
+      await provider.openTask('TASK-1');
+      await provider.openTask('TASK-1', { questionIndex: 1 });
+      const receive = (mockWebview.onDidReceiveMessage as Mock).mock.calls[0][0];
+      const sent = mockWebview.postMessage as Mock;
+      sent.mockClear();
+      await receive({ type: 'refresh' });
+      expect(sent.mock.lastCall?.[0].data.focusQuestion).toBe(1);
+      await receive({ type: 'refresh' });
+      expect(sent.mock.lastCall?.[0].data.focusQuestion).toBeUndefined();
+    });
     it('should set currentFilePath when opening a task', async () => {
       const filePath = '/test/backlog/tasks/task-1.md';
 

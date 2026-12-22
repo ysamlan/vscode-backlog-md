@@ -13,6 +13,7 @@
 
   interface Props {
     tasks: TaskWithBlocks[];
+    feedbackOnly?: boolean;
     columns: StatusColumn[];
     /** Configured priorities, highest first */
     priorities: readonly PriorityOption[];
@@ -39,6 +40,7 @@
 
   let {
     tasks,
+    feedbackOnly = false,
     columns,
     priorities,
     milestoneGrouping,
@@ -58,7 +60,7 @@
   }: Props = $props();
 
   // Filter out subtasks (they are represented by progress on parent cards)
-  let topLevelTasks = $derived(tasks.filter((t) => !t.parentTaskId));
+  let topLevelTasks = $derived(feedbackOnly ? tasks : tasks.filter((t) => !t.parentTaskId));
 
   // Configured statuses, in order: the last is the final ("done") status
   let statuses = $derived(columns.map((c) => c.status));
@@ -131,6 +133,8 @@
     dropIndex: number,
     taskListElement: HTMLElement
   ) {
+    // Reordering with hidden siblings could overwrite their positions.
+    if (feedbackOnly) return;
     const task = tasks.find((t) => t.id === taskId);
     if (!task) return;
 

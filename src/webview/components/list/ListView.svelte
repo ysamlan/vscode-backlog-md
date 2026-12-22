@@ -13,6 +13,9 @@
   import { statusToClass, customStatusStyle } from '../../lib/statusColors';
   import { formatTaskIdForDisplay } from '../../lib/taskIdDisplay';
   import { compareByOrdinal, calculateOrdinalsForDrop, type CardData } from '../../../core/ordinalUtils';
+  import { needsFeedback } from '../../../core/feedback';
+  import type { Snippet } from 'svelte';
+  import FeedbackMark from '../shared/FeedbackMark.svelte';
   import PriorityIcon from '../shared/PriorityIcon.svelte';
 
   type TaskWithBlocks = Task & { blocksTaskIds?: string[] };
@@ -30,6 +33,8 @@
     currentLabel: string;
     currentPriority: string;
     searchQuery: string;
+    feedbackOnly?: boolean;
+    feedbackFilter?: Snippet<[number]>;
     isDraftsView?: boolean;
     isArchivedView?: boolean;
     isCompletedView?: boolean;
@@ -56,6 +61,8 @@
     currentLabel,
     currentPriority,
     searchQuery,
+    feedbackOnly = false,
+    feedbackFilter,
     isDraftsView = false,
     isArchivedView = false,
     isCompletedView = false,
@@ -115,7 +122,7 @@
   ]);
 
   // Filter tasks
-  let filteredTasks = $derived.by(() => {
+  let matchingTasks = $derived.by(() => {
     let filtered = tasks;
 
     // In drafts/archived view, show all tasks (no status filtering)
@@ -152,6 +159,9 @@
 
     return filtered;
   });
+
+  let awaitingFeedback = $derived(matchingTasks.filter(needsFeedback));
+  let filteredTasks = $derived(feedbackOnly ? awaitingFeedback : matchingTasks);
 
   // Sort tasks
   let rankPriority = $derived(priorityRanker(priorities));
@@ -200,6 +210,9 @@
   // Build hierarchical display list: insert subtasks directly after their parent
   type DisplayEntry = { task: TaskWithBlocks; isSubtask: boolean; isGhostParent: boolean };
   let displayTasks = $derived.by((): DisplayEntry[] => {
+    if (feedbackOnly) {
+      return sortedTasks.map(task => ({ task, isSubtask: false, isGhostParent: false }));
+    }
     // Build a lookup of parentTaskId -> children present in sortedTasks
     const childrenByParent: Record<string, TaskWithBlocks[]> = {};
     const subtaskIds: Record<string, true> = {};
@@ -290,7 +303,7 @@
   }
 
   // Drag-and-drop state
-  let isDragEnabled = $derived(currentSort.field === 'status');
+  let isDragEnabled = $derived(!feedbackOnly && currentSort.field === 'status');
   let draggedTaskId = $state<string | null>(null);
   let dropTargetTaskId = $state<string | null>(null);
   let dropPosition = $state<'before' | 'after' | null>(null);
@@ -446,6 +459,7 @@
     </div>
   {:else}
     <div class="filter-buttons">
+      {@render feedbackFilter?.(awaitingFeedback.length)}
       <select
         class="status-filter"
         value={currentFilter}
@@ -601,6 +615,7 @@
                     {formatTaskIdForDisplay(task.id, taskIdDisplay)}
                   </span>
                 {/if}
+                {#if !isGhostParent && !isArchivedView && !isDraftsView}<FeedbackMark {task} />{/if}
                 {task.title}
                 {#if isReadOnly}
                   <span

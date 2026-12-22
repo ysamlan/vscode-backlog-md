@@ -416,7 +416,11 @@ export function activate(context: vscode.ExtensionContext) {
       'backlog.openTaskDetail',
       (
         task: string | { taskId: string; filePath?: string; source?: TaskSource; branch?: string },
-        options?: { preserveFocus?: boolean; viewColumn?: vscode.ViewColumn }
+        options?: {
+          preserveFocus?: boolean;
+          viewColumn?: vscode.ViewColumn;
+          questionIndex?: number;
+        }
       ) => {
         taskDetailProvider.openTask(task, options);
       }
