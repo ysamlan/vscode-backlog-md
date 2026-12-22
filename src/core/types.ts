@@ -425,6 +425,7 @@ export type WebviewMessage =
     }
   | {
       type: 'openTask';
+      questionIndex?: number;
       taskId: string;
       filePath?: string;
       source?: TaskSource;
@@ -551,7 +552,7 @@ export type ExtensionMessage =
     }
   | {
       type: 'configUpdated';
-      config: { projectName?: string; priorities?: PriorityOption[] };
+      config: { modern?: boolean; projectName?: string; priorities?: PriorityOption[] };
     }
   | { type: 'documentsUpdated'; documents: BacklogDocument[] }
   | { type: 'decisionsUpdated'; decisions: BacklogDecision[] }

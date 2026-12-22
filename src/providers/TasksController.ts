@@ -414,7 +414,12 @@ export class TasksController {
         // editor group (and focus it); the sidebar opens it in the default column.
         const options =
           this.host.kind === 'editor' ? { viewColumn: vscode.ViewColumn.Active } : undefined;
-        vscode.commands.executeCommand('backlog.openTaskDetail', ref, options);
+        const index = message.questionIndex;
+        const reveal =
+          typeof index === 'number' && Number.isSafeInteger(index) && index > 0
+            ? { ...options, questionIndex: index }
+            : options;
+        vscode.commands.executeCommand('backlog.openTaskDetail', ref, reveal);
         break;
       }
 
@@ -1066,6 +1071,7 @@ export class TasksController {
       type: 'configUpdated',
       config: {
         projectName: config.project_name,
+        ...(parser.format?.resolve() === '2.x' ? { modern: true } : {}),
         priorities: getPriorityOptions(config.priorities),
       },
     });

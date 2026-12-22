@@ -6,6 +6,8 @@
     type TaskIdDisplayMode,
   } from '../../lib/types';
   import { formatTaskIdForDisplay } from '../../lib/taskIdDisplay';
+  import { needsFeedback } from '../../../core/feedback';
+  import FeedbackMark from './FeedbackMark.svelte';
   import PriorityIcon from './PriorityIcon.svelte';
 
   interface Props {
@@ -90,15 +92,18 @@
   let hasSubtaskProgress = $derived(task.subtaskProgress !== undefined && task.subtaskProgress.total > 0);
   let readOnlyContext = $derived(getReadOnlyTaskContext(task));
   let displayTaskId = $derived(formatTaskIdForDisplay(task.id, taskIdDisplay));
+  let hasFeedback = $derived(needsFeedback(task));
   let showTaskId = $derived(taskIdDisplay !== 'hidden');
 </script>
 
+<!-- Only the single-action button has tabindex 0. A group delegates tabbing to its two buttons. -->
+<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 <div
   class="task-card"
   class:saving={isSaving}
   class:active-edited={isActiveEdited}
   class:readonly-task={isReadOnlyTask(task)}
-  tabindex="0"
+  tabindex={hasFeedback ? -1 : 0}
   draggable="true"
   data-task-id={task.id}
   data-ordinal={task.ordinal !== undefined ? task.ordinal : ''}
@@ -109,7 +114,7 @@
   onkeydown={handleKeydown}
   ondragstart={handleDragStart}
   ondragend={handleDragEnd}
-  role="button"
+  role={hasFeedback ? 'group' : 'button'}
 >
   {#if showTaskId}
     <div class="task-card-id-row">
@@ -119,8 +124,13 @@
       {/if}
     </div>
   {/if}
-  <div class="task-card-title">{task.title}</div>
+  {#if hasFeedback}
+    <button class="task-card-title" type="button" onfocus={handleFocus}>{task.title}</button>
+  {:else}
+    <div class="task-card-title">{task.title}</div>
+  {/if}
   <div class="task-card-meta">
+    <FeedbackMark {task} />
     {#if task.priority && !showTaskId}
       <PriorityIcon priority={task.priority} size={14} />
     {/if}

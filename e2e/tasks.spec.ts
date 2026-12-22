@@ -204,6 +204,60 @@ async function setupTasksView(page: ReturnType<typeof test.info>['page']) {
   await page.waitForTimeout(100);
 }
 
+test('needs feedback counts tasks, opens newest unanswered question and composes across views', async ({
+  page,
+}) => {
+  await setupTasksView(page);
+  await page.setViewportSize({ width: 310, height: 670 });
+  const toggle = page.getByTestId('needs-feedback');
+  await expect(toggle).toHaveCount(0);
+  const config = (projectName: string, modern = true) =>
+    postMessageToWebview(page, { type: 'configUpdated', config: { projectName, modern } });
+  await config('Root');
+  const q = { index: 1, createdDate: '2026-12-22T12:00:00Z', body: 'What?' };
+  const tasks = [
+    {
+      ...sampleTasks[0],
+      labels: ['red'],
+      questions: [q, { ...q, index: 4, answer: q }, { ...q, index: 3 }],
+    },
+    { ...sampleTasks[1], labels: ['blue'], parentTaskId: 'TASK-1', questions: [q] },
+    { ...sampleTasks[2], labels: ['red'] },
+  ];
+  await postMessageToWebview(page, { type: 'tasksUpdated', tasks });
+  await expect(toggle).toHaveAccessibleName('Needs feedback, 2 tasks');
+  expect(await toggle.evaluate((el) => el.getBoundingClientRect().right)).toBeLessThanOrEqual(310);
+  await toggle.click();
+  await expect(page.getByTestId('task-TASK-2')).toBeVisible();
+  await expect(page.getByTestId('task-TASK-3')).toHaveCount(0);
+  const badge = page.getByTestId('feedback-TASK-1');
+  await expect(page.getByTestId('task-TASK-1')).toHaveRole('group');
+  await expect(page.getByTestId('task-TASK-1').getByRole('button')).toHaveCount(2);
+  await expect(badge).toHaveAccessibleName(/2 open questions · Open Q3/);
+  await clearPostedMessages(page);
+  await badge.press('Enter');
+  await expect
+    .poll(() => getPostedMessages(page))
+    .toEqual([
+      { type: 'openTask', taskId: 'TASK-1', filePath: tasks[0].filePath, questionIndex: 3 },
+    ]);
+  await postMessageToWebview(page, { type: 'activeTabChanged', tab: 'list' });
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('label-filter').selectOption('red');
+  await expect(toggle).toHaveAccessibleName('Needs feedback, 1 task');
+  await badge.click();
+  expect(await getLastPostedMessage(page)).toMatchObject({ questionIndex: 3 });
+  await page.getByTestId('search-input').fill('TASK-3');
+  await expect(toggle).toHaveAccessibleName('Needs feedback, 0 tasks');
+  await toggle.click();
+  await expect(page.getByTestId('task-row-TASK-3')).toBeVisible();
+  await toggle.click();
+  await config('Child');
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await config('Legacy', false);
+  await expect(toggle).toHaveCount(0);
+});
+
 test('restores a cancelled final-column drag without a second update', async ({ page }) => {
   await setupTasksView(page);
   await clearPostedMessages(page);

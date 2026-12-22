@@ -140,7 +140,7 @@
     {#each rows as row (row.question.index)}
       {@const q=row.question}
       {@const draft=here.find(d=>d.replyTo?.index===q.index)}
-      <article data-testid={'question-'+q.index} class={{open:!q.answer}}>
+      <article tabindex="-1" id={'question-'+q.index} data-testid={'question-'+q.index} class={{open:!q.answer}}>
         <header><strong>Q{q.index}</strong> Asked {q.author?'by '+q.author+' · ':''}<time datetime={q.createdDate} title={q.createdDate}>{formatDate(q.createdDate)}</time></header>
         <!-- HTML is rendered through the host's sanitized Markdown renderer. -->
         <div class="markdown-content" {@attach markdown(row.html)}></div>

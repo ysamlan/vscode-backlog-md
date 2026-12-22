@@ -511,15 +511,25 @@ describe('Cross-view CDP tests', () => {
       await input(0, 'What format?');
       await click('detail', 'question-submit-0');
       await waitForFileContent(file, '> What format?');
+      await click('tasks', 'needs-feedback');
+      await click('tasks', 'feedback-TASK-1');
+      const mark = () => elementExistsInWebview(cdp, 'tasks', '[data-testid="feedback-TASK-1"]');
+      await expect.poll(() => isFocusInsideWebviewElement(cdp, 'detail', '#question-1')).toBe(true);
       await click('detail', 'answer-question-1');
       await input(1, 'Markdown.');
       await click('detail', 'question-submit-1');
       await waitForFileContent(file, '> Markdown.');
       await waitForWebviewContent(cdp, 'detail', 'Markdown.');
+      await expect.poll(mark).toBe(false);
+      await expect
+        .poll(() => elementExistsInWebview(cdp, 'tasks', '[data-testid="task-TASK-1"]'))
+        .toBe(false);
+      await click('tasks', 'needs-feedback');
       await click('detail', 'ask-question');
       await input(0, 'Where?');
       await click('detail', 'question-submit-0');
       await waitForFileContent(file, '> Where?');
+      await expect.poll(mark).toBe(true);
       await click('detail', 'answer-question-2');
       await input(2, 'My reply');
       await click('tasks', 'task-TASK-3');
@@ -532,6 +542,7 @@ describe('Cross-view CDP tests', () => {
         .replace('> Where?', '> Where?\n\nAnswered 2026-12-22T12:00:00Z\n\n> Another reply');
       fs.writeFileSync(file, concurrent);
       await waitForWebviewContent(cdp, 'detail', 'Another reply');
+      await expect.poll(mark).toBe(false);
       expect(await reply()).toBe('My reply');
       expect(fs.readFileSync(file, 'utf8')).toBe(concurrent);
     } finally {

@@ -50,6 +50,7 @@ export class TaskDetailProvider {
   private static currentPanel: vscode.WebviewPanel | undefined;
   private static currentTaskId: string | undefined;
   private displayed?: Task;
+  private mounting?: { taskId: string; filePath?: string; questionIndex?: number };
   private static currentTaskRef: OpenTaskRequest | undefined;
   private static currentFileHash: string | undefined;
   private static currentFilePath: string | undefined;
@@ -211,7 +212,7 @@ export class TaskDetailProvider {
    */
   async openTask(
     taskRef: string | OpenTaskRequest,
-    options?: { preserveFocus?: boolean; viewColumn?: vscode.ViewColumn }
+    options?: { preserveFocus?: boolean; viewColumn?: vscode.ViewColumn; questionIndex?: number }
   ): Promise<void> {
     if (!this.parser) {
       vscode.window.showErrorMessage('No backlog folder found');
@@ -249,6 +250,18 @@ export class TaskDetailProvider {
 
     // If we already have a panel, show it and update content
     if (TaskDetailProvider.currentPanel) {
+      if (
+        this.mounting &&
+        (options?.questionIndex ||
+          this.mounting.taskId !== task.id ||
+          this.mounting.filePath !== task.filePath)
+      ) {
+        this.mounting = {
+          taskId: task.id,
+          filePath: task.filePath,
+          questionIndex: options?.questionIndex,
+        };
+      }
       // Keep an existing detail panel where the user has it (don't yank it to a
       // new column on every peek); only fall back to `column` if it has none.
       const revealColumn = TaskDetailProvider.currentPanel.viewColumn ?? column;
@@ -261,7 +274,12 @@ export class TaskDetailProvider {
         source: task.source,
         branch: task.branch,
       };
-      await this.sendTaskData(TaskDetailProvider.currentPanel.webview, task, snapshot);
+      await this.sendTaskData(
+        TaskDetailProvider.currentPanel.webview,
+        task,
+        snapshot,
+        options?.questionIndex
+      );
       if (this.parser === parser && TaskDetailProvider.currentTaskId === task.id)
         TaskDetailProvider.notifyActiveTaskChanged(task.id);
       return;
@@ -291,15 +309,42 @@ export class TaskDetailProvider {
     };
     panel.webview.html = this.getHtmlContent(panel.webview, task.title);
 
+    // Only use the navigation target on the new panel's initial refresh. The timer
+    // can fire before the webview has mounted, and file refreshes must not steal focus.
+    this.mounting = {
+      taskId: task.id,
+      filePath: task.filePath,
+      questionIndex: options?.questionIndex,
+    };
     // Send task data after a short delay to ensure component is mounted
     setTimeout(() => {
-      if (parser === this.parser && TaskDetailProvider.currentTaskId === task.id)
+      if (
+        parser === this.parser &&
+        this.mounting &&
+        panel === TaskDetailProvider.currentPanel &&
+        TaskDetailProvider.currentTaskId === task.id &&
+        TaskDetailProvider.currentTaskRef?.filePath === task.filePath
+      )
         this.sendTaskData(panel.webview, task, snapshot);
     }, 100);
 
     // Handle messages from the webview
     panel.webview.onDidReceiveMessage(async (message) => {
       if (parser !== this.parser || TaskDetailProvider.currentPanel !== panel) return;
+      if (message.type === 'refresh' && this.mounting) {
+        const target = this.mounting;
+        this.mounting = undefined;
+        const ref = TaskDetailProvider.currentTaskRef;
+        if (
+          target.questionIndex &&
+          ref &&
+          ref.taskId === target.taskId &&
+          ref.filePath === target.filePath
+        ) {
+          await this.openTask(ref, { questionIndex: target.questionIndex });
+          return;
+        }
+      }
       const pending = this.handleMessage(message);
       if (
         message.type === 'postQuestion' ||
@@ -446,7 +491,8 @@ export class TaskDetailProvider {
   private async sendTaskData(
     webview: vscode.Webview,
     task: Task,
-    snapshot?: Awaited<ReturnType<TaskDetailProvider['loadView']>>
+    snapshot?: Awaited<ReturnType<TaskDetailProvider['loadView']>>,
+    questionIndex?: number
   ): Promise<void> {
     if (!this.parser) return;
 
@@ -610,6 +656,11 @@ export class TaskDetailProvider {
       )
         return;
       this.displayed = contextTask;
+      if (
+        questionIndex &&
+        data.questions?.rows.some(({ question }) => question.index === questionIndex)
+      )
+        data.focusQuestion = questionIndex;
       webview.postMessage({ type: 'taskData', data });
     } catch (error) {
       console.error('[Backlog.md] Error sending task data:', error);

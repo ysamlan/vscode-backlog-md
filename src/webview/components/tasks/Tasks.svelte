@@ -2,6 +2,7 @@
   import { getReadOnlyTaskContext, type Task, type TaskConflict, type Milestone, type TaskStatus, type DashboardStats, type TabMode, type BacklogDocument, type BacklogDecision, type TaskIdDisplayMode, type PriorityOption } from '../../lib/types';
   import { DEFAULT_PRIORITY_OPTIONS } from '../../../core/priorityConfig';
   import { vscode, onMessage } from '../../stores/vscode.svelte';
+  import { needsFeedback } from '../../../core/feedback';
   import KanbanBoard from '../kanban/KanbanBoard.svelte';
   import ListView from '../list/ListView.svelte';
   import Dashboard from '../dashboard/Dashboard.svelte';
@@ -24,6 +25,9 @@
   let activeTab = $state<TabMode>('kanban');
   let conflicts = $state<TaskConflict[]>([]);
   let tasks = $state<TaskWithBlocks[]>([]);
+  let feedbackOnly = $state(false);
+  let modern = $state(false);
+  let awaitingFeedback = $derived(tasks.filter(needsFeedback));
   let columns = $state<StatusColumn[]>([
     { status: 'To Do', label: 'To Do' },
     { status: 'In Progress', label: 'In Progress' },
@@ -190,6 +194,8 @@
         break;
 
       case 'configUpdated':
+        modern = !!message.config?.modern;
+        if (!modern || projectName !== message.config?.projectName) feedbackOnly = false;
         projectName = message.config?.projectName;
         if (message.config?.priorities) {
           priorities = message.config.priorities;
@@ -214,7 +220,7 @@
     const elements = Array.from(document.querySelectorAll(selector)) as HTMLElement[];
     if (elements.length === 0) return;
     const focused = document.activeElement as HTMLElement;
-    const currentIndex = elements.indexOf(focused);
+    const currentIndex = elements.indexOf(focused?.closest<HTMLElement>(selector) ?? focused);
     const nextIndex = currentIndex + direction;
     const target = elements[nextIndex] ?? elements[direction === 1 ? 0 : elements.length - 1];
     target?.focus();
@@ -454,6 +460,19 @@
   }
 </script>
 
+{#snippet feedbackFilter(count: number)}
+  {#if modern}
+    <button
+      class={['grouping-btn', {active:feedbackOnly}]}
+      aria-pressed={feedbackOnly}
+      aria-label="Needs feedback, {count} {count === 1 ? 'task' : 'tasks'}"
+      title={feedbackOnly ? 'Clear Needs feedback to see and reorder all tasks' : 'Only show tasks with open questions'}
+      data-testid="needs-feedback"
+      onclick={() => feedbackOnly = !feedbackOnly}
+    >Needs feedback ({count})</button>
+  {/if}
+{/snippet}
+
 <TabBar
   {activeTab}
   {draftCount}
@@ -521,11 +540,16 @@
         >
           By Milestone
         </button>
+        {@render feedbackFilter(awaitingFeedback.length)}
       </div>
     </div>
-    <div id="kanban-app">
+    <div id="kanban-app" ondragstartcapture={feedbackOnly ? (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    } : undefined}>
       <KanbanBoard
-        {tasks}
+        tasks={feedbackOnly ? awaitingFeedback : tasks}
+        {feedbackOnly}
         {columns}
         {priorities}
         {milestoneGrouping}
@@ -559,6 +583,8 @@
       {currentLabel}
       {currentPriority}
       {searchQuery}
+      {feedbackFilter}
+      feedbackOnly={feedbackOnly && activeTab === 'list'}
       isDraftsView={activeTab === 'drafts'}
       onSelectTask={handleSelectTask}
       onOpenTask={handleOpenTask}
