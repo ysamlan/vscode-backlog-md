@@ -27,9 +27,38 @@ The version comment in `AGENTS.md` tracks the instructions independently.
   An invalid config or unsupported future format should never silently fall back
   to a destructive default.
 
-## Reproduced with the current extension core
+## Execution order
 
-These checks used disposable data, with the 2.0.5 CLI as a second reader.
+Start with **TASK-184.1**. It directly unblocks eight tasks. Test mixed roots,
+config reloads and unchanged files on open. Keep normal 1.x editing available.
+On 2.x, explain and refuse any operation that would still use an incompatible
+writer. Enable each operation as its round-trip tests pass.
+
+Read each row from left to right. Each task gets an independent review and
+its own PR. The order below prioritizes safety. Use `bun run backlog task flow`
+to check the actual prerequisites before starting work.
+
+| Step                        | PRs in order                            | What to verify before moving on                                                                                                                         |
+| --------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1. Detect and protect       | TASK-184.1 → TASK-167.15                | Opening a folder and cancelling setup leave 1.x and 2.x files alone.                                                                                    |
+| 2. Preserve task data       | TASK-184.2 → TASK-184.3                 | Edits keep Q&A and unrelated text intact. The CLI reads the expected field timestamps and workflow events.                                              |
+| 3. Handle concurrent edits  | TASK-173 → TASK-184.9 → TASK-184.10     | Duplicate IDs, competing writers and alternate worktrees cannot silently overwrite local work.                                                          |
+| 4. Change task state safely | TASK-184.4 → TASK-184.5 → TASK-184.6    | Completed and archived records stay distinct. Moves preserve links. Finishing work with open criteria and taking over assignments require confirmation. |
+| 5. Read related records     | TASK-184.7 → TASK-184.8                 | Browsing plain Markdown creates no records. Decision statuses and provenance survive edits.                                                             |
+| 6. Select a project         | TASK-184.11 → TASK-184.12               | Switch between root and child projects without redirecting pending saves. Initialize new projects explicitly.                                           |
+| 7. Ask for feedback         | TASK-184.13 → TASK-184.14               | Asking and answering updates counts and the Needs feedback filter across views.                                                                         |
+| 8. Navigate related work    | TASK-184.15 → TASK-184.16 → TASK-184.17 | Decision links, backlinks and nested tasks stay reachable in the right project, even under filters.                                                     |
+
+Before closing TASK-184, check the two fixture suites, refresh the README, agent
+guidance and release notes, and record any remaining limits. Related work keeps
+its own priority. Comments (TASK-167.9) can follow step 2, cleanup (TASK-170)
+needs the history folders in step 4, and record editing (TASK-172) needs step 5.
+Keep the later features listed below out of the first batch.
+
+## Reproduced with extension v0.4.0
+
+These checks used disposable data before the repository cleanup, with the
+2.0.5 CLI as a second reader.
 
 | Probe                                                                          | Observed result                                                                                                                                                | Regression target |
 | ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |

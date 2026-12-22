@@ -45,7 +45,11 @@ bun run backlog task list
 bun run backlog doctor
 ```
 
-This repository uses Backlog.md 2.x. The CLI can upgrade older backlogs on first use.
+This repository uses Backlog.md 2.x. Use **`bun run backlog` for all edits** to
+its backlog until the extension supports 2.x writes. The 1.x writer can lose
+questions when replacing a description and leave workflow history out of date.
+
+The 2.x CLI can upgrade older backlogs on first use.
 Keep compatibility fixtures in their original format and run migration tests on copies.
 See the [extension compatibility plan](docs/backlog-2-compatibility.md) for the differences
 between 1.x and 2.x and the corresponding tasks.

@@ -4,9 +4,13 @@ title: Filter tasks needing feedback and show unanswered question counts
 status: To Do
 assignee: []
 created_date: '2026-12-22T14:08:18Z'
+updated_date: '2026-12-22T14:25:47Z'
+field_updated_at:
+  content: '2026-12-22T14:25:47.642Z'
 labels: []
 dependencies:
   - TASK-184.2
+  - TASK-184.13
 references:
   - https://github.com/MrLesk/Backlog.md/blob/v2.0.5/src/utils/task-questions.ts
   - >-

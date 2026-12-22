@@ -4,12 +4,14 @@ title: Show task comments and add new ones
 status: To Do
 assignee: []
 created_date: '2026-12-13T15:56:00Z'
-updated_date: '2026-12-22T14:09:57Z'
+updated_date: '2026-12-22T14:25:47Z'
 field_updated_at:
-  content: '2026-12-22T14:09:57.011Z'
+  content: '2026-12-22T14:25:47.807Z'
 labels: []
 dependencies:
   - TASK-167.5
+  - TASK-184.2
+  - TASK-184.3
 references:
   - https://github.com/MrLesk/Backlog.md/releases/tag/v1.46.0
   - https://github.com/MrLesk/Backlog.md/blob/v2.0.5/src/utils/task-comment.ts
