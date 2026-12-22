@@ -37,6 +37,6 @@ export function markdown(html: string) {
         ALLOWED_ATTR: ['href', 'src', 'alt', 'title', 'start'],
         ALLOW_DATA_ATTR: false,
         ALLOW_ARIA_ATTR: false,
-      })
+      }) ?? ''
     );
 }

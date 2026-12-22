@@ -1,3 +1,4 @@
+import type { LinkField, LinkTarget, TaskLinks } from './recordLinkTypes';
 import * as path from 'node:path';
 import { statSync } from 'node:fs';
 import type { BacklogParser } from './BacklogParser';
@@ -16,7 +17,6 @@ import {
 
 type Kind = 'doc' | 'decision';
 type Project = { config?: string; key: string; root: string; backlog: string };
-export type LinkField = 'references' | 'documentation' | 'decisions' | 'modifiedFiles';
 export type Destination = {
   url?: string;
   project?: string;
@@ -242,7 +242,7 @@ export class RecordCatalog {
   }
 }
 
-export function displayTarget(target?: Destination) {
+export function displayTarget(target?: Destination): LinkTarget | undefined {
   if (!target) return;
   const d = target.kind === 'decision' ? (target.record as BacklogDecision) : undefined;
   return {
@@ -260,7 +260,7 @@ export function displayTarget(target?: Destination) {
     ]),
   };
 }
-export function taskLinks(task: Task, catalog: RecordCatalog) {
+export function taskLinks(task: Task, catalog: RecordCatalog): TaskLinks {
   const historical = isReadOnlyTask(task) || !!task.fieldSources?.content;
   const writable =
     catalog.projects.some((p) => p.key === catalog.current) &&
@@ -305,4 +305,3 @@ export function taskLinks(task: Task, catalog: RecordCatalog) {
     : [];
   return { writable, groups: groups.filter((g) => g.items.length || choices.length), choices };
 }
-export type TaskLinks = ReturnType<typeof taskLinks>;

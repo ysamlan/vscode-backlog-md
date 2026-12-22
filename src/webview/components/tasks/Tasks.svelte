@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { getReadOnlyTaskContext, type Task, type TaskConflict, type Milestone, type TaskStatus, type DashboardStats, type TabMode, type BacklogDocument, type BacklogDecision, type TaskIdDisplayMode, type PriorityOption } from '../../lib/types';
+  import { getReadOnlyTaskContext, type ExtensionMessage, type Task, type TaskConflict, type Milestone, type TaskStatus, type DashboardStats, type TabMode, type BacklogDocument, type BacklogDecision, type TaskIdDisplayMode, type PriorityOption } from '../../lib/types';
   import { DEFAULT_PRIORITY_OPTIONS } from '../../../core/priorityConfig';
   import { vscode, onMessage } from '../../stores/vscode.svelte';
   import { needsFeedback } from '../../../core/feedback';
@@ -76,7 +76,9 @@
   let activeEditedTaskId = $state<string | null>(null);
 
   // Message handlers
-  onMessage((message) => {
+  onMessage((payload) => {
+    // TasksController posts the shared discriminated union to both board surfaces.
+    const message = payload as ExtensionMessage;
     switch (message.type) {
       case 'statusesUpdated':
         columns = message.statuses.map((status: string) => ({
@@ -186,11 +188,11 @@
         break;
 
       case 'documentsUpdated':
-        documents = message.documents as BacklogDocument[];
+        documents = message.documents;
         break;
 
       case 'decisionsUpdated':
-        decisions = message.decisions as BacklogDecision[];
+        decisions = message.decisions;
         break;
 
       case 'configUpdated':
@@ -335,7 +337,7 @@
   // Kanban handlers
   function handleOpenTask(
     taskId: string,
-    taskMeta?: Pick<Task, 'filePath' | 'source' | 'branch'>
+    taskMeta?: Partial<Pick<Task, 'filePath' | 'source' | 'branch'>>
   ) {
     const message: {
       type: 'openTask';

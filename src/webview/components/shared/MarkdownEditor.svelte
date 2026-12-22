@@ -103,26 +103,17 @@
       setTimeout(() => {
         if (!editor) return;
         const newSel = editor.getSelection();
-        if (!newSel) return;
+        if (!newSel || newSel.row !== sel.row + 1 || editor.lines[sel.row] !== prevLine) return;
         const newLine = editor.lines[newSel.row];
         // Only patch if TinyMDE added just a bullet prefix
         if (!/^ {0,3}- $/.test(newLine)) return;
+        // Use the public range edit so TinyMDE sends the corrected text to
+        // the debounced save even when the user pauses after pressing Enter.
+        const end = { row: newSel.row, col: newLine.length };
         if (isEmpty) {
-          // Empty checklist item: clear previous line and new continuation
-          // (same behavior as TinyMDE for empty bullet items)
-          editor.lines[newSel.row - 1] = '';
-          editor.lineDirty[newSel.row - 1] = true;
-          editor.lines[newSel.row] = '';
-          editor.lineDirty[newSel.row] = true;
-          editor.updateFormatting();
-          editor.setSelection({ row: newSel.row, col: 0 });
+          editor.paste('\n', { row: sel.row, col: 0 }, end);
         } else {
-          // Extend "- " to "- [ ] "
-          const patched = newLine.replace(/^( {0,3}- )$/, '$1[ ] ');
-          editor.lines[newSel.row] = patched;
-          editor.lineDirty[newSel.row] = true;
-          editor.updateFormatting();
-          editor.setSelection({ row: newSel.row, col: patched.length });
+          editor.paste('[ ] ', { ...end }, end);
         }
       });
     });

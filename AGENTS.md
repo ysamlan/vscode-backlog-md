@@ -98,7 +98,8 @@ bun add --dev <package>     # dev dependency
 - `bun run test:cdp` - Run CDP cross-view integration tests (requires xvfb on headless Linux)
 - `bun run lint` - ESLint check
 - `bun run format` - Format with Prettier
-- `bun run typecheck` - TypeScript type checking
+- `bun run typecheck` - Check the extension with TypeScript and the webviews with svelte-check
+- `bun run typecheck:webview` - Check only the Svelte webviews
 - `bun run update:actions` - Update SHA-pinned GitHub Actions (actions-up, 7-day minimum age)
 - `bun run update:skills` - Update vendored agent skills tracked in `skills-lock.json` (canonical copies in `.agents/skills/`, symlinked into `.claude/skills/`)
 
@@ -575,28 +576,10 @@ agent-browser eval "window.postMessage({ type: 'noBacklogFolder' }, '*')"
 agent-browser eval "window.postMessage({ type: 'viewModeChanged', viewMode: 'list' }, '*')"
 ```
 
-# Svelte MCP guidance
+## Svelte webview edits
 
-You are able to use the Svelte MCP server, where you have access to comprehensive Svelte 5 and SvelteKit documentation. Here's how to use the available tools effectively:
+See [CONTRIBUTING.md](CONTRIBUTING.md#svelte-webviews) for optional plugin setup and CLI fallback. Never install a plugin or register a second Svelte server automatically.
 
-## Available MCP Tools:
-
-### 1. list-sections
-
-Use this FIRST to discover all available documentation sections. Returns a structured list with titles, use_cases, and paths.
-When asked about Svelte or SvelteKit topics, ALWAYS use this tool at the start of the chat to find relevant sections.
-
-### 2. get-documentation
-
-Retrieves full documentation content for specific sections. Accepts single or multiple sections.
-After calling the list-sections tool, you MUST analyze the returned documentation sections (especially the use_cases field) and then use the get-documentation tool to fetch ALL documentation sections that are relevant for the user's task.
-
-### 3. svelte-autofixer
-
-Analyzes Svelte code and returns issues and suggestions.
-You MUST use this tool whenever writing Svelte code before sending it to the user. Keep calling it until no issues or suggestions are returned.
-
-### 4. playground-link
-
-Generates a Svelte Playground link with the provided code.
-After completing the code, ask the user if they want a playground link. Only call this tool after user confirmation and NEVER if code was written to files in their project.
+- For `.svelte` components and `.svelte.ts` rune modules, use `svelte-code-writer` and `svelte-core-bestpractices` when available. For delegated Svelte work, use Claude Code's `svelte:svelte-file-editor` or the project's Codex `svelte-file-editor` role.
+- Start with `list-sections`, then `get-documentation` for the relevant sections. Run `svelte-autofixer` on each edited file, address applicable findings and rerun after corrections. Use the CLI equivalents when MCP is unavailable.
+- Run `bun run typecheck:webview` while iterating. The full `bun run typecheck` includes this check and runs in CI.

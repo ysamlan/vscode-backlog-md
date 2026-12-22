@@ -1,3 +1,4 @@
+import type { RelatedRecord, Relation } from './recordLinkTypes';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { BacklogParser } from './BacklogParser';
 import { readRecord, recordKey } from './contentRecords';
@@ -25,20 +26,6 @@ export function recordMentions(markdown: string) {
   };
   walk(tree);
   return found;
-}
-export type Relation = 'origin' | 'explicit' | 'mention' | 'predecessor' | 'successor' | 'current';
-export interface RelatedRecord {
-  relation: Relation;
-  kind: 'doc' | 'decision' | 'task';
-  project: string;
-  file: string;
-  id: string;
-  label: string;
-  title: string;
-  questionIndex?: number;
-  line?: number;
-  revision?: string;
-  archived?: boolean;
 }
 function questionLine(text: string, index: number) {
   const body = documentSource(text).body.replace(/\r\n/g, '\n');

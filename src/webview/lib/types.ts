@@ -65,7 +65,7 @@ export interface MilestoneStats {
  * Task detail view data sent from extension
  */
 export interface TaskDetailData {
-  recordLinks?: import('../../core/recordLinks').TaskLinks & { version: number };
+  recordLinks?: import('../../core/recordLinkTypes').TaskLinks & { version: number };
   focusQuestion?: number;
   questions?: {
     writable: boolean;
