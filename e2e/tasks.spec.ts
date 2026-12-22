@@ -223,6 +223,39 @@ async function setupListViewWithTasks(
 }
 
 test.describe('Tasks View', () => {
+  test('offers migration for retired MCP guidance and lets the user dismiss without running setup', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 350, height: 680 });
+    await setupTasksView(page);
+    await postMessageToWebview(page, { type: 'integrationBannerState', prompt: 'migrate' });
+    const banner = page.getByTestId('agent-setup-banner');
+    await expect(banner).toContainText('Backlog.md 2.x retired MCP');
+    await expect(banner.getByRole('button', { name: 'Review Setup' })).toBeVisible();
+    expect(await banner.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await clearPostedMessages(page);
+    await banner.getByRole('button', { name: 'Dismiss agent setup' }).click();
+    expect(await getLastPostedMessage(page)).toEqual({
+      type: 'dismissIntegrationBanner',
+      prompt: 'migrate',
+    });
+    expect(await getPostedMessages(page)).not.toContainEqual({ type: 'setupAgentIntegration' });
+    await postMessageToWebview(page, { type: 'integrationBannerState' });
+    await expect(banner).toBeHidden();
+  });
+
+  test('requests setup review on click and leaves the banner available after cancellation', async ({
+    page,
+  }) => {
+    await setupTasksView(page);
+    await postMessageToWebview(page, { type: 'integrationBannerState', prompt: 'setup' });
+    const banner = page.getByTestId('agent-setup-banner');
+    await expect(banner).not.toContainText('MCP');
+    await banner.getByRole('button', { name: 'Review Setup' }).click();
+    expect(await getLastPostedMessage(page)).toEqual({ type: 'setupAgentIntegration' });
+    await expect(banner).toBeVisible();
+  });
+
   test.describe('Initial State', () => {
     test.beforeEach(async ({ page }) => {
       await setupTasksView(page);

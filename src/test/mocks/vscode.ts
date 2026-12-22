@@ -36,6 +36,7 @@ export const Uri = {
 
 // Window mock implementation
 export const window = {
+  createTerminal: vi.fn(),
   createWebviewPanel: vi.fn(),
   showErrorMessage: vi.fn().mockResolvedValue(undefined),
   showWarningMessage: vi.fn().mockResolvedValue(undefined),
@@ -90,6 +91,7 @@ export const env = {
 
 // Workspace mock implementation
 export const workspace = {
+  isTrusted: true,
   workspaceFolders: undefined as { uri: { fsPath: string }; name: string }[] | undefined,
   getWorkspaceFolder: vi.fn((uri: { fsPath: string }) =>
     workspace.workspaceFolders?.find(

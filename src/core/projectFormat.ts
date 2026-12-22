@@ -1,7 +1,10 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { load } from 'js-yaml';
-import { normalizeProjectBacklogDirectory } from './resolveBacklogDirectory';
+import {
+  normalizeProjectBacklogDirectory,
+  resolveBacklogDirectory,
+} from './resolveBacklogDirectory';
 
 export type KnownFormat = '1.x' | '2.x';
 export type DataFormat = KnownFormat | 'ambiguous' | 'invalid' | 'unsupported';
@@ -33,6 +36,20 @@ function marker(config: Settings): DataFormat | undefined {
   const match = typeof version === 'string' && /^v?(\d+)\.\d+\.\d+$/.exec(version);
   if (!match) return 'invalid';
   return match[1] === '2' ? '2.x' : 'unsupported';
+}
+
+/** The CLI consults only its selected on-disk config, never a session choice. */
+export function hasStoredV2Marker(root: string): boolean {
+  const { configPath, configSource } = resolveBacklogDirectory(root);
+  if (!configPath) return false;
+  const settings = readSettings(readFileSync(configPath, 'utf8'));
+  // The 1.x resolver accepted both spellings. A 2.x CLI could silently pick a different folder.
+  if (configSource === 'root' && ('projectName' in settings || 'backlogDirectory' in settings)) {
+    throw new Error(
+      'Use project_name and backlog_directory in backlog.config.yml before running 2.x setup.'
+    );
+  }
+  return marker(settings) === '2.x';
 }
 
 function readOptional(file: string): string | undefined {

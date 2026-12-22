@@ -17,8 +17,7 @@ import { BacklogWriter } from '../core/BacklogWriter';
 import { getPriorityOptions, type PriorityOption } from '../core/priorityConfig';
 import { TaskDetailProvider } from './TaskDetailProvider';
 import { StatusCallbackRunner } from '../core/StatusCallbackRunner';
-import { detectIntegration } from '../core/AgentIntegrationDetector';
-import { BacklogCli } from '../core/BacklogCli';
+import { detectIntegration, integrationPrompt } from '../core/AgentIntegrationDetector';
 
 export type TasksViewMode =
   'kanban' | 'list' | 'drafts' | 'archived' | 'dashboard' | 'docs' | 'decisions';
@@ -135,32 +134,25 @@ export class TasksController {
    * Respects dismissal persisted in globalState.
    */
   async checkAndSendIntegrationState(): Promise<void> {
-    if (!this.host.isReady() || !this.workspaceRoot) return;
+    const root = this.workspaceRoot;
+    const parser = this.parser;
+    if (!this.host.isReady() || !root || !parser) return;
+    const status = await detectIntegration(root);
+    if (this.workspaceRoot !== root || this.parser !== parser || !this.host.isReady()) return;
+    const prompt = integrationPrompt(status, parser.format.resolve());
+    const dismissed = this.context?.globalState.get<boolean>(
+      this.integrationDismissalKey(prompt),
+      false
+    );
+    this.host.postMessage({
+      type: 'integrationBannerState',
+      prompt: dismissed ? undefined : prompt,
+    });
+  }
 
-    // Check if banner was dismissed for this workspace
-    const dismissKey = `backlog.integrationBannerDismissed.${this.workspaceRoot}`;
-    if (this.context?.globalState.get<boolean>(dismissKey, false)) {
-      this.host.postMessage({ type: 'integrationBannerState', show: false, cliAvailable: false });
-      return;
-    }
-
-    try {
-      const status = await detectIntegration(this.workspaceRoot);
-      if (status.hasAnyIntegration) {
-        this.host.postMessage({ type: 'integrationBannerState', show: false, cliAvailable: false });
-        return;
-      }
-
-      const cliPath = await BacklogCli.findOnPath();
-      this.host.postMessage({
-        type: 'integrationBannerState',
-        show: true,
-        cliAvailable: Boolean(cliPath),
-      });
-    } catch (error) {
-      console.error('[Backlog.md] Error checking integration status:', error);
-      this.host.postMessage({ type: 'integrationBannerState', show: false, cliAvailable: false });
-    }
+  private integrationDismissalKey(prompt?: 'setup' | 'migrate'): string {
+    const key = prompt === 'migrate' ? 'migrationBannerDismissed' : 'integrationBannerDismissed';
+    return `backlog.${key}.${this.workspaceRoot}`;
   }
 
   /**
@@ -309,6 +301,7 @@ export class TasksController {
     switch (message.type) {
       case 'refresh':
         await this.refresh();
+        await this.checkAndSendIntegrationState();
         break;
 
       case 'openTask': {
@@ -725,10 +718,10 @@ export class TasksController {
 
       case 'dismissIntegrationBanner': {
         if (this.context && this.workspaceRoot) {
-          const dismissKey = `backlog.integrationBannerDismissed.${this.workspaceRoot}`;
+          const dismissKey = this.integrationDismissalKey(message.prompt);
           await this.context.globalState.update(dismissKey, true);
         }
-        this.host.postMessage({ type: 'integrationBannerState', show: false, cliAvailable: false });
+        this.host.postMessage({ type: 'integrationBannerState' });
         break;
       }
 

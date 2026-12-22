@@ -25,7 +25,7 @@ You can think of it as Trello or a lightweight Jira - but that lives right in yo
 - **Editor Intelligence** — Autocomplete, clickable links, and hover info for Markdown task files
 - **Multi-backlog workspaces** — Switch between multiple backlog folders in the same workspace
 - **Advanced feature support** — Supports Backlog.md options like remote/cross-branch tasks
-- **Project-aware setup** — One-command setup for Backlog.md CLI
+- **Project-aware setup** — Review the CLI version and project directory before setting up agent instructions
 - **Theme Support** — Plays nice with Light, Dark, and High Contrast themes
 
 <details>
@@ -105,7 +105,7 @@ Open the Command Palette (Ctrl+Shift+P / Cmd+Shift+P) and type "Backlog":
 | **Backlog: Create Milestone**         | Create a new milestone                                    |
 | **Backlog: Open Task Markdown**       | Open the raw Markdown file for the current task           |
 | **Backlog: Select Active Backlog**    | Switch backlogs (in a multi-folder workspace)             |
-| **Backlog: Set Up Agent Integration** | Install Backlog.md CLI and configure AI agent integration |
+| **Backlog: Set Up Agent Integration** | Review the selected project’s CLI and run its agent setup |
 | **Backlog: Refresh**                  | Refresh tasks from disk                                   |
 
 ## Settings

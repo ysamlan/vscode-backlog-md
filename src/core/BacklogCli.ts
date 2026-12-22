@@ -1,8 +1,34 @@
-import { exec } from 'child_process';
+import { exec, execFile } from 'child_process';
+import { existsSync } from 'node:fs';
+import { win32 } from 'node:path';
 import { promisify } from 'util';
 import * as vscode from 'vscode';
 
 const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
+
+/** npm on Windows puts script shims ahead of native binaries in where.exe output. */
+export function windowsLauncher(
+  paths: string,
+  exists: (file: string) => boolean = existsSync
+): string | undefined {
+  for (const raw of paths.split(/\r?\n/)) {
+    const path = raw.trim();
+    if (!win32.isAbsolute(path)) continue;
+    if (/\.exe$/i.test(path)) return path;
+    const script = win32.join(win32.dirname(path), 'node_modules', 'backlog.md', 'cli.js');
+    if (exists(script)) return script;
+  }
+}
+
+export function cliLauncher(path: string) {
+  const script = /\.js$/i.test(path);
+  return {
+    executable: script ? process.execPath : path,
+    args: script ? [path] : [],
+    env: script ? { ELECTRON_RUN_AS_NODE: '1' } : {},
+  };
+}
 
 /**
  * Result of CLI availability check
@@ -28,6 +54,7 @@ export class BacklogCli {
       const { stdout } = await execAsync(
         process.platform === 'win32' ? 'where backlog' : 'which backlog'
       );
+      if (process.platform === 'win32') return windowsLauncher(stdout);
       return stdout.trim().split('\n')[0]?.trim() || undefined;
     } catch {
       return undefined;
@@ -51,7 +78,15 @@ export class BacklogCli {
       // Try to get version
       let version: string | undefined;
       try {
-        const { stdout: versionOutput } = await execAsync('backlog --version');
+        const launcher = cliLauncher(cliPath);
+        const { stdout: versionOutput } = await execFileAsync(
+          launcher.executable,
+          [...launcher.args, '--version'],
+          {
+            env: { ...process.env, ...launcher.env },
+            timeout: 5000,
+          }
+        );
         version = versionOutput.trim();
       } catch {
         // Version check failed, but binary exists

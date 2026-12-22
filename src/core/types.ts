@@ -415,7 +415,7 @@ export type WebviewMessage =
   | { type: 'openDecision'; decisionId: string }
   | { type: 'initBacklog'; mode: 'defaults' | 'customize' }
   | { type: 'setupAgentIntegration' }
-  | { type: 'dismissIntegrationBanner' };
+  | { type: 'dismissIntegrationBanner'; prompt?: 'setup' | 'migrate' };
 
 /**
  * Data source mode for task viewing
@@ -491,4 +491,4 @@ export type ExtensionMessage =
   | { type: 'documentData'; document: BacklogDocument; contentHtml: string }
   | { type: 'decisionData'; decision: BacklogDecision; sections: Record<string, string> }
   | { type: 'activeEditedTaskChanged'; taskId: string | null }
-  | { type: 'integrationBannerState'; show: boolean; cliAvailable: boolean };
+  | { type: 'integrationBannerState'; prompt?: 'setup' | 'migrate' };
