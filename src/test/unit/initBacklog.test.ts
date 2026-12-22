@@ -249,7 +249,7 @@ describe('initBacklog', () => {
       expect(fs.writeFileSync).toHaveBeenCalledWith(
         path.join('/workspace', 'backlog', 'config.yml'),
         expect.stringContaining('project_name: "Test"'),
-        'utf-8'
+        { encoding: 'utf-8', flag: 'wx' }
       );
     });
 
@@ -298,7 +298,7 @@ describe('initBacklog', () => {
       expect(fs.writeFileSync).toHaveBeenCalledWith(
         path.join('/my/project', 'backlog', 'config.yml'),
         expect.stringContaining('task_prefix: "feat"'),
-        'utf-8'
+        { encoding: 'utf-8', flag: 'wx' }
       );
     });
   });

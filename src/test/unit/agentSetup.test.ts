@@ -65,6 +65,20 @@ describe('explicit agent setup', () => {
       })
     );
   });
+  it('keeps an approved 2.x setup filesystem-only', async () => {
+    cli();
+    fs.writeFileSync(
+      join(root, 'backlog', 'config.yml'),
+      'backlog_data_version: v2.0.2\nfilesystem_only: true\n'
+    );
+    approve();
+    await run();
+    expect(vscode.window.createTerminal).toHaveBeenCalledWith(
+      expect.objectContaining({
+        shellArgs: [join(root, 'node_modules', 'backlog.md', 'cli.js'), 'init', '--no-git'],
+      })
+    );
+  });
   it('blocks a 2.x CLI when only the extension recognizes a camel-case root binding', async () => {
     cli();
     fs.writeFileSync(join(root, 'backlog.config.yml'), 'projectName: Old\nbacklog_data_version: 2');

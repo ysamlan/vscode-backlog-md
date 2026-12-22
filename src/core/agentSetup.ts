@@ -79,7 +79,12 @@ export async function setupAgentIntegration(
   const marked = version[1] === '2' && hasStoredV2Marker(root);
   const upgrade = version[1] === '2' && !marked;
   const action = upgrade ? 'Upgrade and Set Up' : 'Set Up';
+  const withoutGit = async () =>
+    version[1] === '2' && (await parser.getConfig()).filesystem_only === true;
+  const filesystemOnly = await withoutGit();
+  if (!isCurrent() || !vscode.workspace.isTrusted) return;
   const effects = [
+    filesystemOnly ? 'This project uses local files only. Setup will run with --no-git.' : '',
     `Directory: ${root}`,
     `CLI: ${cli.path}`,
     upgrade
@@ -98,9 +103,11 @@ export async function setupAgentIntegration(
   );
   if (answer !== action || !isCurrent() || !vscode.workspace.isTrusted) return;
   const latest = await resolveCli(root);
+  const stillFilesystemOnly = await withoutGit();
   if (
     !isCurrent() ||
     !vscode.workspace.isTrusted ||
+    stillFilesystemOnly !== filesystemOnly ||
     latest?.path !== cli.path ||
     latest?.version !== cli.version ||
     (version[1] === '2' && hasStoredV2Marker(root) !== marked) ||
@@ -116,7 +123,7 @@ export async function setupAgentIntegration(
     name: 'Backlog Agent Setup',
     cwd: root,
     shellPath: launcher.executable,
-    shellArgs: [...launcher.args, 'init'],
+    shellArgs: [...launcher.args, 'init', ...(filesystemOnly ? ['--no-git'] : [])],
     // Both 1.x and 2.x prefer BACKLOG_CWD over the terminal's current directory.
     env: { BACKLOG_CWD: root, ...launcher.env },
   });
