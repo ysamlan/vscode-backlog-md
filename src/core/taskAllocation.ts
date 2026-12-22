@@ -1,3 +1,4 @@
+import { checkStorage } from './storagePaths';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { execFile } from 'node:child_process';
@@ -158,6 +159,7 @@ export async function reserveTasks(
   for (const directory of roots)
     for (const folder of TASK_FOLDERS) {
       const dir = path.join(directory, folder);
+      checkStorage(directory, dir);
       let files: string[];
       try {
         files = fs.readdirSync(dir);
@@ -167,6 +169,7 @@ export async function reserveTasks(
       }
       for (const file of files) {
         if (!file.endsWith('.md')) continue;
+        checkStorage(dir, file);
         const info = read(fs.readFileSync(path.join(dir, file), 'utf8'));
         reserve(file, info);
         if (directory === backlog && folder === 'tasks') {

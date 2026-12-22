@@ -42,6 +42,11 @@
   // Handle messages from extension
   onMessage((message) => {
     switch (message.type) {
+      case 'flushEdits':
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        window.dispatchEvent(new Event('backlog-flush-edits'));
+        vscode.postMessage({ type: 'editsFlushed', requestId: message.requestId });
+        break;
       case 'taskData':
         {
           const data = message.data as TaskDetailData;

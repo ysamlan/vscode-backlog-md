@@ -1,10 +1,11 @@
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { realpathSync, existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { load } from 'js-yaml';
 import {
   normalizeProjectBacklogDirectory,
   resolveBacklogDirectory,
 } from './resolveBacklogDirectory';
+import { checkStorage, checkProjectStorage, localPath } from './storagePaths';
 import { bodyStart, findQuestionSection } from './sectionScanner';
 
 export type KnownFormat = '1.x' | '2.x';
@@ -97,15 +98,47 @@ export class ProjectFormat {
   private recordEvidence?: boolean;
   onBlocked?: (format: Exclude<DataFormat, '1.x'>, message: string) => void;
 
+  private readonly physicalRoot?: string;
   constructor(
     readonly backlogPath: string,
     private projectRoot?: string
-  ) {}
+  ) {
+    if (projectRoot && existsSync(projectRoot)) this.physicalRoot = realpathSync(projectRoot);
+  }
+
+  /** The opened folder can itself be an alias, but it cannot change targets
+   * under the current editor, even if a new target has identical IDs. */
+  private checkLocation() {
+    const dir = this.projectRoot ?? ownerOf(this.backlogPath);
+    if (this.physicalRoot && realpathSync(dir) !== this.physicalRoot)
+      throw new Error('The selected project moved. Reopen the project before editing.');
+    checkStorage(dir, 'backlog.config.yml');
+    checkStorage(dir, this.backlogPath);
+    checkStorage(this.backlogPath, 'config.yml');
+    checkStorage(this.backlogPath, 'config.yaml');
+    return dir;
+  }
+
+  canReadStorage(): boolean {
+    try {
+      this.checkLocation();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  get sessionChoice() {
+    this.resolve();
+    return this.choice;
+  }
 
   invalidateRecords(filePath?: string): void {
     if (filePath && this.recordEvidence === false) {
       // A normal autosave only needs to check the changed file.
       try {
+        this.checkLocation();
+        checkStorage(this.backlogPath, filePath);
         this.recordEvidence = hasNewFields(readOptional(filePath) ?? '');
         return;
       } catch {
@@ -120,7 +153,7 @@ export class ProjectFormat {
     if (this.recordEvidence !== undefined) return this.recordEvidence;
     for (const folder of ['tasks', 'drafts', 'completed', 'archive/tasks', 'archive/drafts']) {
       const dir = join(this.backlogPath, folder);
-      if (!existsSync(dir)) continue;
+      if (!localPath(this.backlogPath, dir) || !existsSync(dir)) continue;
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
         if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
         const text = readFileSync(join(dir, entry.name), 'utf8');
@@ -136,7 +169,8 @@ export class ProjectFormat {
 
   resolve(target?: string): DataFormat {
     try {
-      const projectRoot = this.projectRoot ?? ownerOf(this.backlogPath);
+      const projectRoot = this.checkLocation();
+      if (target) checkStorage(this.backlogPath, target);
       const root = readOptional(join(projectRoot, 'backlog.config.yml'));
       const folder =
         readOptional(join(this.backlogPath, 'config.yml')) ??
@@ -201,6 +235,8 @@ export class ProjectFormat {
   }
 
   assertLegacyWrite(target?: string): void {
+    checkProjectStorage(this.checkLocation(), this.backlogPath);
+    if (target) checkStorage(this.backlogPath, target);
     const format = this.resolve(target);
     if (format === '1.x') return;
     this.onBlocked?.(format, refusal[format]);
@@ -209,6 +245,8 @@ export class ProjectFormat {
 
   /** Only for operations with writers for both formats. Pin the choice across async reads. */
   taskEditFormat(target?: string, expected?: KnownFormat): KnownFormat {
+    checkProjectStorage(this.checkLocation(), this.backlogPath);
+    if (target) checkStorage(this.backlogPath, target);
     const format = this.resolve(target);
     if (format !== '1.x' && format !== '2.x') {
       this.onBlocked?.(format, refusal[format]);

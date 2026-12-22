@@ -90,7 +90,22 @@ export class TasksController {
     return { taskIdDisplay };
   }
 
-  setParser(parser: BacklogParser): void {
+  private session = 0;
+
+  get projectSession() {
+    return this.session;
+  }
+
+  async receive(message: WebviewMessage & { session?: string }) {
+    if ((message.session ?? '0') !== String(this.session)) return;
+    await this.handleMessage(message);
+  }
+
+  setParser(parser: BacklogParser | undefined): void {
+    this.session++;
+    this.activeEditedTaskId = null;
+    this.dataSourceMode = 'local-only';
+    this.dataSourceReason = undefined;
     this.displayed.clear();
     this.parser = parser;
   }
@@ -173,15 +188,18 @@ export class TasksController {
       return;
     }
 
+    const parser = this.parser;
     try {
       if (this.viewMode === 'completed' && this.parser.format?.resolve() !== '2.x')
         this.viewMode = 'archived';
+
       // Determine which tasks to load based on mode (the dashboard sends config itself)
       if (this.viewMode === 'dashboard') {
         await this.refreshDashboard();
         return;
       }
       await this.postConfig();
+      if (parser !== this.parser) return;
 
       if (this.viewMode === 'docs') {
         await this.refreshDocuments();
@@ -197,6 +215,7 @@ export class TasksController {
 
       // Activate cross-branch mode from config
       const config = await this.parser.getConfig();
+      if (parser !== this.parser) return;
       if (this.parser.format?.resolve() === '2.x') {
         this.dataSourceMode =
           config.check_active_branches !== false && !config.filesystem_only
@@ -223,7 +242,6 @@ export class TasksController {
         taskLoader = this.parser.getTasks();
       }
 
-      const parser = this.parser;
       const [
         tasks,
         statuses,
@@ -329,6 +347,7 @@ export class TasksController {
       const draftCount = this.viewMode === 'drafts' ? tasks.length : draftCountFromFolder;
       this.host.postMessage({ type: 'draftCountUpdated', count: draftCount });
     } catch (error) {
+      if (this.parser !== parser) return;
       console.error('[Backlog.md] Error refreshing Tasks view:', error);
       this.host.postMessage({ type: 'error', message: 'Failed to load tasks' });
     }
@@ -362,6 +381,11 @@ export class TasksController {
   }
 
   async handleMessage(message: WebviewMessage): Promise<void> {
+    const origin = this.parser;
+    const reply = (message: ExtensionMessage) => {
+      if (origin === this.parser) this.host.postMessage(message);
+    };
+    const refresh = () => (origin === this.parser ? this.refresh() : undefined);
     switch (message.type) {
       case 'openConflictFile': {
         const parser = this.parser;
@@ -375,7 +399,7 @@ export class TasksController {
         break;
       }
       case 'refresh':
-        await this.refresh();
+        await refresh();
         await this.checkAndSendIntegrationState();
         break;
 
@@ -435,7 +459,7 @@ export class TasksController {
         const visible = this.displayed.get(taskId);
         const task = visible ?? (await parser.getTask(taskId));
         if (task && isReadOnlyTask(task)) {
-          this.host.postMessage({
+          reply({
             type: 'taskUpdateError',
             taskId,
             originalStatus: task.status,
@@ -470,7 +494,7 @@ export class TasksController {
                   ...(drop ? { drop } : {}),
                 })
               : await this.writer.updateTask(taskId, updates, parser);
-          if (movedId) await this.refresh();
+          if (movedId) await refresh();
 
           // Run status change callback
           if (task) {
@@ -486,7 +510,8 @@ export class TasksController {
                 oldStatus: originalStatus,
                 newStatus: message.status,
                 taskTitle: task.title,
-              }
+              },
+              parser.getProjectRoot?.()
             );
           }
 
@@ -502,17 +527,17 @@ export class TasksController {
           }
 
           // Send success - no need to refresh since we did optimistic update
-          this.host.postMessage({ type: 'taskUpdateSuccess', taskId });
+          reply({ type: 'taskUpdateSuccess', taskId });
         } catch (error) {
           if (!(error instanceof TaskChangeCancelled))
             console.error('Error updating task status:', error);
-          this.host.postMessage({
+          reply({
             type: 'taskUpdateError',
             taskId,
             originalStatus,
             message: error instanceof Error ? error.message : 'Failed to update task status',
           });
-          if (parser === this.parser && parser.format?.resolve() === '2.x') await this.refresh();
+          if (parser === this.parser && parser.format?.resolve() === '2.x') await refresh();
         }
         break;
       }
@@ -524,7 +549,7 @@ export class TasksController {
         const visible = this.displayed.get(taskId);
         const task = visible ?? (await parser.getTask(taskId));
         if (!task) {
-          this.host.postMessage({
+          reply({
             type: 'taskUpdateError',
             taskId,
             originalStatus: 'To Do',
@@ -533,7 +558,7 @@ export class TasksController {
           break;
         }
         if (isReadOnlyTask(task)) {
-          this.host.postMessage({
+          reply({
             type: 'taskUpdateError',
             taskId,
             originalStatus: task.status,
@@ -559,17 +584,17 @@ export class TasksController {
             ? await this.writer.updateTask(taskId, updates, parser, undefined, { visible })
             : await this.writer.updateTask(taskId, updates, parser);
           await notifyStatusChange(parser, task, movedId || taskId, updates.status);
-          if (movedId) await this.refresh();
-          this.host.postMessage({ type: 'taskUpdateSuccess', taskId });
+          if (movedId) await refresh();
+          reply({ type: 'taskUpdateSuccess', taskId });
         } catch (error) {
           console.error('Error updating task:', error);
-          this.host.postMessage({
+          reply({
             type: 'taskUpdateError',
             taskId,
             originalStatus: task.status,
             message: error instanceof Error ? error.message : 'Failed to update task',
           });
-          if (parser === this.parser && parser.format?.resolve() === '2.x') await this.refresh();
+          if (parser === this.parser && parser.format?.resolve() === '2.x') await refresh();
         }
         break;
       }
@@ -585,8 +610,9 @@ export class TasksController {
         }
         const taskId = message.taskId;
         const task = await this.parser.getTask(taskId);
+        if (origin !== this.parser) break;
         if (task && isReadOnlyTask(task)) {
-          this.host.postMessage({
+          reply({
             type: 'taskUpdateError',
             taskId,
             originalStatus: task.status,
@@ -596,12 +622,12 @@ export class TasksController {
         }
         try {
           await this.writer.updateTask(taskId, { ordinal: message.ordinal }, this.parser);
-          this.host.postMessage({ type: 'taskUpdateSuccess', taskId });
+          reply({ type: 'taskUpdateSuccess', taskId });
         } catch (error) {
           console.error('Error reordering task:', error);
           // For reorder errors, just remove saving state - no need to restore position
           // since the UI already shows the new position optimistically
-          this.host.postMessage({ type: 'taskUpdateSuccess', taskId });
+          reply({ type: 'taskUpdateSuccess', taskId });
         }
         break;
       }
@@ -614,22 +640,22 @@ export class TasksController {
             await this.checkDrop(message.updates.map((row) => row.taskId));
             for (const update of message.updates)
               await this.writer.updateTask(update.taskId, { ordinal: update.ordinal }, parser);
-            for (const { taskId } of message.updates)
-              this.host.postMessage({ type: 'taskUpdateSuccess', taskId });
+            for (const { taskId } of message.updates) reply({ type: 'taskUpdateSuccess', taskId });
           } catch (error) {
             for (const { taskId } of message.updates)
-              this.host.postMessage({
+              reply({
                 type: 'taskUpdateError',
                 taskId,
                 originalStatus: this.displayed.get(taskId)?.status ?? '',
                 message: error instanceof Error ? error.message : 'Cannot reorder these cards.',
               });
-            await this.refresh();
+            await refresh();
           }
           break;
         }
         const readonlyTasks: Task[] = [];
         for (const update of message.updates) {
+          if (origin !== this.parser) return;
           const task = await this.parser.getTask(update.taskId);
           if (task && isReadOnlyTask(task)) {
             readonlyTasks.push(task);
@@ -637,7 +663,7 @@ export class TasksController {
         }
         if (readonlyTasks.length > 0) {
           for (const task of readonlyTasks) {
-            this.host.postMessage({
+            reply({
               type: 'taskUpdateError',
               taskId: task.id,
               originalStatus: task.status,
@@ -646,7 +672,7 @@ export class TasksController {
           }
           for (const update of message.updates) {
             if (!readonlyTasks.some((t) => t.id === update.taskId)) {
-              this.host.postMessage({ type: 'taskUpdateSuccess', taskId: update.taskId });
+              reply({ type: 'taskUpdateSuccess', taskId: update.taskId });
             }
           }
           break;
@@ -654,17 +680,18 @@ export class TasksController {
         try {
           // Update all tasks with new ordinals
           for (const update of message.updates) {
+            if (origin !== this.parser) return;
             await this.writer.updateTask(update.taskId, { ordinal: update.ordinal }, this.parser);
           }
           // Send success for each task
           for (const update of message.updates) {
-            this.host.postMessage({ type: 'taskUpdateSuccess', taskId: update.taskId });
+            reply({ type: 'taskUpdateSuccess', taskId: update.taskId });
           }
         } catch (error) {
           console.error('Error reordering tasks:', error);
           // For reorder errors, just remove saving state
           for (const update of message.updates) {
-            this.host.postMessage({ type: 'taskUpdateSuccess', taskId: update.taskId });
+            reply({ type: 'taskUpdateSuccess', taskId: update.taskId });
           }
         }
         break;
@@ -690,7 +717,7 @@ export class TasksController {
         if (confirmation === 'Archive' && this.parser === parser) {
           try {
             await this.writer.archiveTask(message.taskId, parser, task);
-            await this.refresh();
+            await refresh();
           } catch (error) {
             vscode.window.showErrorMessage(`Failed to archive: ${error}`);
           }
@@ -702,6 +729,7 @@ export class TasksController {
         if (!this.parser || !message.taskId) break;
         const draft =
           this.displayed.get(message.taskId) ?? (await this.parser.getTask(message.taskId));
+        if (origin !== this.parser) break;
         if (draft && isReadOnlyTask(draft)) {
           vscode.window.showErrorMessage(
             `Cannot promote draft: ${draft.id} is read-only from ${getReadOnlyTaskContext(draft)}.`
@@ -714,7 +742,7 @@ export class TasksController {
               expected: draft,
             });
           else await this.writer.promoteDraft(message.taskId, this.parser);
-          await this.refresh();
+          await refresh();
         } catch (error) {
           if (!(error instanceof TaskChangeCancelled))
             vscode.window.showErrorMessage(`Failed to promote draft: ${error}`);
@@ -737,7 +765,7 @@ export class TasksController {
           if (task.fileRevision)
             await this.writer.restoreArchivedTask(message.taskId, parser, task);
           else await this.writer.restoreArchivedTask(message.taskId, parser);
-          await this.refresh();
+          await refresh();
         } catch (error) {
           vscode.window.showErrorMessage(`Failed to restore task: ${error}`);
         }
@@ -751,7 +779,7 @@ export class TasksController {
         if (!task || isReadOnlyTask(task) || parser !== this.parser) break;
         try {
           if (await confirmDeletion(task, parser, this.writer, () => this.parser === parser))
-            await this.refresh();
+            await refresh();
         } catch (error) {
           vscode.window.showErrorMessage('Failed to delete task. ' + error);
         }
@@ -762,10 +790,11 @@ export class TasksController {
         if (!this.parser) break;
         try {
           const completedTasks = await this.parser.getCompletedTasks();
-          this.host.postMessage({ type: 'completedTasksUpdated', tasks: completedTasks });
+          if (origin !== this.parser) break;
+          reply({ type: 'completedTasksUpdated', tasks: completedTasks });
         } catch (error) {
           console.error('[Backlog.md] Error loading completed tasks:', error);
-          this.host.postMessage({ type: 'error', message: 'Failed to load completed tasks' });
+          reply({ type: 'error', message: 'Failed to load completed tasks' });
         }
         break;
       }
@@ -815,7 +844,7 @@ export class TasksController {
           );
         }
         // Notify webview
-        this.host.postMessage({
+        reply({
           type: 'columnCollapseChanged',
           collapsedColumns: Array.from(this.collapsedColumns),
         });
@@ -832,7 +861,7 @@ export class TasksController {
           );
         }
         // Notify webview (for consistency, though UI already updated)
-        this.host.postMessage({
+        reply({
           type: 'milestoneGroupingChanged',
           enabled: this.milestoneGrouping,
         });
@@ -858,7 +887,7 @@ export class TasksController {
           const dismissKey = this.integrationDismissalKey(message.prompt);
           await this.context.globalState.update(dismissKey, true);
         }
-        this.host.postMessage({ type: 'integrationBannerState' });
+        reply({ type: 'integrationBannerState' });
         break;
       }
 
@@ -877,7 +906,7 @@ export class TasksController {
           );
         }
         // Notify webview
-        this.host.postMessage({
+        reply({
           type: 'milestoneCollapseChanged',
           collapsedMilestones: Array.from(this.collapsedMilestones),
         });
@@ -977,13 +1006,14 @@ export class TasksController {
   async refreshDocuments(): Promise<void> {
     if (!this.host.isReady() || !this.parser) return;
 
+    const parser = this.parser;
     try {
-      const parser = this.parser;
       const documents = await parser.getDocuments();
       if (this.parser !== parser) return;
       this.host.postMessage({ type: 'activeTabChanged', tab: 'docs' });
       this.host.postMessage({ type: 'documentsUpdated', documents });
     } catch (error) {
+      if (this.parser !== parser) return;
       console.error('[Backlog.md] Error refreshing documents:', error);
       this.host.postMessage({ type: 'error', message: 'Failed to load documents' });
     }
@@ -995,13 +1025,14 @@ export class TasksController {
   async refreshDecisions(): Promise<void> {
     if (!this.host.isReady() || !this.parser) return;
 
+    const parser = this.parser;
     try {
-      const parser = this.parser;
       const decisions = await parser.getDecisions();
       if (this.parser !== parser) return;
       this.host.postMessage({ type: 'activeTabChanged', tab: 'decisions' });
       this.host.postMessage({ type: 'decisionsUpdated', decisions });
     } catch (error) {
+      if (this.parser !== parser) return;
       console.error('[Backlog.md] Error refreshing decisions:', error);
       this.host.postMessage({ type: 'error', message: 'Failed to load decisions' });
     }
@@ -1022,6 +1053,7 @@ export class TasksController {
     if (!this.parser) return;
     const parser = this.parser;
     const config = await parser.getConfig();
+    if (parser !== this.parser) return;
     if (['docs', 'decisions', 'dashboard'].includes(this.viewMode)) {
       const history =
         parser.format?.resolve() === '2.x'
@@ -1045,9 +1077,11 @@ export class TasksController {
   async refreshDashboard(): Promise<void> {
     if (!this.host.isReady() || !this.parser) return;
 
+    const owner = this.parser;
     try {
       // The dashboard lists the current priorities, even when switched to from another tab
       await this.postConfig();
+      if (owner !== this.parser) return;
       const [tasks, completedTasks, statuses, priorities] = await Promise.all([
         this.parser.format?.resolve() === '2.x'
           ? this.parser.getTasksWithCrossBranch()
@@ -1056,9 +1090,11 @@ export class TasksController {
         this.parser.getStatuses(),
         this.parser.getPriorityOptions(),
       ]);
+      if (owner !== this.parser) return;
       const stats = this.computeStatistics(tasks, completedTasks.length, statuses, priorities);
       this.host.postMessage({ type: 'statsUpdated', stats });
     } catch (error) {
+      if (this.parser !== owner) return;
       console.error('[Backlog.md] Error refreshing dashboard stats:', error);
       this.host.postMessage({ type: 'error', message: 'Failed to load statistics' });
     }

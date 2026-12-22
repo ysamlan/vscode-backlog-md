@@ -16,8 +16,11 @@ export abstract class BaseViewProvider implements vscode.WebviewViewProvider {
     protected readonly context?: vscode.ExtensionContext
   ) {}
 
-  setParser(parser: BacklogParser): void {
+  protected session = 0;
+  setParser(parser: BacklogParser | undefined): void {
     this.parser = parser;
+    this.session++;
+    if (this._view) this._view.webview.html = this.getHtmlContent(this._view.webview);
   }
 
   /**
@@ -42,6 +45,9 @@ export abstract class BaseViewProvider implements vscode.WebviewViewProvider {
   ): void | Thenable<void> {
     console.log(`[Backlog.md] resolveWebviewView called for ${this.viewType}`);
     this._view = webviewView;
+    webviewView.onDidDispose?.(() => {
+      if (this._view === webviewView) this._view = undefined;
+    });
 
     webviewView.webview.options = {
       enableScripts: true,
@@ -54,6 +60,11 @@ export abstract class BaseViewProvider implements vscode.WebviewViewProvider {
     // Handle messages from the webview
     webviewView.webview.onDidReceiveMessage(async (message: WebviewMessage) => {
       console.log(`[Backlog.md] Received message from ${this.viewType}:`, message.type);
+      if (
+        this._view !== webviewView ||
+        String(this.session) !== ((message as { session?: string }).session ?? '0')
+      )
+        return;
       await this.handleMessage(message);
     });
 

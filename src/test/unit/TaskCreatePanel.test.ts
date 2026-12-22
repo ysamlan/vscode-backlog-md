@@ -108,7 +108,7 @@ describe('TaskCreatePanel', () => {
         vscode.ViewColumn.One,
         expect.objectContaining({
           enableScripts: true,
-          retainContextWhenHidden: false,
+          retainContextWhenHidden: true,
         })
       );
     });
@@ -175,6 +175,24 @@ describe('TaskCreatePanel', () => {
   describe('autosave', () => {
     beforeEach(() => {
       showPanel();
+    });
+
+    it('saves the old draft before leaving, ignoring queued promotion in a new project', async () => {
+      TaskCreatePanel.leaveProject();
+      expect(mockWebview.postMessage).toHaveBeenCalledWith({ type: 'leaveProject' });
+      await messageHandler({ type: 'createTask', title: 'Late' });
+      await messageHandler({
+        type: 'saveBeforeLeaving',
+        title: 'Unsent title',
+        description: 'Pending',
+      });
+      expect(mockWriter.promoteDraft).not.toHaveBeenCalled();
+      expect(mockWriter.updateTask).toHaveBeenCalledWith(
+        'DRAFT-1',
+        { title: 'Unsent title', description: 'Pending' },
+        mockParser
+      );
+      expect(mockPanel.dispose).toHaveBeenCalled();
     });
 
     it('should update draft on autosave message', async () => {

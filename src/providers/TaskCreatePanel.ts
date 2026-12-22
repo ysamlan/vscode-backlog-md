@@ -29,6 +29,20 @@ export class TaskCreatePanel {
   private pending: Promise<void>;
   private hasContent = false;
   private closedIntentionally = false;
+  private detached = false;
+
+  /** Ask the old form for any text still waiting on its debounce timer.
+   * All saves stay queued on the original parser and draft identity. */
+  static leaveProject() {
+    const previous = this.currentPanel;
+    if (!previous) return;
+    this.currentPanel = undefined;
+    previous.detached = true;
+    previous.panel.title = 'Draft — ' + previous.backlogPath;
+    void previous.panel.webview.postMessage({ type: 'leaveProject' }).then((delivered) => {
+      if (!delivered) previous.panel.dispose();
+    });
+  }
 
   private constructor(
     extensionUri: vscode.Uri,
@@ -50,7 +64,7 @@ export class TaskCreatePanel {
       {
         enableScripts: true,
         localResourceRoots: [extensionUri],
-        retainContextWhenHidden: false,
+        retainContextWhenHidden: true,
       }
     );
 
@@ -144,6 +158,28 @@ export class TaskCreatePanel {
     milestone?: string;
     milestoneTitle?: string;
   }): Promise<void> {
+    if (this.detached) {
+      if (message.type === 'saveBeforeLeaving') {
+        if (message.title?.trim() || message.description?.trim() || message.milestone) {
+          const saved = await this.handleAutosave(
+            message.title ?? '',
+            message.description ?? '',
+            message.milestone ?? ''
+          );
+          if (!saved) {
+            this.hasContent = true;
+            void vscode.window.showWarningMessage(
+              'Could not save the draft in ' +
+                this.backlogPath +
+                '. Copy your text from the open draft before closing.'
+            );
+            return;
+          }
+        }
+        this.panel.dispose();
+      }
+      return;
+    }
     switch (message.type) {
       case 'createTask':
         await this.handleCreateTask(
@@ -178,8 +214,8 @@ export class TaskCreatePanel {
     title: string,
     description: string,
     milestoneInput: string
-  ): Promise<void> {
-    if (!this.draftId) return;
+  ): Promise<boolean> {
+    if (!this.draftId) return false;
 
     try {
       const trimmedTitle = title.trim();
@@ -196,8 +232,9 @@ export class TaskCreatePanel {
         this.hasContent = true;
       }
       await this.panel.webview.postMessage({ type: 'autosaved' });
+      return true;
     } catch {
-      // Autosave failures are silent — user can still submit
+      return false;
     }
   }
 
@@ -245,7 +282,7 @@ export class TaskCreatePanel {
       this.closedIntentionally = true;
       this.panel.dispose();
 
-      this.providers.taskDetailProvider.openTask(newTaskId);
+      if (!this.detached) this.providers.taskDetailProvider.openTask(newTaskId);
     } catch (error) {
       await this.panel.webview.postMessage({
         type: 'error',
@@ -315,7 +352,7 @@ export class TaskCreatePanel {
    * Deletes empty drafts, keeps drafts with content.
    */
   private async handleDispose(): Promise<void> {
-    TaskCreatePanel.currentPanel = undefined;
+    if (TaskCreatePanel.currentPanel === this) TaskCreatePanel.currentPanel = undefined;
     await this.pending;
 
     // If closed intentionally (submit/discard), cleanup already handled
@@ -636,6 +673,14 @@ export class TaskCreatePanel {
             const message = event.data;
 
             switch (message.type) {
+                case 'leaveProject':
+                    clearTimeout(autosaveTimer);
+                    titleInput.readOnly = true;
+                    descriptionTextarea.readOnly = true;
+                    milestoneInput.disabled = true;
+                    createBtn.disabled = true;
+                    vscode.postMessage({type:'saveBeforeLeaving', title:titleInput.value, description:descriptionTextarea.value, milestone:milestoneInput.value});
+                    break;
                 case 'validationError':
                     if (message.field === 'title') {
                         titleInput.classList.add('error');

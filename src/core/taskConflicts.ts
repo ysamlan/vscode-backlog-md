@@ -1,3 +1,4 @@
+import { checkStorage } from './storagePaths';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { taskGraph } from './taskGraph';
@@ -111,6 +112,7 @@ export async function taskConflicts(
         if (directory) {
           for (const folder of TASK_FOLDERS) {
             const dir = path.join(directory, folder);
+            checkStorage(directory, dir);
             if (!fs.existsSync(dir)) continue;
             for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
               if (!entry.isFile() || !entry.name.endsWith('.md')) continue;

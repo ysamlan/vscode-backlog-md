@@ -34,6 +34,7 @@ export async function notifyStatusChange(
       oldStatus: task.status,
       newStatus: status,
       taskTitle: task.title,
-    }
+    },
+    parser.getProjectRoot?.()
   );
 }

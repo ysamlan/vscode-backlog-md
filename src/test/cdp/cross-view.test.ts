@@ -16,6 +16,7 @@ import * as path from 'path';
 import {
   sleep,
   cdpEval,
+  cdpKeyPress,
   cdpScreenshot,
   executeCommand,
   dismissNotifications,
@@ -248,6 +249,70 @@ describe('Cross-view CDP tests', () => {
       fs.writeFileSync(config, previous);
     }
   }, 45_000);
+
+  it('switches from a root to a child with the same task ID and writes only to the child', async () => {
+    const cdp = instance.cdp;
+    const config = path.join(workspacePath, 'backlog/config.yml');
+    const previous = fs.readFileSync(config, 'utf8');
+    const original = taskFilePath(workspacePath, 'task-1 - Test-task-for-e2e.md');
+    const before = fs.readFileSync(original, 'utf8');
+    const child = fs.mkdtempSync(path.join(workspacePath, 'frontend-'));
+    const name = path.basename(child);
+    const dir = path.join(child, '.backlog');
+    const task = path.join(dir, 'tasks/task-1.md');
+    const pick = async (down: boolean) => {
+      await executeCommand(cdp, 'backlog.selectBacklog');
+      await expect
+        .poll(() => cdpEval(cdp, "document.querySelector('.quick-input-widget')?.innerText"), {
+          timeout: 10000,
+        })
+        .toContain('Frontend board');
+      if (down) await cdpKeyPress(cdp, 'ArrowDown');
+      await cdpKeyPress(cdp, 'Enter');
+      clearWebviewSessionCache();
+    };
+    try {
+      fs.mkdirSync(path.dirname(task), { recursive: true });
+      const marker = '\nbacklog_data_version: v2.0.2\nfilesystem_only: true\n';
+      fs.writeFileSync(path.join(dir, 'config.yml'), 'project_name: Frontend board' + marker);
+      fs.writeFileSync(
+        task,
+        '---\nid: TASK-1\ntitle: Only in child\nstatus: To Do\nassignee: []\ndependencies: []\n---\n'
+      );
+      fs.writeFileSync(config, previous + marker + 'projects: [' + name + ']\n');
+      await executeCommand(cdp, 'backlog.openKanban');
+      await expect
+        .poll(() => cdpEval(cdp, "document.querySelector('.statusbar')?.innerText"), {
+          timeout: 12000,
+        })
+        .toContain('(.)');
+      await waitForElement(cdp, 'tasks', '[data-task-id="TASK-1"]');
+      await clickInWebview(cdp, 'tasks', '[data-task-id="TASK-1"]');
+      await waitForWebviewContent(cdp, 'preview', 'TASK-1');
+      await pick(true);
+      await waitForWebviewContent(cdp, 'tasks', 'Only in child');
+      await expect.poll(() => getWebviewTextContent(cdp, 'preview')).not.toContain('TASK-1');
+      await clickInWebview(cdp, 'tasks', '[data-task-id="TASK-1"]');
+      await waitForWebviewContent(cdp, 'preview', 'Only in child');
+      expect(
+        await setSelectValueInWebview(
+          cdp,
+          'preview',
+          '[data-testid="compact-status-select"]',
+          'In Progress'
+        )
+      ).toBe(true);
+      await waitForFileContent(task, 'status: In Progress');
+      expect(fs.readFileSync(original, 'utf8')).toBe(before);
+      await pick(false);
+      await waitForWebviewContent(cdp, 'tasks', 'TASK-2');
+    } finally {
+      fs.writeFileSync(config, previous);
+      fs.rmSync(child, { recursive: true, force: true });
+      clearWebviewSessionCache();
+      await executeCommand(cdp, 'backlog.showKanbanView');
+    }
+  }, 60000);
 
   it('opens same-named 2.x Docs by path without adopting either file', async () => {
     const cdp = instance.cdp;

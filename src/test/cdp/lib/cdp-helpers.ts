@@ -123,6 +123,7 @@ export async function cdpKeyCombo(cdp: CdpClient, key: string, modifiers: number
  * Ctrl=2, Shift=8, Alt=1 → Ctrl+Shift+Alt = 11
  */
 export const COMMAND_KEYBINDINGS: Record<string, { key: string; modifiers: number }> = {
+  'backlog.selectBacklog': { key: 'p', modifiers: 11 },
   'backlog.openKanban': { key: 'k', modifiers: 11 },
   'backlog.refresh': { key: 'r', modifiers: 11 },
   'backlog.showListView': { key: 'l', modifiers: 11 },

@@ -28,6 +28,7 @@ import {
   DecisionStatus,
 } from './types';
 import { GitBranchService } from './GitBranchService';
+import { localPath } from './storagePaths';
 import { ProjectFormat } from './projectFormat';
 import { taskConflicts } from './taskConflicts';
 import { resolveBacklogDirectory } from './resolveBacklogDirectory';
@@ -233,9 +234,11 @@ export class BacklogParser {
     );
   }
 
-  /**
-   * Get the backlog directory path.
-   */
+  /** Owning project for status callbacks, including custom directories. */
+  getProjectRoot(): string | undefined {
+    return this.workspaceRoot;
+  }
+
   getBacklogPath(): string {
     return this.backlogPath;
   }
@@ -348,10 +351,11 @@ export class BacklogParser {
   }
 
   private async readTaskFolder(folderName: string): Promise<Task[]> {
+    if (!this.format.canReadStorage()) return [];
     const folderPath = path.join(this.backlogPath, folderName);
     console.log(`[Backlog.md Parser] Looking for tasks in: ${folderPath}`);
 
-    if (!fs.existsSync(folderPath)) {
+    if (!localPath(this.backlogPath, folderPath) || !fs.existsSync(folderPath)) {
       console.log(`[Backlog.md Parser] Path does not exist: ${folderPath}`);
       return [];
     }
@@ -365,6 +369,7 @@ export class BacklogParser {
 
     for (const file of files) {
       const filePath = path.join(folderPath, file);
+      if (!localPath(folderPath, filePath)) continue;
       currentPaths.add(filePath);
       try {
         const stat = fs.statSync(filePath);
@@ -554,6 +559,7 @@ export class BacklogParser {
   }
 
   async getConfig(): Promise<BacklogConfig> {
+    if (!this.format.canReadStorage()) return {};
     const configPath = this.resolveConfigFilePath() ?? '';
     if (this.cachedConfigFilePath !== configPath) {
       this.invalidateConfigCache();
@@ -901,8 +907,9 @@ export class BacklogParser {
   }
 
   private getMilestonesFromFiles(): Milestone[] {
+    if (!this.format.canReadStorage()) return [];
     const milestonesPath = path.join(this.backlogPath, 'milestones');
-    if (!fs.existsSync(milestonesPath)) return [];
+    if (!localPath(this.backlogPath, milestonesPath) || !fs.existsSync(milestonesPath)) return [];
 
     try {
       const dirMtime = fs.statSync(milestonesPath).mtimeMs;
@@ -916,6 +923,7 @@ export class BacklogParser {
 
       const milestones: Milestone[] = [];
       for (const file of files) {
+        if (!localPath(milestonesPath, file)) continue;
         const parsed = this.parseMilestoneFile(path.join(milestonesPath, file));
         if (parsed) milestones.push(parsed);
       }
@@ -1076,6 +1084,7 @@ export class BacklogParser {
    * Get all documents from backlog/docs/ (supports subdirectories)
    */
   async getDocuments(): Promise<BacklogDocument[]> {
+    if (!this.format.canReadStorage()) return [];
     const docsPath = path.join(this.backlogPath, 'docs');
     if (!fs.existsSync(docsPath)) return [];
 
@@ -1110,10 +1119,11 @@ export class BacklogParser {
    * Get all decisions from backlog/decisions/
    */
   async getDecisions(): Promise<BacklogDecision[]> {
+    if (!this.format.canReadStorage()) return [];
     if (this.format.resolve() === '2.x')
       return readDecisions(this.backlogPath).filter((d) => !d.archived);
     const decisionsPath = path.join(this.backlogPath, 'decisions');
-    if (!fs.existsSync(decisionsPath)) return [];
+    if (!localPath(this.backlogPath, decisionsPath) || !fs.existsSync(decisionsPath)) return [];
 
     const files = fs.readdirSync(decisionsPath).filter((f) => f.endsWith('.md'));
     const decisions: BacklogDecision[] = [];
@@ -1122,6 +1132,7 @@ export class BacklogParser {
     for (const file of files) {
       try {
         const filePath = path.join(decisionsPath, file);
+        if (!localPath(decisionsPath, filePath)) continue;
         currentPaths.add(filePath);
         const content = fs.readFileSync(filePath, 'utf-8');
         const cached = this.decisionCache.get(filePath);
@@ -1182,14 +1193,14 @@ export class BacklogParser {
    */
   private getMarkdownFilesRecursive(dirPath: string): string[] {
     const results: string[] = [];
-    if (!fs.existsSync(dirPath)) return results;
+    if (!localPath(this.backlogPath, dirPath) || !fs.existsSync(dirPath)) return results;
 
     const entries = fs.readdirSync(dirPath, { withFileTypes: true });
     for (const entry of entries) {
       const fullPath = path.join(dirPath, entry.name);
       if (entry.isDirectory()) {
         results.push(...this.getMarkdownFilesRecursive(fullPath));
-      } else if (entry.name.endsWith('.md')) {
+      } else if (entry.name.endsWith('.md') && localPath(dirPath, fullPath)) {
         results.push(fullPath);
       }
     }

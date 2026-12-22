@@ -35,9 +35,16 @@ export class TasksPanelProvider {
     this.parser = parser;
   }
 
-  setParser(parser: BacklogParser): void {
+  setParser(parser: BacklogParser | undefined): void {
     this.parser = parser;
     this.controller?.setParser(parser);
+    this.dataSourceMode = 'local-only';
+    this.dataSourceReason = undefined;
+    if (this.panel && this.controller)
+      this.panel.webview.html = getTasksWebviewHtml(this.panel.webview, this.extensionUri, {
+        extraBodyClass: 'tasks-editor-page',
+        session: this.controller.projectSession,
+      });
   }
 
   setWorkspaceRoot(root: string): void {
@@ -92,9 +99,9 @@ export class TasksPanelProvider {
     const host: TasksHost = {
       kind: 'editor',
       postMessage: (message) => {
-        this.panel?.webview.postMessage(message);
+        if (this.panel === panel) panel.webview.postMessage(message);
       },
-      isReady: () => this.panel !== undefined,
+      isReady: () => this.panel === panel,
     };
     const controller = new TasksController(host, this.parser, this.context);
     this.controller = controller;
@@ -110,10 +117,12 @@ export class TasksPanelProvider {
     });
 
     panel.webview.onDidReceiveMessage(async (message: WebviewMessage) => {
-      await controller.handleMessage(message);
+      if (this.panel === panel) await controller.receive(message);
     });
 
     panel.onDidDispose(() => {
+      if (this.panel !== panel) return;
+      controller.setParser(undefined);
       this.panel = undefined;
       this.controller = undefined;
     });

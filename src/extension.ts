@@ -22,6 +22,7 @@ import { BacklogCompletionProvider } from './language/BacklogCompletionProvider'
 import { BacklogDocumentLinkProvider } from './language/BacklogDocumentLinkProvider';
 import { BacklogHoverProvider } from './language/BacklogHoverProvider';
 import { initializeBacklog, type InitBacklogOptions } from './core/initBacklog';
+import { projectPath } from './core/workspaceProjects';
 import { BacklogWorkspaceManager, type BacklogRoot } from './core/BacklogWorkspaceManager';
 import { setupAgentIntegration } from './core/agentSetup';
 
@@ -36,7 +37,7 @@ let workspaceStatusBarItem: vscode.StatusBarItem | undefined;
  */
 interface TasksBoardSurface {
   refresh(): Promise<void>;
-  setParser(parser: BacklogParser): void;
+  setParser(parser: BacklogParser | undefined): void;
   setWorkspaceRoot(root: string): void;
   setDataSourceMode(mode: DataSourceMode, reason?: string): void;
   setActiveEditedTaskId(taskId: string | null): void;
@@ -55,7 +56,6 @@ export function activate(context: vscode.ExtensionContext) {
   const manager = new BacklogWorkspaceManager(context.workspaceState);
   context.subscriptions.push(manager);
   const activeRoot = manager.initialize();
-  manager.startWatching();
 
   const backlogFolder = activeRoot?.backlogPath;
 
@@ -69,9 +69,11 @@ export function activate(context: vscode.ExtensionContext) {
     const current = new BacklogParser(
       root.backlogPath,
       root.configPath,
-      root.workspaceFolder.uri.fsPath,
+      projectPath(root),
       vscode.workspace.isTrusted
     );
+    const choice = manager.sessionChoice(root);
+    if (choice) current.format.choose(choice);
     let notifying = false;
     current.format.onBlocked = async (format, message) => {
       if (notifying || current !== parser) return;
@@ -92,6 +94,7 @@ export function activate(context: vscode.ExtensionContext) {
         );
         if (current === parser && (choice === '1.x' || choice === '2.x')) {
           current.format.choose(choice);
+          manager.rememberFormat(current.format);
         }
       } finally {
         notifying = false;
@@ -109,7 +112,7 @@ export function activate(context: vscode.ExtensionContext) {
   );
 
   function watchProject(root: BacklogRoot, current: BacklogParser): FileWatcher {
-    const watcher = new FileWatcher(root.backlogPath, root.workspaceFolder.uri.fsPath);
+    const watcher = new FileWatcher(root.backlogPath, projectPath(root));
     const updateCheckout = () =>
       void current
         .getConfig()
@@ -147,7 +150,7 @@ export function activate(context: vscode.ExtensionContext) {
     for (const d of languageProviderDisposables) d.dispose();
     languageProviderDisposables = [];
 
-    const selector = createBacklogDocumentSelector(backlogDir);
+    const selector = createBacklogDocumentSelector(backlogDir, activeParser.getBacklogPath());
     completionProvider = new BacklogCompletionProvider(activeParser);
     linkProvider = new BacklogDocumentLinkProvider(activeParser);
     hoverProvider = new BacklogHoverProvider(activeParser);
@@ -189,7 +192,7 @@ export function activate(context: vscode.ExtensionContext) {
   // Both Tasks board surfaces (sidebar + editor tab) are driven together — fan
   // every cross-cutting update out to all of them so they stay in sync.
   const tasksHosts: TasksBoardSurface[] = [tasksProvider, tasksPanelProvider];
-  const workspaceRootPath = activeRoot?.workspaceFolder?.uri.fsPath;
+  const workspaceRootPath = activeRoot ? projectPath(activeRoot) : undefined;
   if (workspaceRootPath) {
     tasksHosts.forEach((host) => host.setWorkspaceRoot(workspaceRootPath));
   }
@@ -226,56 +229,35 @@ export function activate(context: vscode.ExtensionContext) {
 
   // --- switchActiveBacklog: consolidated reinit logic ---
   function switchActiveBacklog(root: BacklogRoot | undefined) {
-    if (!root) return;
-
-    console.log('[Backlog.md] Switching active backlog to:', root.backlogPath);
-
-    // Dispose old file watcher
-    if (fileWatcher) {
-      fileWatcher.dispose();
+    fileWatcher?.dispose();
+    fileWatcher = undefined;
+    crossBranchStatusBarItem?.dispose();
+    crossBranchStatusBarItem = undefined;
+    TaskCreatePanel.leaveProject();
+    for (const registration of languageProviderDisposables) registration.dispose();
+    languageProviderDisposables = [];
+    const next = root ? createParser(root) : undefined;
+    parser = next;
+    for (const host of tasksHosts) {
+      host.setWorkspaceRoot(root ? projectPath(root) : '');
+      host.setParser(next);
     }
-
-    // Create new parser and file watcher
-    parser = createParser(root);
-    fileWatcher = watchProject(root, parser);
-
-    // Wire debounced refresh
-    const debouncedRefresh = createDebouncedHandler((uri: vscode.Uri) => {
-      console.log('[Backlog.md] Debounced refresh triggered');
-      tasksHosts.forEach((host) => host.refresh());
-      taskPreviewProvider.refresh();
-      TaskDetailProvider.onFileChanged(uri, taskDetailProvider);
-    }, 300);
-    fileWatcher.onDidChange((uri) => {
-      debouncedRefresh(uri);
-    });
-
-    // Update all view providers
-    if (root.workspaceFolder) {
-      const fsPath = root.workspaceFolder.uri.fsPath;
-      tasksHosts.forEach((host) => host.setWorkspaceRoot(fsPath));
+    taskPreviewProvider.setParser(next);
+    taskDetailProvider.setParser(next);
+    contentDetailProvider.setParser(next);
+    if (root && next) {
+      taskDetailProvider.setBacklogPath(root.backlogPath);
+      fileWatcher = watchProject(root, next);
+      wireRefresh(fileWatcher, next);
+      registerLanguageProviders(next, root.backlogDir);
+      void checkCrossBranchConfig(next, context, tasksHosts, () => parser === next);
+      for (const host of tasksHosts) void host.checkAndSendIntegrationState();
     }
-    tasksHosts.forEach((host) => host.setParser(parser!));
-    taskPreviewProvider.setParser(parser);
-    taskDetailProvider.setParser(parser);
-    taskDetailProvider.setBacklogPath(root.backlogPath);
-    contentDetailProvider.setParser(parser);
-
-    // Re-register language providers (selector may differ per backlog dir)
-    registerLanguageProviders(parser, root.backlogDir);
-
-    // Refresh views
-    tasksHosts.forEach((host) => host.refresh());
-
-    // Check cross-branch config for the new root
-    checkCrossBranchConfig(parser, context, tasksHosts);
-
-    // Check agent integration status for the new root
-    tasksHosts.forEach((host) => host.checkAndSendIntegrationState());
-
-    // Update workspace status bar
+    for (const host of tasksHosts) void host.refresh();
     updateWorkspaceStatusBar(manager);
   }
+
+  manager.startWatching(() => taskDetailProvider.flushPendingEdits());
 
   // Subscribe to active root changes (e.g. from selectBacklog or addRoot)
   context.subscriptions.push(
@@ -287,7 +269,7 @@ export function activate(context: vscode.ExtensionContext) {
   // --- Workspace status bar (shown when multiple roots) ---
   function updateWorkspaceStatusBar(mgr: BacklogWorkspaceManager) {
     const roots = mgr.getRoots();
-    if (roots.length <= 1) {
+    if (roots.length <= 1 && mgr.getActiveRoot() && !mgr.getProblems().length) {
       workspaceStatusBarItem?.hide();
       return;
     }
@@ -306,6 +288,7 @@ export function activate(context: vscode.ExtensionContext) {
       : 'Click to select a backlog';
     workspaceStatusBarItem.show();
   }
+  context.subscriptions.push(manager.onDidChangeRoots(() => updateWorkspaceStatusBar(manager)));
   updateWorkspaceStatusBar(manager);
 
   // Register commands
@@ -450,8 +433,9 @@ export function activate(context: vscode.ExtensionContext) {
       vscode.window.showErrorMessage('No backlog folder found');
       return;
     }
+    const owner = parser;
     const task = await parser.getVisibleTask(taskId);
-    if (task?.filePath) {
+    if (parser === owner && task?.filePath) {
       vscode.commands.executeCommand('vscode.open', taskMarkdownUri(task));
     }
   };
@@ -468,7 +452,11 @@ export function activate(context: vscode.ExtensionContext) {
   // Register backlog.selectBacklog command
   context.subscriptions.push(
     vscode.commands.registerCommand('backlog.selectBacklog', async () => {
-      await manager.selectBacklog();
+      try {
+        await manager.selectBacklog(() => taskDetailProvider.flushPendingEdits());
+      } catch (error) {
+        void vscode.window.showErrorMessage(String(error));
+      }
     })
   );
 
@@ -659,12 +647,14 @@ export function activate(context: vscode.ExtensionContext) {
       }
 
       try {
+        await taskDetailProvider.flushPendingEdits();
         const newBacklogPath = initializeBacklog(workspaceRoot, options);
         console.log('[Backlog.md] Backlog initialized at:', newBacklogPath);
 
         // Add the new root to the manager — this fires onDidChangeActiveRoot → switchActiveBacklog
         manager.addRoot({
           backlogPath: newBacklogPath,
+          configPath: resolveBacklogDirectory(workspaceRoot).configPath ?? undefined,
           backlogDir: 'backlog', // init always creates backlog/
           workspaceFolder: selectedFolder,
           label: selectedFolder.name,
@@ -692,7 +682,7 @@ export function activate(context: vscode.ExtensionContext) {
       }
       try {
         await setupAgentIntegration(
-          root.workspaceFolder.uri.fsPath,
+          projectPath(root),
           active,
           () => manager.getActiveRoot() === root && parser === active
         );
@@ -728,13 +718,14 @@ export function activate(context: vscode.ExtensionContext) {
         return;
       }
 
+      const owner = parser;
       const title = await vscode.window.showInputBox({
         prompt: 'Enter milestone title',
         placeHolder: 'e.g., v1.0 Launch',
         ignoreFocusOut: true,
       });
       const normalizedTitle = title?.trim();
-      if (!normalizedTitle) {
+      if (!normalizedTitle || parser !== owner) {
         return;
       }
 
@@ -745,6 +736,7 @@ export function activate(context: vscode.ExtensionContext) {
           undefined,
           parser
         );
+        if (owner !== parser) return;
         parser.invalidateMilestoneCache();
         vscode.window.showInformationMessage(`Created milestone "${milestone.name}"`);
         tasksProvider.refresh();
@@ -754,19 +746,16 @@ export function activate(context: vscode.ExtensionContext) {
     })
   );
 
-  // Listen for file changes (only if we have a file watcher)
-  if (fileWatcher) {
-    const debouncedRefresh = createDebouncedHandler((uri: vscode.Uri) => {
-      console.log('[Backlog.md] Debounced refresh triggered');
-      tasksHosts.forEach((host) => host.refresh());
-      taskPreviewProvider.refresh();
+  function wireRefresh(watcher: FileWatcher, owner: BacklogParser) {
+    const refresh = createDebouncedHandler((uri: vscode.Uri) => {
+      if (parser !== owner) return;
+      for (const host of tasksHosts) void host.refresh();
+      void taskPreviewProvider.refresh();
       TaskDetailProvider.onFileChanged(uri, taskDetailProvider);
     }, 300);
-    fileWatcher.onDidChange((uri) => {
-      console.log('[Backlog.md] File change detected, scheduling refresh');
-      debouncedRefresh(uri);
-    });
+    watcher.onDidChange((uri) => refresh(uri));
   }
+  if (fileWatcher && parser) wireRefresh(fileWatcher, parser);
 
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((event) => {
@@ -778,7 +767,8 @@ export function activate(context: vscode.ExtensionContext) {
 
   // Check for cross-branch feature configuration and CLI availability
   if (parser) {
-    checkCrossBranchConfig(parser, context, tasksHosts);
+    const initial = parser;
+    void checkCrossBranchConfig(initial, context, tasksHosts, () => initial === parser);
     tasksHosts.forEach((host) => host.checkAndSendIntegrationState());
   }
 
@@ -805,10 +795,12 @@ export function deactivate() {
 async function checkCrossBranchConfig(
   parser: BacklogParser,
   context: vscode.ExtensionContext,
-  tasksHosts: TasksBoardSurface[]
+  tasksHosts: TasksBoardSurface[],
+  isCurrent: () => boolean
 ): Promise<void> {
   try {
     const config = await parser.getConfig();
+    if (!isCurrent()) return;
     const crossBranchEnabled =
       !config.filesystem_only &&
       (parser.format.resolve() === '2.x'

@@ -326,6 +326,29 @@ describe('TaskDetailProvider', () => {
       expect(TaskDetailProvider['currentFilePath']).toBeUndefined();
     });
 
+    it('waits for the acknowledged save before replacing a project', async () => {
+      TaskDetailProvider['currentPanel'] = mockPanel as vscode.WebviewPanel;
+      const provider = new TaskDetailProvider(extensionUri, mockParser);
+      const ack = new vscode.EventEmitter();
+      vi.mocked(mockWebview.onDidReceiveMessage!).mockImplementation(ack.event);
+      const done = vi.fn();
+      let release!: () => void;
+      provider['saves'].add(
+        new Promise((resolve) => {
+          release = resolve;
+        })
+      );
+      const pending = provider.flushPendingEdits().then(done);
+      expect(mockWebview.postMessage).toHaveBeenCalledWith({ type: 'flushEdits', requestId: 1 });
+      ack.fire({ type: 'editsFlushed', requestId: 1 });
+      await Promise.resolve();
+      expect(done).not.toHaveBeenCalled();
+      release();
+      await pending;
+      expect(done).toHaveBeenCalledOnce();
+      ack.dispose();
+    });
+
     it('should clear currentFilePath on panel dispose', async () => {
       const filePath = '/test/backlog/tasks/task-1.md';
 
@@ -1502,6 +1525,35 @@ describe('TaskDetailProvider', () => {
         expect.any(String),
         {}
       );
+    });
+
+    it('recovers refused Markdown in an unsaved document before leaving the project', async () => {
+      const provider = new TaskDetailProvider(extensionUri, mockParser);
+      const task = {
+        id: 'TASK-1',
+        title: 'Task',
+        status: 'To Do',
+        filePath: '/test/backlog/tasks/task-1.md',
+        folder: 'tasks',
+      };
+      vi.mocked(mockParser.getTask).mockResolvedValue(task as never);
+      await provider.openTask('TASK-1');
+      mockWriter.updateTask.mockRejectedValueOnce(new Error('refused'));
+      const handler = (mockWebview.onDidReceiveMessage as Mock).mock.calls[0][0];
+      await handler({
+        type: 'updateField',
+        field: 'description',
+        base: 'Old',
+        value: 'Please recover this.',
+      });
+      const ack = new vscode.EventEmitter();
+      vi.mocked(mockWebview.onDidReceiveMessage!).mockImplementation(ack.event);
+      const show = vi.fn();
+      const pending = provider.flushPendingEdits(show);
+      ack.fire({ type: 'editsFlushed', requestId: 1 });
+      await pending;
+      expect(show).toHaveBeenCalledWith(expect.stringContaining('Please recover this.'));
+      ack.dispose();
     });
 
     it("passes a text editor's session, with what it last wrote, on to the writer", async () => {
