@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { isAbsolute, relative, sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import { readRecord } from '../core/contentRecords';
 import { localPath } from '../core/storagePaths';
@@ -32,7 +33,8 @@ export class ContentDetailProvider {
     rows: RelatedRecord[];
     version: number;
   };
-  private watchers = new Map<string, vscode.FileSystemWatcher>();
+  private watcher?: vscode.FileSystemWatcher;
+  private watchedPaths: string[] = [];
   private timer?: ReturnType<typeof setTimeout>;
   private lastMessage?: object;
   private refreshQueued = false;
@@ -169,22 +171,30 @@ export class ContentDetailProvider {
   }
 
   private watch(paths: string[]) {
-    for (const [dir, watcher] of this.watchers) {
-      if (paths.includes(dir)) continue;
-      watcher.dispose();
-      this.watchers.delete(dir);
+    this.watchedPaths = paths;
+    if (!paths.length) {
+      this.watcher?.dispose();
+      this.watcher = undefined;
+      return;
     }
-    for (const dir of paths) {
-      if (this.watchers.has(dir)) continue;
-      const watcher = vscode.workspace.createFileSystemWatcher(
-        new vscode.RelativePattern(dir, '**/*.[mM][dD]')
-      );
-      this.watchers.set(dir, watcher);
-      const refresh = () => this.refresh();
-      watcher.onDidChange(refresh);
-      watcher.onDidCreate(refresh);
-      watcher.onDidDelete(refresh);
-    }
+    if (this.watcher) return;
+    // All configured projects are inside the workspace. Subscribe to its
+    // existing event stream so an immediate edit doesn't have to wait for
+    // a new recursive watcher to start in each child directory.
+    this.watcher = vscode.workspace.createFileSystemWatcher('**/*.{md,mD,Md,MD}');
+    const refresh = (uri: vscode.Uri) => {
+      if (uri.scheme !== 'file') return;
+      if (
+        this.watchedPaths.some((dir) => {
+          const rel = relative(dir, uri.fsPath);
+          return !isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep);
+        })
+      )
+        this.refresh();
+    };
+    this.watcher.onDidChange(refresh);
+    this.watcher.onDidCreate(refresh);
+    this.watcher.onDidDelete(refresh);
   }
 
   private async publish(

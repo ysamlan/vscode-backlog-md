@@ -5,11 +5,11 @@ status: Done
 assignee:
   - '@codex'
 created_date: '2026-12-22T14:08:19Z'
-updated_date: '2026-12-22T18:07:32Z'
+updated_date: '2026-12-22T18:22:15Z'
 field_updated_at:
-  status: '2026-12-22T18:07:32.191Z'
+  status: '2026-12-22T18:22:15.845Z'
   assignee: '2026-12-22T17:57:33.436Z'
-  content: '2026-12-22T18:07:32.191Z'
+  content: '2026-12-22T18:22:15.845Z'
 labels: []
 dependencies:
   - TASK-184.15
@@ -44,6 +44,13 @@ workflow_history:
     from: In Progress
     status: Done
     checked: {ac: [1, 2, 3, 4]}
+  - at: '2026-12-22T18:19:38Z'
+    from: Done
+    status: In Progress
+  - at: '2026-12-22T18:22:15Z'
+    from: In Progress
+    status: Done
+    checked: {ac: [5]}
 ---
 
 ## Description
@@ -58,6 +65,7 @@ A reader needs to find affected tasks and the decision that replaced an old one.
 - [x] #2 Match upstream mention rules. Ignore code, existing Markdown links and bare URLs. Respect originating project and revision for scoped links and historic records.
 - [x] #3 Cycles, ambiguous IDs and unavailable targets never give a guessed destination or infinite traversal. External edits and project changes refresh the results.
 - [x] #4 Unit tests cover indexing and lineage. Playwright and CDP verify navigation and refresh in mixed workspaces.
+- [x] #5 Capture a child edit immediately after opening a panel on Linux. Ignore unrelated Markdown and release subscriptions when closed.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -70,6 +78,8 @@ Index active tasks and local documents and decisions from verified workspace pro
 
 <!-- SECTION:NOTES:BEGIN -->
 Addressed review findings on changes during navigation, archived decisions, worktree-specific sources, ambiguous IDs and legacy promotions. Re-review clear. Local CI passed 1568 unit, 330 Playwright, 19 CDP, 4 smoke tests. Doctor, lint, types and local Showboat verified.
+
+GitHub Linux CDP missed the first child task change. Replaced per-directory watcher startup with filtered workspace events, verified scope changes and disposal in a unit test and re-ran the real VS Code test. Independent re-review clear. Local CI passed 1569 unit, 330 Playwright, 19 CDP and 4 smoke tests. Lint, types and doctor passed.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
