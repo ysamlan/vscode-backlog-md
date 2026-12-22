@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { BacklogParser } from '../core/BacklogParser';
 import { BacklogWriter } from '../core/BacklogWriter';
+import type { Task } from '../core/types';
 import { TaskDetailProvider } from './TaskDetailProvider';
 
 interface ViewProviders {
@@ -24,6 +25,8 @@ export class TaskCreatePanel {
 
   private draftId: string | undefined;
   private draftFilePath: string | undefined;
+  private ownedDraft?: Pick<Task, 'filePath' | 'fileRevision'>;
+  private pending: Promise<void>;
   private hasContent = false;
   private closedIntentionally = false;
 
@@ -53,15 +56,15 @@ export class TaskCreatePanel {
 
     this.panel.webview.html = this.getWebviewContent();
 
-    this.panel.webview.onDidReceiveMessage(async (message) => {
-      await this.handleMessage(message);
+    this.pending = this.initDraft();
+    this.panel.webview.onDidReceiveMessage((message) => {
+      const next = this.pending.then(() =>
+        this.closedIntentionally ? undefined : this.handleMessage(message)
+      );
+      this.pending = next.catch(() => {});
+      return next;
     });
-
-    this.panel.onDidDispose(() => {
-      this.handleDispose();
-    });
-
-    this.initDraft();
+    this.panel.onDidDispose(() => this.handleDispose());
   }
 
   /**
@@ -96,11 +99,39 @@ export class TaskCreatePanel {
       const result = await this.writer.createDraft(this.backlogPath, this.parser);
       // Panel may have been disposed during the async init
       if (this.closedIntentionally) return;
-      this.draftId = result.id;
-      this.draftFilePath = result.filePath;
+      this.rememberDraft(result);
     } catch {
       // Draft creation failed — submit will still work by creating inline
     }
+  }
+
+  private rememberDraft(result: { id: string; filePath: string; fileRevision?: string }) {
+    this.draftId = result.id;
+    this.draftFilePath = result.filePath;
+    this.ownedDraft = result.fileRevision ? result : undefined;
+  }
+
+  private async saveDraft(updates: Partial<Task>) {
+    if (!this.draftId) throw new Error('There is no active draft.');
+    if (this.ownedDraft)
+      await this.writer.updateTask(this.draftId, updates, this.parser, undefined, {
+        ownedDraft: this.ownedDraft,
+      });
+    else await this.writer.updateTask(this.draftId, updates, this.parser);
+  }
+
+  private async currentDraft() {
+    if (!this.draftId) return;
+    const task = await this.parser.getTask(this.draftId);
+    if (
+      this.ownedDraft &&
+      (!task ||
+        task.fileRevision !== this.ownedDraft.fileRevision ||
+        task.filePath !== this.ownedDraft.filePath ||
+        task.folder !== 'drafts')
+    )
+      throw new Error('This draft has changed. Reopen it before continuing.');
+    return task;
   }
 
   /**
@@ -160,8 +191,8 @@ export class TaskCreatePanel {
       if (milestone !== undefined) {
         updates.milestone = milestone;
       }
-      await this.writer.updateTask(this.draftId, updates, this.parser);
-      if (trimmedTitle) {
+      await this.saveDraft(updates);
+      if (trimmedTitle || description.trim() || milestone) {
         this.hasContent = true;
       }
       await this.panel.webview.postMessage({ type: 'autosaved' });
@@ -197,21 +228,15 @@ export class TaskCreatePanel {
       if (milestone !== undefined) {
         updates.milestone = milestone;
       }
-      let newTaskId: string;
-      if (this.draftId) {
-        // Save final content to the draft, then promote it
-        await this.writer.updateTask(this.draftId, updates, this.parser);
-        newTaskId = await this.writer.promoteDraft(this.draftId, this.parser, undefined, {
-          asNewTask: true,
-        });
-      } else {
-        // Fallback: no draft was created (init failed), create+promote inline
-        const result = await this.writer.createDraft(this.backlogPath, this.parser);
-        await this.writer.updateTask(result.id, updates, this.parser);
-        newTaskId = await this.writer.promoteDraft(result.id, this.parser, undefined, {
-          asNewTask: true,
-        });
-      }
+      if (!this.draftId)
+        this.rememberDraft(await this.writer.createDraft(this.backlogPath, this.parser));
+      await this.saveDraft(updates);
+      this.hasContent = true;
+      const expected = this.ownedDraft ? await this.currentDraft() : undefined;
+      const newTaskId = await this.writer.promoteDraft(this.draftId!, this.parser, undefined, {
+        asNewTask: true,
+        ...(expected ? { expected } : {}),
+      });
 
       vscode.window.showInformationMessage(`Created task "${trimmedTitle}"`);
 
@@ -255,7 +280,8 @@ export class TaskCreatePanel {
       this.parser.invalidateMilestoneCache();
 
       if (this.draftId) {
-        await this.writer.updateTask(this.draftId, { milestone: created.id }, this.parser);
+        await this.saveDraft({ milestone: created.id });
+        this.hasContent = true;
       }
 
       this.providers.tasksProvider.refresh();
@@ -290,6 +316,7 @@ export class TaskCreatePanel {
    */
   private async handleDispose(): Promise<void> {
     TaskCreatePanel.currentPanel = undefined;
+    await this.pending;
 
     // If closed intentionally (submit/discard), cleanup already handled
     if (this.closedIntentionally) return;
@@ -306,13 +333,14 @@ export class TaskCreatePanel {
   private async deleteDraft(): Promise<void> {
     if (!this.draftId) return;
     try {
-      const task = await this.parser.getTask(this.draftId);
+      const task = await this.currentDraft();
       // Only the panel's own draft: once archived (from the detail view) it is kept
       if (task?.folder === 'drafts' && task.filePath === this.draftFilePath) {
-        this.writer.discardDraft(task.filePath, this.parser);
+        if (task.fileRevision) await this.writer.discardDraft(task.filePath, this.parser, task);
+        else this.writer.discardDraft(task.filePath, this.parser);
       }
-    } catch {
-      // Best-effort cleanup
+    } catch (error) {
+      vscode.window.showErrorMessage('Could not discard the draft. ' + String(error));
     }
   }
 

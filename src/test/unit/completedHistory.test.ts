@@ -89,7 +89,7 @@ it('requires completed-specific confirmation and binds it to the observed file',
   await writer.deleteTask('TASK-1', parser, { expected: latest, confirmedCompleted: true });
   expect(existsSync(file)).toBe(false);
 });
-it.each(['drafts', 'archive/drafts'])('protects bare task dependencies in %s', async (folder) => {
+it.each(['drafts', 'archive/drafts'])('cleans bare task dependencies in %s', async (folder) => {
   const file = put('completed');
   const draft = put(folder, 'DRAFT-2', 'Draft');
   writeFileSync(
@@ -97,10 +97,9 @@ it.each(['drafts', 'archive/drafts'])('protects bare task dependencies in %s', a
     readFileSync(draft, 'utf8').replace('dependencies: []', 'dependencies: [1]')
   );
   const expected = await parser.getTask('TASK-1');
-  await expect(
-    writer.deleteTask('TASK-1', parser, { expected, confirmedCompleted: true })
-  ).rejects.toThrow(/links/);
-  expect(existsSync(file)).toBe(true);
+  await writer.deleteTask('TASK-1', parser, { expected, confirmedCompleted: true });
+  expect(existsSync(file)).toBe(false);
+  expect(readFileSync(draft, 'utf8')).toContain('dependencies: []');
 });
 it('protects an unmarked final archive after an explicit 2.x choice', async () => {
   writeFileSync(

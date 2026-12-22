@@ -452,9 +452,10 @@ export class TasksController {
           if (message.ordinal !== undefined) {
             updates.ordinal = message.ordinal;
           }
-          if (visible)
-            await this.writer.updateTask(taskId, updates, parser, undefined, { visible });
-          else await this.writer.updateTask(taskId, updates, parser);
+          const movedId = visible
+            ? await this.writer.updateTask(taskId, updates, parser, undefined, { visible })
+            : await this.writer.updateTask(taskId, updates, parser);
+          if (movedId) await this.refresh();
 
           // Run status change callback
           if (task) {
@@ -466,7 +467,7 @@ export class TasksController {
               task.onStatusChange,
               config.on_status_change,
               {
-                taskId,
+                taskId: movedId || taskId,
                 oldStatus: originalStatus,
                 newStatus: message.status,
                 taskTitle: task.title,
@@ -532,9 +533,10 @@ export class TasksController {
         if (Object.keys(updates).length === 0) break;
 
         try {
-          if (visible)
-            await this.writer.updateTask(taskId, updates, this.parser, undefined, { visible });
-          else await this.writer.updateTask(taskId, updates, this.parser);
+          const movedId = visible
+            ? await this.writer.updateTask(taskId, updates, this.parser, undefined, { visible })
+            : await this.writer.updateTask(taskId, updates, this.parser);
+          if (movedId) await this.refresh();
           this.host.postMessage({ type: 'taskUpdateSuccess', taskId });
         } catch (error) {
           console.error('Error updating task:', error);
@@ -674,7 +676,8 @@ export class TasksController {
 
       case 'promoteDraft': {
         if (!this.parser || !message.taskId) break;
-        const draft = await this.parser.getTask(message.taskId);
+        const draft =
+          this.displayed.get(message.taskId) ?? (await this.parser.getTask(message.taskId));
         if (draft && isReadOnlyTask(draft)) {
           vscode.window.showErrorMessage(
             `Cannot promote draft: ${draft.id} is read-only from ${getReadOnlyTaskContext(draft)}.`
@@ -682,7 +685,11 @@ export class TasksController {
           break;
         }
         try {
-          await this.writer.promoteDraft(message.taskId, this.parser);
+          if (draft?.fileRevision)
+            await this.writer.promoteDraft(message.taskId, this.parser, undefined, {
+              expected: draft,
+            });
+          else await this.writer.promoteDraft(message.taskId, this.parser);
           await this.refresh();
         } catch (error) {
           vscode.window.showErrorMessage(`Failed to promote draft: ${error}`);

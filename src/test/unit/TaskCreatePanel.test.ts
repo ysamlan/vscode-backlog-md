@@ -210,21 +210,24 @@ describe('TaskCreatePanel', () => {
       expect(mockWebview.postMessage).toHaveBeenCalledWith({ type: 'autosaved' });
     });
 
-    it('should skip autosave if draft not yet initialized', async () => {
-      // Make createDraft never resolve (simulating slow init)
-      (mockWriter.createDraft as Mock).mockReturnValue(new Promise(() => {}));
-
-      // Force a new panel with the stalled mock
+    it('queues the first autosave until draft allocation finishes', async () => {
+      let finish!: (draft: { id: string; filePath: string }) => void;
+      (mockWriter.createDraft as Mock).mockReturnValue(
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+      );
       TaskCreatePanel['currentPanel'] = undefined;
       showPanel();
-
-      await messageHandler({
-        type: 'autosave',
-        title: 'My Task',
-        description: '',
-      });
-
+      const pending = messageHandler({ type: 'autosave', title: 'My Task', description: '' });
       expect(mockWriter.updateTask).not.toHaveBeenCalled();
+      finish({ id: 'DRAFT-5', filePath: '/test/backlog/drafts/draft-5.md' });
+      await pending;
+      expect(mockWriter.updateTask).toHaveBeenCalledWith(
+        'DRAFT-5',
+        expect.objectContaining({ title: 'My Task' }),
+        mockParser
+      );
     });
 
     it('should mark hasContent when title is non-empty', async () => {
@@ -448,6 +451,60 @@ describe('TaskCreatePanel', () => {
       expect(mockWriter.promoteDraft).toHaveBeenCalledWith('DRAFT-2', mockParser, undefined, {
         asNewTask: true,
       });
+    });
+  });
+
+  describe('2.x panel ownership', () => {
+    let dir: string, parser: BacklogParser;
+    const real = new BacklogWriter();
+    beforeEach(() => {
+      dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'draft-panel-')), 'backlog');
+      fs.mkdirSync(dir);
+      fs.writeFileSync(
+        path.join(dir, 'config.yml'),
+        'backlog_data_version: 2\nfilesystem_only: true\n'
+      );
+      parser = new BacklogParser(dir);
+    });
+    afterEach(() => fs.rmSync(path.dirname(dir), { recursive: true, force: true }));
+    async function launch() {
+      TaskCreatePanel.show(extensionUri, real, parser, dir, {
+        tasksProvider: mockTasksProvider,
+        taskDetailProvider: mockTaskDetailProvider,
+      });
+      await vi.waitFor(async () => expect(await parser.getTask('DRAFT-1')).toBeDefined());
+      return (await parser.getTask('DRAFT-1'))!.filePath;
+    }
+    it('does not save, promote or discard an externally replaced draft at the original path', async () => {
+      const file = await launch();
+      const replacement = fs.readFileSync(file, 'utf8').replace('Untitled', 'From CLI');
+      fs.writeFileSync(file, replacement);
+      await messageHandler({ type: 'autosave', title: 'Edited' });
+      await messageHandler({ type: 'createTask', title: 'Edited' });
+      await messageHandler({ type: 'discardDraft' });
+      expect(fs.readFileSync(file, 'utf8')).toBe(replacement);
+      expect(await parser.getTasks()).toHaveLength(0);
+    });
+    it('keeps description-only drafts on passive close', async () => {
+      const file = await launch();
+      await messageHandler({ type: 'autosave', description: 'Draft text' });
+      await disposeCallback();
+      expect(fs.readFileSync(file, 'utf8')).toContain('Draft text');
+    });
+    it('can autosave twice and promote its own draft', async () => {
+      await launch();
+      await messageHandler({ type: 'autosave', title: 'One' });
+      await messageHandler({ type: 'autosave', title: 'Two' });
+      await messageHandler({ type: 'createTask', title: 'Three' });
+      expect((await parser.getTask('TASK-1'))?.title).toBe('Three');
+    });
+    it('cleans up even if closed before the empty draft was created', async () => {
+      TaskCreatePanel.show(extensionUri, real, parser, dir, {
+        tasksProvider: mockTasksProvider,
+        taskDetailProvider: mockTaskDetailProvider,
+      });
+      await disposeCallback();
+      expect(fs.readdirSync(path.join(dir, 'drafts'))).toEqual([]);
     });
   });
 
