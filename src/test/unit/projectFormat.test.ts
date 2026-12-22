@@ -112,7 +112,7 @@ describe('project data format', () => {
     fs.writeFileSync(override, 'backlog_data_version: v2.0.2\nprojects: [./apps/client]');
     expect(resolveBacklogDirectory(dir).configPath).toBe(override);
     expect((await parser.getConfig()).projects).toEqual(['./apps/client']);
-    await expect(writer.updateTaskStatus('TASK-1', 'Done', parser)).rejects.toThrow(/2\.x/);
+    await expect(writer.updateTask('TASK-1', { project: 'api' }, parser)).rejects.toThrow(/2\.x/);
     fs.unlinkSync(override);
     fs.writeFileSync(settings, 'project_name: Test\nbacklog_data_version: 2');
     expect(parser.format.resolve()).toBe('2.x');
@@ -228,7 +228,7 @@ describe('project data format', () => {
     expect(parser.format.resolve()).toBe('2.x');
   });
 
-  it('blocks creates, moves, deletes and checkbox changes before making a directory or writing data', async () => {
+  it('blocks creates, moves and deletes before making a directory or writing data', async () => {
     const { backlog, parser } = project('new', 'backlog_data_version: 2');
     const before = snapshot();
     for (const attempt of [
@@ -243,7 +243,6 @@ describe('project data format', () => {
       () => writer.demoteTask('TASK-1', parser),
       () => writer.deleteTask('TASK-1', parser),
       () => writer.restoreArchivedTask('TASK-1', parser),
-      () => writer.toggleChecklistItem('TASK-1', 'acceptanceCriteria', 1, parser),
     ])
       await expect(attempt()).rejects.toThrow(/2\.x/);
     expect(snapshot()).toEqual(before);

@@ -5,7 +5,9 @@ import * as yaml from 'js-yaml';
 import matter from 'gray-matter';
 import {
   canonicalTaskId,
+  effectiveStatuses,
   isArchivedTask,
+  isTerminalStatus,
   Milestone,
   Task,
   taskIdPrefix,
@@ -14,6 +16,8 @@ import {
   TaskStatus,
 } from './types';
 import { ProjectFormat } from './projectFormat';
+import { GitBranchService } from './GitBranchService';
+import { readFieldTimes, recordTaskEdit, type TaskState } from './taskHistory';
 import { parseQuestionsSection } from './taskQuestions';
 import { normalizePriorityValue } from './priorityConfig';
 import { ARCHIVED_TASK_FOLDERS, BacklogParser } from './BacklogParser';
@@ -276,6 +280,8 @@ export interface SectionEditSession {
 
 /** Options for updateTask. */
 export interface TaskUpdateOptions {
+  /** The displayed version is evidence for explicit edits, never the file to serialize. */
+  visible?: Task;
   /**
    * By field (description, implementationPlan, ...), the editing session a text section's
    * save comes from. While the section still holds what the session last wrote, the heading
@@ -338,8 +344,47 @@ interface FrontmatterData {
   subtasks?: string[];
   created_date?: string;
   updated_date?: string;
+  field_updated_at?: unknown;
+  workflow_history?: unknown;
   ordinal?: number;
   [key: string]: unknown;
+}
+
+const TASK_2_ORDER = [
+  'id',
+  'title',
+  'status',
+  'assignee',
+  'reporter',
+  'created_date',
+  'updated_date',
+  'field_updated_at',
+  'due_date',
+  'labels',
+  'milestone',
+  'dependencies',
+  'references',
+  'documentation',
+  'decisions',
+  'modified_files',
+  'parent_task_id',
+  'subtasks',
+  'priority',
+  'type',
+  'ordinal',
+  'onStatusChange',
+  'workflow_history',
+];
+
+interface TaskEditContext {
+  committed: string | null;
+  statuses: string[];
+}
+
+interface TaskEditSource {
+  rawContent: string;
+  frontmatter: FrontmatterData;
+  body: string;
 }
 
 /**
@@ -954,23 +999,43 @@ export class BacklogWriter {
     expectedHash?: string,
     options: TaskUpdateOptions = {}
   ): Promise<void> {
-    parser.format.assertLegacyWrite();
+    const { task, context } = await this.loadTaskEdit(taskId, parser);
+    this.writeTaskUpdates(task, updates, parser, context, expectedHash, options);
+  }
+
+  private async loadTaskEdit(taskId: string, parser: BacklogParser) {
+    const format = parser.format.taskEditFormat();
     const task = await this.getEditableTask(taskId, parser);
-    parser.format.assertLegacyWrite(task.filePath);
-    await this.writeTaskUpdates(task, updates, parser, expectedHash, options);
+    let context: TaskEditContext | undefined;
+    if (format === '2.x') {
+      // Read the committed copy before the local bytes. No async steps between
+      // checking those bytes and writing them. A filesystem-only project has no HEAD.
+      const config = await parser.getConfig();
+      const committed =
+        config.filesystem_only || task.folder === 'drafts'
+          ? null
+          : await new GitBranchService(path.dirname(task.filePath)).readFileFromBranch(
+              'HEAD',
+              './' + path.basename(task.filePath)
+            );
+      context = { committed, statuses: [...effectiveStatuses(config.statuses)] };
+    }
+    return { task, context };
   }
 
   /**
    * Apply partial changes to a task file at its own path, without the archived-task guard.
    * Callers decide whether the task may be changed.
    */
-  private async writeTaskUpdates(
+  private writeTaskUpdates(
     task: Task,
     updates: Partial<Task>,
     parser: BacklogParser,
+    context: TaskEditContext | undefined,
     expectedHash?: string,
-    { editSessions = {} }: TaskUpdateOptions = {}
-  ): Promise<void> {
+    { editSessions = {}, visible }: TaskUpdateOptions = {}
+  ): void {
+    parser.format.taskEditFormat(task.filePath, context ? '2.x' : '1.x');
     const { rawContent, frontmatter, body, hasCRLF } = this.readFrontmatterForRewrite(task);
     const questions = questionBlock(body);
 
@@ -982,7 +1047,41 @@ export class BacklogWriter {
       }
     }
 
-    const before = this.updatedDateComparable(frontmatter, body);
+    const before = context ? undefined : this.updatedDateComparable(frontmatter, body);
+    const original = { ...frontmatter };
+    if (context) {
+      if (
+        updates.project !== undefined ||
+        (updates.status !== undefined &&
+          (task.folder === 'drafts' || updates.status.trim().toLowerCase() === 'draft'))
+      ) {
+        parser.format.assertLegacyWrite(task.filePath);
+      }
+      for (const key of [
+        'description',
+        'implementationPlan',
+        'implementationNotes',
+        'finalSummary',
+      ] as const) {
+        const value = updates[key];
+        if (
+          value === undefined ||
+          sectionContent(normalizeToLF(value)) === this.sectionText(body, key)
+        )
+          continue;
+        const { begin, end } = sectionMarkers(key);
+        if (
+          value
+            .trim()
+            .split(/[\n\r\u2028\u2029]/)
+            .some((line) => [begin, end].includes(line.trimEnd()))
+        ) {
+          throw new Error(
+            `${sectionHeading(key)} content cannot contain a reserved marker line. Mention it inline instead.`
+          );
+        }
+      }
+    }
 
     // Apply updates to frontmatter
     if (updates.status !== undefined) {
@@ -1082,8 +1181,22 @@ export class BacklogWriter {
 
     // A title read from a `# ` heading can end up inside a section the body edit marks (and so
     // stop being read): keep it in the frontmatter, where upstream always has it
-    if (updatedBody !== body && !frontmatter.title && task.title) {
+    if (updatedBody !== body && !frontmatter.title && task.title && !context) {
       frontmatter.title = task.title;
+    }
+
+    if (context) {
+      this.saveTaskEdit(
+        task,
+        parser,
+        context,
+        { frontmatter: original, body, rawContent },
+        frontmatter,
+        updatedBody,
+        updates,
+        visible
+      );
+      return;
     }
 
     // As upstream (v1.48+), updated_date marks real edits: a reorder that only moves the
@@ -1100,6 +1213,146 @@ export class BacklogWriter {
     if (updatedContent === rawContent) return;
     fs.writeFileSync(task.filePath, updatedContent, 'utf-8');
     parser.invalidateTaskCache(task.filePath);
+  }
+
+  private taskState(data: FrontmatterData, body: string): TaskState {
+    const canonical = this.canonicalFrontmatter(data);
+    const content = TASK_2_ORDER.filter(
+      (key) =>
+        ![
+          'status',
+          'assignee',
+          'labels',
+          'ordinal',
+          'updated_date',
+          'field_updated_at',
+          'workflow_history',
+        ].includes(key)
+    ).map((key) => {
+      const value = canonical[key];
+      return BacklogWriter.TASK_LIST_FIELDS.has(key) || key === 'decisions'
+        ? listAsParsed(value)
+        : value;
+    });
+    return {
+      status: String(data.status ?? 'To Do'),
+      assignee: listAsParsed(data.assignee ?? data.assignees),
+      labels: listAsParsed(data.labels),
+      times: readFieldTimes(data.field_updated_at),
+      content: JSON.stringify([content, body.trim()]),
+      ac: this.checklistShown(body, 'acceptanceCriteria'),
+      dod: this.checklistShown(body, 'definitionOfDone'),
+    };
+  }
+
+  private saveTaskEdit(
+    task: Task,
+    parser: BacklogParser,
+    context: TaskEditContext,
+    { frontmatter: original, body, rawContent }: TaskEditSource,
+    data: FrontmatterData,
+    updatedBody: string,
+    updates: Partial<Task>,
+    visible?: Task
+  ): void {
+    if (
+      !original.id ||
+      !taskIdsEqual(original.id, task.id) ||
+      !original.title ||
+      (visible && !taskIdsEqual(visible.id, task.id))
+    ) {
+      throw new Error('Task identity or title changed. Check the file and reload before saving.');
+    }
+    const before = this.taskState(original, body);
+    const after = this.taskState(data, updatedBody);
+    const from = visible?.status ?? before.status;
+    if (
+      updates.status !== undefined &&
+      !isTerminalStatus(from, context.statuses) &&
+      isTerminalStatus(after.status, context.statuses) &&
+      after.ac.some(([checked]) => !checked)
+    ) {
+      throw new Error(
+        'Backlog.md 2.x requires confirmation for unfinished acceptance criteria. Use the CLI for this change.'
+      );
+    }
+    if (updates.assignee !== undefined && (before.assignee.length || visible?.assignee.length)) {
+      throw new Error(
+        'Backlog.md 2.x requires confirmation to replace an assignment. Use the CLI for this change.'
+      );
+    }
+    let manual;
+    if (context.committed && normalizeToLF(context.committed) !== normalizeToLF(rawContent)) {
+      const head = this.extractFrontmatter(normalizeToLF(context.committed), 'read');
+      if (head.frontmatter.id && taskIdsEqual(head.frontmatter.id, task.id)) {
+        manual = {
+          committed: this.taskState(head.frontmatter, head.body),
+          mtime: fs.statSync(task.filePath).mtime,
+        };
+      }
+    }
+    if (task.folder === 'drafts') {
+      // A demoted task can retain its former status. The first draft edit sets
+      // Draft but never touches the board's history or field clocks.
+      if (isDeepStrictEqual(before, after) && original.ordinal === data.ordinal) return;
+      data.status = 'Draft';
+      data.updated_date = nowTimestamp();
+    } else {
+      const changed = recordTaskEdit(data, before, after, updates, visible, manual);
+      if (!changed && original.ordinal === data.ordinal) return;
+    }
+    const output = this.serializeTaskEdit(data, updatedBody, normalizeToLF(rawContent));
+    fs.writeFileSync(task.filePath, restoreLineEndings(output, detectCRLF(rawContent)), 'utf8');
+    parser.invalidateTaskCache(task.filePath);
+  }
+
+  /** 2.0.5 writes checklist numbers inline and retains unknown fields as YAML source.
+   * Reparse the result so an unusual key or a broken anchor cannot silently change it. */
+  private serializeTaskEdit(data: FrontmatterData, body: string, source: string): string {
+    const canonical = this.canonicalFrontmatter(data);
+    canonical.assignee ??= listAsParsed(data.assignees);
+    canonical.labels ??= [];
+    canonical.dependencies ??= [];
+    const owned: Record<string, unknown> = {};
+    for (const key of TASK_2_ORDER) {
+      const value = canonical[key];
+      if (
+        value === undefined ||
+        (['decisions', 'workflow_history'].includes(key) && Array.isArray(value) && !value.length)
+      )
+        continue;
+      owned[key] = value;
+    }
+    const extra = Object.keys(data).filter((key) => !TASK_2_ORDER.includes(key));
+    let preserved = '';
+    if (extra.length) {
+      const header = source.split('\n---')[0].slice(4);
+      let copy = false;
+      let comments = '';
+      for (const line of header.split('\n')) {
+        if (line.startsWith('#')) {
+          comments += line + '\n';
+          continue;
+        }
+        const key = /^([^\s:][^:]*):(?:\s|$)/.exec(line)?.[1];
+        if (key) copy = extra.includes(key.replace(/^(['"])(.*)\1$/, '$2'));
+        if (copy) preserved += comments + line + '\n';
+        comments = '';
+      }
+    }
+    const result = '---\n' + yaml.dump(owned, { flowLevel: 3 }) + preserved + '---\n' + body;
+    const parsed = this.extractFrontmatter(result);
+    const expected = { ...owned, ...Object.fromEntries(extra.map((key) => [key, data[key]])) };
+    if (
+      parsed.unreadable ||
+      !isDeepStrictEqual(parsed.frontmatter, expected) ||
+      parsed.body !== body
+    ) {
+      throw new Error(
+        'Cannot preserve task YAML. Check custom metadata and anchors before saving.'
+      );
+    }
+    return result;
   }
 
   /**
@@ -1903,10 +2156,8 @@ export class BacklogWriter {
      *  changed on disk before the view refreshed), nothing is toggled */
     shown?: ShownChecklistItem
   ): Promise<void> {
-    parser.format.assertLegacyWrite();
-    const task = await this.getEditableTask(taskId, parser);
-
-    parser.format.assertLegacyWrite(task.filePath);
+    const { task, context } = await this.loadTaskEdit(taskId, parser);
+    parser.format.taskEditFormat(task.filePath, context ? '2.x' : '1.x');
     const rawContent = fs.readFileSync(task.filePath, 'utf-8');
     const hasCRLF = detectCRLF(rawContent);
     const content = normalizeToLF(rawContent);
@@ -1931,6 +2182,20 @@ export class BacklogWriter {
     const at = sectionStart + item.checkAt;
     const toggled =
       content.slice(0, at) + (content[at] === ' ' ? 'x' : ' ') + content.slice(at + 1);
+
+    if (context) {
+      const original = this.extractFrontmatterForRewrite(content, 'task', task.id, task.filePath);
+      this.saveTaskEdit(
+        task,
+        parser,
+        context,
+        { ...original, rawContent },
+        { ...original.frontmatter },
+        toggled.slice(start),
+        {}
+      );
+      return;
+    }
 
     // Only the checkbox and the timestamp lines change, so the rest of the file stays as
     // written. A header whose dates can't be edited in place (a quoted key, an anchor, a

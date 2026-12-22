@@ -138,6 +138,9 @@ export interface Task {
   implementationPlan?: string;
   references?: string[];
   documentation?: string[];
+  decisions?: string[];
+  fieldUpdatedAt?: TaskFieldTimes;
+  workflowHistory?: WorkflowEvent[];
   /** Project-relative files the task changed (upstream `modified_files`, v1.45+) */
   modifiedFiles?: string[];
   type?: string;
@@ -168,6 +171,16 @@ export interface Task {
   subtaskSummaries?: Array<{ id: string; title: string; status: string }>; // Enriched subtask data
   blocksTaskIds?: string[]; // Reverse dependencies: tasks that depend on this task
   blockingDependencyIds?: string[]; // Dependency IDs currently blocking this task in views
+}
+
+export const TASK_FIELDS = ['status', 'assignee', 'labels', 'content'] as const;
+export type TaskFieldTimes = Partial<Record<(typeof TASK_FIELDS)[number], string>>;
+export interface WorkflowEvent {
+  at: string;
+  from?: string;
+  status?: string;
+  checked?: { ac?: number[]; dod?: number[] };
+  unchecked?: { ac?: number[]; dod?: number[] };
 }
 
 /**
@@ -351,6 +364,7 @@ export interface BacklogConfig {
   auto_commit?: boolean;
   bypass_git_hooks?: boolean;
   check_active_branches?: boolean;
+  filesystem_only?: boolean;
   active_branch_days?: number;
   task_prefix?: string;
   timezone_preference?: string;

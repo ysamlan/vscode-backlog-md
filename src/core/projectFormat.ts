@@ -201,4 +201,17 @@ export class ProjectFormat {
     this.onBlocked?.(format, refusal[format]);
     throw new Error(refusal[format]);
   }
+
+  /** Only for operations with writers for both formats. Pin the choice across async reads. */
+  taskEditFormat(target?: string, expected?: KnownFormat): KnownFormat {
+    const format = this.resolve(target);
+    if (format !== '1.x' && format !== '2.x') {
+      this.onBlocked?.(format, refusal[format]);
+      throw new Error(refusal[format]);
+    }
+    if (expected && format !== expected) {
+      throw new Error(`Backlog.md format changed to ${format}. Reload the task before editing.`);
+    }
+    return format;
+  }
 }
