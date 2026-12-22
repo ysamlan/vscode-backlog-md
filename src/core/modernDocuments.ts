@@ -211,7 +211,8 @@ export function editDocument(
   now: string
 ) {
   checkChanges(changes);
-  const { bom, open, fields, close, newline, data, body } = documentSource(source);
+  const original = documentSource(source);
+  const { open, newline, body } = original;
   const patch: Record<string, unknown> = {};
   if (changes.title !== undefined && changes.title !== doc.title) patch.title = changes.title;
   if (changes.labels !== undefined) {
@@ -226,6 +227,15 @@ export function editDocument(
   if (!Object.keys(patch).length && content === body) return source;
   if (!open) patch.title = changes.title ?? doc.title;
   if (doc.kind === 'managed') patch.updated_date = now;
+  return patchRecord(original, patch, content);
+}
+
+export function patchRecord(
+  original: ReturnType<typeof documentSource>,
+  patch: Record<string, unknown>,
+  content: string
+) {
+  const { bom, open, fields, close, newline, data } = original;
   const metadata = patchMetadata(fields, patch, newline);
   const header =
     open || metadata ? (open || '---' + newline) + metadata + (close || '---' + newline) : '';
@@ -235,6 +245,6 @@ export function editDocument(
   for (const [key, value] of Object.entries(patch)) if (value === undefined) delete expected[key];
   const read = documentSource(result);
   if (!isDeepStrictEqual(read.data, expected) || read.body !== content)
-    throw new Error('Document edit would change other metadata or body text.');
+    throw new Error('Record edit would change other metadata or body text.');
   return result;
 }

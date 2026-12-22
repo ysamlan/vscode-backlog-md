@@ -1,4 +1,5 @@
-import { createRecord, editRecord } from './contentRecords';
+import { newDecision, editDecision } from './modernDecisions';
+import { createRecord, editRecord, recordKey } from './contentRecords';
 import {
   documentSource,
   documentLockKey,
@@ -3292,6 +3293,26 @@ export class BacklogWriter {
     },
     parser?: BacklogParser
   ): Promise<{ id: string; filePath: string }> {
+    const project = this.boardProject(backlogPath, parser);
+    if (project) {
+      if (path.resolve(project.getBacklogPath()) !== path.resolve(backlogPath))
+        throw new Error('The selected backlog changed.');
+      return createRecord(
+        project,
+        'decision',
+        title,
+        (s) => documentSource(s).data.id,
+        (id, config) =>
+          newDecision(
+            id,
+            title,
+            options ?? {},
+            config,
+            nowTimestamp(),
+            BacklogWriter.updateDecisionSections
+          )
+      );
+    }
     checkCreate(backlogPath, parser);
     const decisionsDir = path.join(backlogPath, 'decisions');
     if (!fs.existsSync(decisionsDir)) {
@@ -3346,7 +3367,8 @@ export class BacklogWriter {
   private static updateDecisionSections(
     body: string,
     updates: Partial<Record<DecisionKey, string>>,
-    decisionId: string
+    decisionId: string,
+    newline = '\n'
   ): string {
     const ranges = decisionSectionRanges(body);
     const seen = new Set<DecisionKey>();
@@ -3366,19 +3388,20 @@ export class BacklogWriter {
       }
       seen.add(key);
     }
-    const terminated = (text: string) => (text && !text.endsWith('\n') ? `${text}\n` : text);
+    const terminated = (text: string) => (text && !text.endsWith('\n') ? text + newline : text);
     const edits: Array<{ start: number; end: number; text: string }> = [];
     let appended = '';
     for (const key of DECISION_KEY_LIST) {
       const name = sectionHeading(key);
       const update = updates[key];
-      const value = update === undefined ? undefined : normalizeToLF(update);
+      const value =
+        update === undefined ? undefined : normalizeToLF(update).replace(/\n/g, newline);
       BacklogWriter.assertNoDecisionMarkerLines(value, name);
       const range = ranges.find((r) => r.key === key);
       const { begin, end } = sectionMarkers(key);
       if (!range) {
         if (value !== undefined) {
-          appended += `## ${name}\n\n${begin}\n${terminated(value)}${end}\n\n`;
+          appended += `## ${name}${newline}${newline}${begin}${newline}${terminated(value)}${end}${newline}${newline}`;
         }
         continue;
       }
@@ -3391,12 +3414,12 @@ export class BacklogWriter {
       const existing = body.slice(range.bodyStart, range.bodyEnd);
       // Wrapping an existing marker line would give the text a new structural meaning
       BacklogWriter.assertNoDecisionMarkerLines(existing, name);
-      const prefix = range.bodyStart > 0 && body[range.bodyStart - 1] !== '\n' ? '\n' : '';
-      const suffix = range.bodyEnd === body.length && !body.endsWith('\n') ? '' : '\n';
+      const prefix = range.bodyStart > 0 && body[range.bodyStart - 1] !== '\n' ? newline : '';
+      const suffix = range.bodyEnd === body.length && !body.endsWith('\n') ? '' : newline;
       edits.push({
         start: range.bodyStart,
         end: range.bodyEnd,
-        text: `${prefix}${begin}\n${terminated(value ?? existing)}${end}${suffix}`,
+        text: `${prefix}${begin}${newline}${terminated(value ?? existing)}${end}${suffix}`,
       });
     }
     let result = body;
@@ -3404,7 +3427,12 @@ export class BacklogWriter {
       result = result.slice(0, edit.start) + edit.text + result.slice(edit.end);
     }
     if (appended) {
-      const gap = !result || result.endsWith('\n\n') ? '' : result.endsWith('\n') ? '\n' : '\n\n';
+      const gap =
+        !result || result.endsWith(newline + newline)
+          ? ''
+          : result.endsWith(newline)
+            ? newline
+            : newline + newline;
       result += `${gap}${appended}`;
     }
     return result;
@@ -3450,6 +3478,23 @@ export class BacklogWriter {
     },
     parser: BacklogParser
   ): Promise<void> {
+    if (parser.format.resolve() === '2.x') {
+      return editRecord(
+        parser,
+        'decision',
+        () => parser.getDecision(decisionId, true),
+        (d) => recordKey('decision', d.id),
+        (source, current, config) =>
+          editDecision(
+            source,
+            current,
+            updates,
+            config,
+            nowTimestamp(),
+            BacklogWriter.updateDecisionSections
+          )
+      );
+    }
     const dec = await parser.getDecision(decisionId);
     parser.format.assertLegacyWrite();
     if (!dec) {

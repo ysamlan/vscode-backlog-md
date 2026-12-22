@@ -26,7 +26,7 @@
   }
 
   function getStatusBadgeClass(status?: string): string {
-    switch (status) {
+    switch (status?.toLowerCase()) {
       case 'accepted':
         return 'status-accepted';
       case 'proposed':
@@ -69,7 +69,7 @@
     </div>
   {:else}
     <div class="list-items" data-testid="decisions-list-items">
-      {#each filteredDecisions as decision (decision.id)}
+      {#each filteredDecisions as decision (decision.filePath || decision.id)}
         <button
           class="list-item"
           data-testid="decision-item-{decision.id}"
@@ -85,7 +85,7 @@
             <div class="item-title">{decision.title}</div>
             <div class="item-meta">
               {#if decision.status}
-                <span class="status-badge {getStatusBadgeClass(decision.status)}">{decision.status}</span>
+                <span class={['status-badge', getStatusBadgeClass(decision.status), { configured: decision.modern }]}>{decision.status}</span>
               {/if}
               {#if decision.date}
                 <time class="date-text" datetime={decision.date} title={decision.date}
@@ -227,6 +227,10 @@
     border-radius: 3px;
     text-transform: capitalize;
     font-weight: 500;
+  }
+
+  .status-badge.configured {
+    text-transform: none;
   }
 
   .status-accepted {

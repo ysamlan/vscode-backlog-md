@@ -996,7 +996,9 @@ export class TasksController {
     if (!this.host.isReady() || !this.parser) return;
 
     try {
-      const decisions = await this.parser.getDecisions();
+      const parser = this.parser;
+      const decisions = await parser.getDecisions();
+      if (this.parser !== parser) return;
       this.host.postMessage({ type: 'activeTabChanged', tab: 'decisions' });
       this.host.postMessage({ type: 'decisionsUpdated', decisions });
     } catch (error) {

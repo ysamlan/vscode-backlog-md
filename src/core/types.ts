@@ -335,7 +335,14 @@ export interface BacklogDecision {
   id: string;
   title: string;
   date?: string;
-  status?: DecisionStatus;
+  status?: string;
+  modern?: boolean;
+  archived?: boolean;
+  sourceQuestion?: string;
+  promotionId?: string;
+  sourceProject?: string;
+  sourceDecisionId?: string;
+  promotionPending?: boolean;
   /** Upstream `updated_date` (v1.56+) */
   updatedDate?: string;
   /** Upstream `superseded_by` (v1.56+): the decision that replaces this one */
@@ -367,6 +374,7 @@ export interface BacklogConfig {
   default_reporter?: string;
   default_editor?: string;
   statuses?: string[];
+  decision_statuses?: string[];
   priorities?: string[];
   /** Task types (upstream v1.48+); defaults to bug/feature/enhancement/task/chore/docs/spike */
   types?: string[];

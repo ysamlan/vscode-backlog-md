@@ -164,6 +164,39 @@ describe('webview Markdown images', () => {
     expect(panel.dispose).toHaveBeenCalled();
   });
 
+  it('revalidates a decision successor and refuses a stale link', async () => {
+    const parser = new BacklogParser('/repo/backlog');
+    const decision = {
+      id: 'decision-1',
+      title: 'One',
+      modern: true,
+      filePath: '/repo/backlog/decisions/one.md',
+    };
+    const get = vi.spyOn(parser, 'getDecision').mockResolvedValue(decision);
+    const links = vi
+      .spyOn(parser, 'getDecisionLinks')
+      .mockResolvedValue({ successor: 'decision-2' });
+    vi.mocked(vscode.window.createWebviewPanel).mockReturnValue({
+      webview,
+      reveal: vi.fn(),
+      onDidDispose: vi.fn(),
+    } as unknown as vscode.WebviewPanel);
+    const provider = new ContentDetailProvider(extensionUri, parser);
+    await provider.openDecision('decision-1');
+    const receive = vi.mocked(webview.onDidReceiveMessage).mock.calls[0][0];
+    const message = {
+      type: 'openDecisionLink',
+      decisionId: 'decision-1',
+      link: 'successor',
+      target: 'decision-2',
+    };
+    links.mockResolvedValueOnce({});
+    await receive(message);
+    expect(get).toHaveBeenCalledTimes(1);
+    await receive(message);
+    expect(get).toHaveBeenLastCalledWith('decision-2');
+  });
+
   it('resolves images in documents and every decision section', async () => {
     const parser = new BacklogParser('/repo/backlog');
     const image = '![Diagram](../assets/diagram.png)';

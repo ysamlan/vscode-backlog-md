@@ -1,6 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import type { BacklogConfig } from './types';
 import type { BacklogParser } from './BacklogParser';
 import { gitSources, nextTaskId, readBlobs, refreshTaskRefs } from './taskAllocation';
 import { publishTask, TaskLocks } from './taskLocks';
@@ -62,7 +63,7 @@ export async function createRecord(
   prefix: Prefix,
   title: string,
   readId: (source: string) => unknown,
-  serialize: (id: string) => string
+  serialize: (id: string, config: BacklogConfig) => string
 ) {
   if (!title.trim()) throw new Error('A title is required.');
   const folder = prefix === 'doc' ? 'docs' : 'decisions';
@@ -100,14 +101,19 @@ export async function createRecord(
       }
     }
     const id = nextTaskId(ids, { ...config, task_prefix: prefix }).toLowerCase();
-    const name = title
-      .trim()
-      .replace(/[<>:"/\\|?*'(),!@#$%^&+=[\]{}\p{Cc}]/gu, '')
-      .replace(/[\s-]+/g, '-')
-      .slice(0, 80);
+    // Both 2.x record kinds keep the ID in YAML and use a title with a
+    // collision suffix on disk. Only choose the name while holding create.
+    const name =
+      title
+        .replace(/[<>:"/\\|?*\p{Cc}]/gu, '-')
+        .replace(/['(),!@#$%^&+=[\]{};]/g, '')
+        .replace(/[\s-]+/g, '-')
+        .replace(/^-|-$/g, '') || 'untitled';
     const target = path.join(dir, folder);
-    const filePath = path.join(target, id + ' - ' + (name || prefix) + '.md');
-    const content = serialize(id);
+    let filePath = path.join(target, name + '.md');
+    for (let suffix = 2; fs.lstatSync(filePath, { throwIfNoEntry: false }); suffix++)
+      filePath = path.join(target, name + '-' + suffix + '.md');
+    const content = serialize(id, config);
     if (!isDeepStrictEqual(config, await parser.getConfig()))
       throw new Error('Project settings changed. Retry creation.');
     parser.format.taskEditFormat(undefined, '2.x');
@@ -125,7 +131,7 @@ export async function editRecord<T extends { filePath: string }>(
   kind: 'document' | 'decision',
   lookup: () => Promise<T | undefined>,
   keyOf: (item: T) => string | undefined,
-  edit: (source: string, item: T) => string
+  edit: (source: string, item: T, config: BacklogConfig) => string
 ) {
   const config = await parser.getConfig();
   const initial = await lookup();
@@ -143,7 +149,7 @@ export async function editRecord<T extends { filePath: string }>(
       !isDeepStrictEqual(config, await parser.getConfig())
     )
       throw new Error('The selected record changed. Refresh and retry.');
-    const result = edit(original, current);
+    const result = edit(original, current, config);
     parser.format.taskEditFormat(undefined, '2.x');
     if (result !== original) publishTask(current.filePath, result, verify, original);
   });
