@@ -1,4 +1,5 @@
 import { checkStorage, localPath } from './storagePaths';
+import { taskLinks, type RecordCatalog } from './recordLinks';
 import { newDecision, editDecision } from './modernDecisions';
 import { createRecord, editRecord, recordKey } from './contentRecords';
 import {
@@ -1179,6 +1180,7 @@ export class BacklogWriter {
     expectedHash?: string,
     options: TaskUpdateOptions = {}
   ): Promise<void | string> {
+    if (updates.decisions !== undefined) throw new Error('Use the governing decision action.');
     const submit = (checkChange?: CheckChange) =>
       this.applyTaskUpdate(taskId, updates, parser, expectedHash, options, checkChange);
     if (
@@ -1299,6 +1301,58 @@ export class BacklogWriter {
     });
   }
 
+  /** Apply one picker choice or remove exactly the displayed entry, never an
+   * arbitrary replacement list from the webview. Recheck the catalog under lock. */
+  async changeDecision(
+    parser: BacklogParser,
+    visible: Task,
+    change: string | number,
+    catalog: () => RecordCatalog,
+    expectedFile?: string
+  ) {
+    parser.format.taskEditFormat(undefined, '2.x');
+    if (
+      !visible.fileRevision ||
+      isReadOnlyTask(visible) ||
+      visible.fieldSources?.content ||
+      !['tasks', 'drafts'].includes(visible.folder ?? '')
+    )
+      throw new Error('Governing decisions are read-only.');
+    await this.withTaskEdit(visible.id, parser, { decisions: [] }, (current, context) => {
+      if (
+        !context ||
+        current.fileRevision !== visible.fileRevision ||
+        current.filePath !== visible.filePath ||
+        current.id !== visible.id ||
+        current.folder !== visible.folder ||
+        context.displayed?.fieldSources?.content ||
+        !isDeepStrictEqual(current.decisions, visible.decisions)
+      )
+        throw new Error('The displayed task changed. Refresh before editing decisions.');
+      const library = catalog();
+      if (
+        !library.projects.some(
+          (p) => p.key === library.current && p.backlog === parser.getBacklogPath()
+        )
+      )
+        throw new Error('The selected project changed. Reopen the task.');
+      const decisions = [...(current.decisions ?? [])];
+      if (typeof change === 'string') {
+        const selected = taskLinks(current, library).choices.find((c) => c.value === change);
+        if (!selected || (expectedFile && selected.file !== expectedFile))
+          throw new Error('Decision unavailable or already linked. Refresh before retrying.');
+        decisions.push(change);
+      } else {
+        if (!Number.isSafeInteger(change) || change < 0 || change >= decisions.length)
+          throw new Error('Unknown decision entry.');
+        decisions.splice(change, 1);
+      }
+      this.writeTaskUpdates(current, { decisions }, parser, context, undefined, {
+        visible: context.displayed ?? visible,
+      });
+    });
+  }
+
   private async withTaskEdit(
     taskId: string,
     parser: BacklogParser,
@@ -1340,7 +1394,10 @@ export class BacklogWriter {
     return locks.run(
       {
         fields: shared && task.folder !== 'drafts' ? [task.id, ...neighbors.map((t) => t.id)] : [],
-        dependencies: updates.dependencies !== undefined || updates.references !== undefined,
+        dependencies:
+          updates.dependencies !== undefined ||
+          updates.references !== undefined ||
+          updates.decisions !== undefined,
         tasks: [task, ...neighbors],
       },
       async (verify) => {
@@ -1498,6 +1555,18 @@ export class BacklogWriter {
     }
     if (updates.documentation !== undefined) {
       frontmatter.documentation = updates.documentation;
+    }
+    if (updates.decisions !== undefined) {
+      if (!context) throw new Error('Governing decisions require Backlog.md 2.x.');
+      if (
+        frontmatter.decisions !== undefined &&
+        !isDeepStrictEqual(frontmatter.decisions, task.decisions)
+      )
+        throw new Error(
+          'The decisions field contains unsupported entries. Check the Markdown before editing links.'
+        );
+      if (updates.decisions.length) frontmatter.decisions = updates.decisions;
+      else delete frontmatter.decisions;
     }
     if (updates.modifiedFiles !== undefined) {
       frontmatter.modified_files = updates.modifiedFiles;

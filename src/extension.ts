@@ -213,7 +213,9 @@ export function activate(context: vscode.ExtensionContext) {
   console.log('[Backlog.md] Task preview view provider registered');
 
   // Create Task Detail provider for opening task details in editor
-  const taskDetailProvider = new TaskDetailProvider(context.extensionUri, parser);
+  const taskDetailProvider = new TaskDetailProvider(context.extensionUri, parser, () =>
+    manager.linkRoots()
+  );
   if (backlogFolder) {
     taskDetailProvider.setBacklogPath(backlogFolder);
   }

@@ -265,6 +265,40 @@ export class BacklogWorkspaceManager implements vscode.Disposable {
     return this.activeRoot;
   }
 
+  /** Only this workspace tree owns scoped record IDs. Recheck the configured
+   * paths at use time, before a pending config event can redirect a link. */
+  linkRoots(): BacklogRoot[] {
+    const active = this.activeRoot;
+    if (!active) return [];
+    const folder = active.workspaceFolder.uri.fsPath;
+    const root = this.roots.find(
+      (r) => r.workspaceFolder.uri.fsPath === folder && r.selector === '.'
+    );
+    if (!root) return [];
+    try {
+      const resolved = resolveProject(folder);
+      if (
+        resolved.backlogPath !== root.backlogPath ||
+        (resolved.configPath ?? undefined) !== root.configPath
+      )
+        return [];
+      const current = vscode.workspace.isTrusted
+        ? [root, ...childrenOf(root, [], this.choices)]
+        : [root];
+      return current.filter((r) =>
+        this.roots.some(
+          (old) =>
+            old.backlogPath === r.backlogPath &&
+            old.configPath === r.configPath &&
+            old.selector === r.selector &&
+            old.workspaceFolder.uri.fsPath === folder
+        )
+      );
+    } catch {
+      return [];
+    }
+  }
+
   getRoots(): BacklogRoot[] {
     return this.roots;
   }
