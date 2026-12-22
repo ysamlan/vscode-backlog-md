@@ -3,6 +3,7 @@
   import { onMount } from 'svelte';
   import { onMessage, vscode } from '../../stores/vscode.svelte';
   import type { TaskDetailData, Task, PriorityOption } from '../../lib/types';
+  import TaskQuestions from './TaskQuestions.svelte';
   import TaskHeader from './TaskHeader.svelte';
   import MetaSection from './MetaSection.svelte';
   import SubtasksSection from './SubtasksSection.svelte';
@@ -16,6 +17,8 @@
   let errorMessage = $state('');
 
   // Task data
+  let questions = $state<TaskDetailData['questions']>();
+  let composer: ReturnType<typeof TaskQuestions> | undefined = $state();
   let task: Task | null = $state(null);
   let statuses: string[] = $state([]);
   let priorities: PriorityOption[] = $state([]);
@@ -35,7 +38,7 @@
   let isReadOnly = $state(false);
   let readOnlyReason = $state('');
   // Archived tasks are read-only (upstream Backlog.md v1.54+): restore one to edit it.
-  const isLocked = $derived(isReadOnly || isArchived);
+  const isLocked = $derived(isReadOnly || isArchived || viewState==='error');
   let parentTask: { id: string; title: string } | undefined = $state(undefined);
   let subtaskSummaries: Array<{ id: string; title: string; status: string }> | undefined = $state(undefined);
 
@@ -45,12 +48,16 @@
       case 'flushEdits':
         if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
         window.dispatchEvent(new Event('backlog-flush-edits'));
-        vscode.postMessage({ type: 'editsFlushed', requestId: message.requestId });
+        {
+          const compositions = composer?.compositions();
+          vscode.postMessage({ type: 'editsFlushed', requestId: message.requestId, ...(compositions?.length && {compositions}) });
+        }
         break;
       case 'taskData':
         {
           const data = message.data as TaskDetailData;
           task = data.task;
+          questions = data.questions;
           statuses = data.statuses;
           priorities = data.priorities;
           uniqueLabels = data.uniqueLabels;
@@ -117,7 +124,7 @@
 
   /** Save a text section with the text its editing session started from (autosaves). */
   function updateTextField(field: string, value: string, base: string) {
-    vscode.postMessage({ type: 'updateField', field, value, base });
+    vscode.postMessage({ type: 'updateField', ...(task?.fileRevision ? {taskId:task.id} : {}), field, value, base });
   }
 
   function handleUpdateDescription(description: string, base: string) {
@@ -222,11 +229,13 @@
   <div class="loading-state">
     <p>Loading task...</p>
   </div>
-{:else if viewState === 'error'}
+{/if}
+{#if viewState === 'error'}
   <div class="error-state">
     <p>{errorMessage}</p>
   </div>
-{:else if task}
+{/if}
+{#if task && viewState === 'ready'}
   <TaskHeader
     taskId={task.id}
     title={task.title}
@@ -371,6 +380,14 @@
     />
   {/if}
 
+{/if}
+
+{#if task}
+  <TaskQuestions {task} data={viewState === 'error' && questions ? {...questions, writable:false}:questions} bind:this={composer} />
+
+{/if}
+
+{#if task && viewState === 'ready'}
   <ActionButtons
     onOpenFile={handleOpenFile}
     onArchive={handleArchive}

@@ -1,3 +1,4 @@
+import { taskIdsEqual } from './types';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
 import { stringify } from 'yaml';
@@ -81,6 +82,38 @@ export function readDecisions(root: string, strict = false) {
     }
   }
   return decisions.sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true }));
+}
+
+/** A promoted answer must point back to this exact task and promotion.
+ * Qualified references can only be verified in the owning workspace. */
+export function answerDecision(
+  records: BacklogDecision[],
+  taskId: string,
+  q: import('./types').TaskQuestion
+) {
+  if (!q.answer || !q.decisionId || q.decisionId.includes('::')) return;
+  let decision;
+  try {
+    decision = findRecord('decision', records, q.decisionId);
+  } catch {
+    return;
+  }
+  const source = /^([^#]+)#q([1-9]\d*)$/.exec(decision?.sourceQuestion ?? '');
+  if (
+    !decision ||
+    decision.sourceProject ||
+    decision.promotionPending ||
+    !source ||
+    !taskIdsEqual(source[1], taskId) ||
+    Number(source[2]) !== q.index ||
+    decision.promotionId !== q.promotionId
+  )
+    return;
+  return {
+    title: decision.title,
+    status: decision.status ?? 'proposed',
+    archived: decision.archived,
+  };
 }
 
 export interface DecisionLinks {

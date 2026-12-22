@@ -142,6 +142,162 @@ const readOnlyTaskData = {
 };
 
 test.describe('Task Detail', () => {
+  const openQuestion = {
+    index: 4,
+    body: 'Which file?',
+    author: '@alex',
+    createdDate: '2026-12-22T12:00:00Z',
+  };
+  const questionData = {
+    ...sampleTaskData,
+    questions: {
+      writable: true,
+      rows: [
+        {
+          question: {
+            ...openQuestion,
+            index: 5,
+            answer: { ...openQuestion, body: 'Here.' },
+            decisionId: 'decision-7',
+          },
+          html: '<p>Earlier</p>',
+          answerHtml: '<p>Here.</p>',
+          decision: { title: 'Location', status: 'accepted' },
+        },
+        {
+          question: openQuestion,
+          html: '<p>Which <strong>file</strong>?</p><script>bad()</script><a href="javascript:bad()">bad</a>',
+        },
+      ],
+    },
+  };
+
+  test('shows open questions first, sanitizes messages and keeps read-only answers visible', async ({
+    page,
+  }) => {
+    await expect(page.getByTestId('questions-section')).toHaveCount(0);
+    await postMessageToWebview(page, {
+      type: 'taskData',
+      data: { ...questionData, questions: { ...questionData.questions, writable: false } },
+    });
+    const section = page.getByTestId('questions-section');
+    await expect(section.locator('article').first()).toContainText('Q4 Asked by @alex');
+    await expect(section.locator('p strong')).toHaveText('file');
+    await expect(section.locator('article').first()).toHaveCSS('padding-top', '10px');
+    await expect(section.locator('time').first()).toHaveAttribute(
+      'title',
+      openQuestion.createdDate
+    );
+    await expect(section.locator('script,a[href]')).toHaveCount(0);
+    await expect(section).toContainText('decision-7 · Location · accepted');
+    await expect(section).toContainText('Here.');
+    await expect(section.locator('button')).toHaveCount(0);
+  });
+
+  test('keeps answers through Escape, task switches, refresh and refused saves', async ({
+    page,
+  }) => {
+    const show = () => postMessageToWebview(page, { type: 'taskData', data: questionData });
+    await show();
+    await page.getByTestId('answer-question-4').click();
+    const text = page.getByTestId('question-text-4');
+    await text.fill('Use the first file.\n\nDetails.');
+    await text.press('Escape');
+    await show();
+    await page.getByRole('button', { name: 'Resume answer' }).click();
+    await expect(text).toHaveValue('Use the first file.\n\nDetails.');
+    await postMessageToWebview(page, { type: 'taskData', data: secondTaskData });
+    await expect(text).toHaveCount(0);
+    await show();
+    await page.getByTestId('question-submit-4').click();
+    const save = await getLastPostedMessage(page);
+    expect(save).toMatchObject({
+      type: 'postQuestion',
+      taskId: 'TASK-1',
+      filePath: sampleTask.filePath,
+      post: { body: 'Use the first file.\n\nDetails.', replyTo: openQuestion },
+    });
+    await postMessageToWebview(page, {
+      type: 'questionResult',
+      requestId: save?.requestId,
+      error: 'Question changed',
+    });
+    await expect(page.getByRole('alert')).toContainText('Question changed');
+    await expect(text).toHaveValue('Use the first file.\n\nDetails.');
+    await postMessageToWebview(page, {
+      type: 'taskData',
+      data: {
+        ...questionData,
+        questions: {
+          writable: true,
+          rows: [
+            {
+              question: { ...openQuestion, answer: openQuestion },
+              html: 'Question',
+              answerHtml: 'Someone else answered',
+            },
+          ],
+        },
+      },
+    });
+    await expect(page.getByTestId('question-submit-4')).toHaveCount(0);
+    await expect(text).toHaveValue('Use the first file.\n\nDetails.');
+    await page.getByRole('button', { name: 'Discard' }).click();
+    await expect(text).toHaveCount(0);
+  });
+
+  test('hides draft actions on a failed task switch', async ({ page }) => {
+    await postMessageToWebview(page, {
+      type: 'taskData',
+      data: { ...questionData, isDraft: true },
+    });
+    await expect(page.getByTestId('promote-draft-btn')).toBeVisible();
+    await postMessageToWebview(page, { type: 'error', message: 'Cannot load draft' });
+    await expect(page.getByTestId('promote-draft-btn')).toHaveCount(0);
+    await expect(page.getByTestId('discard-draft-btn')).toHaveCount(0);
+    await expect(page.getByTestId('ask-question')).toHaveCount(0);
+  });
+
+  test('keeps text after a failed refresh and blocks posting it to a replacement record', async ({
+    page,
+  }) => {
+    const original = { ...questionData, task: { ...sampleTask, createdAt: '2026-03-20' } };
+    await postMessageToWebview(page, { type: 'taskData', data: original });
+    await page.getByTestId('ask-question').click();
+    const text = page.getByTestId('question-text-0');
+    await text.fill('First project only');
+    await postMessageToWebview(page, { type: 'error', message: 'Temporary failure' });
+    await postMessageToWebview(page, { type: 'taskData', data: original });
+    await expect(text).toHaveValue('First project only');
+    await postMessageToWebview(page, {
+      type: 'taskData',
+      data: { ...original, task: { ...sampleTask, createdAt: '2026-03-21' } },
+    });
+    await expect(text).toHaveValue('First project only');
+    await expect(page.getByTestId('question-submit-0')).toHaveCount(0);
+  });
+
+  test('asks once and retains unsent questions when changing project', async ({ page }) => {
+    await postMessageToWebview(page, { type: 'taskData', data: questionData });
+    await page.getByTestId('ask-question').click();
+    const text = page.getByTestId('question-text-0');
+    const submit = page.getByTestId('question-submit-0');
+    await text.fill(' ');
+    await expect(submit).toBeDisabled();
+    await text.fill('When?');
+    await postMessageToWebview(page, { type: 'flushEdits', requestId: 7 });
+    expect(await getLastPostedMessage(page)).toMatchObject({
+      type: 'editsFlushed',
+      compositions: [expect.stringContaining('When?')],
+    });
+    await submit.click();
+    await expect(submit).toBeDisabled();
+    const save = await getLastPostedMessage(page);
+    expect(save?.post).toEqual({ body: 'When?' });
+    await postMessageToWebview(page, { type: 'questionResult', requestId: save?.requestId });
+    await expect(text).toHaveCount(0);
+  });
+
   test('attributes independently resolved fields and clears them on refresh', async ({ page }) => {
     const source = {
       path: 'tasks/task-1.md',

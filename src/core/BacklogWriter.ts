@@ -22,6 +22,7 @@ import {
   Task,
   taskIdPrefix,
   taskIdsEqual,
+  questionOwner,
   TaskPriority,
   TaskStatus,
 } from './types';
@@ -33,7 +34,7 @@ import { newRecordPath, nextDraft, retarget, vacateId } from './taskMoves';
 import { TaskLocks, publishTask } from './taskLocks';
 import { nextTaskId, refreshTaskRefs, reserveTasks } from './taskAllocation';
 import { boardHistory, readFieldTimes, recordTaskEdit, type TaskState } from './taskHistory';
-import { parseQuestionsSection } from './taskQuestions';
+import { parseQuestionsSection, postToQuestions, type QuestionPost } from './taskQuestions';
 import { normalizePriorityValue } from './priorityConfig';
 import { ARCHIVED_TASK_FOLDERS, BacklogParser } from './BacklogParser';
 import { formatUtcTimestamp, normalizeDueDate, normalizeStoredTimestamp } from './utcTimestamp';
@@ -1266,6 +1267,38 @@ export class BacklogWriter {
     }
   }
 
+  /** Read the latest questions under the existing 2.x lock. A simultaneous ask
+   * can allocate the next number, but an answer must still refer to the
+   * exact message the user saw. */
+  async postQuestion(parser: BacklogParser, visible: Task, post: QuestionPost) {
+    parser.format.taskEditFormat(undefined, '2.x');
+    if (
+      !visible.fileRevision ||
+      isReadOnlyTask(visible) ||
+      !['tasks', 'drafts'].includes(visible.folder ?? '')
+    )
+      throw new Error('Questions on this task are read-only.');
+    await this.withTaskEdit(visible.id, parser, {}, (current, context) => {
+      if (
+        !context ||
+        current.filePath !== visible.filePath ||
+        current.folder !== visible.folder ||
+        questionOwner(current) !== questionOwner(visible) ||
+        current.id !== visible.id
+      )
+        throw new Error('This task changed. Reopen it before posting.');
+      this.writeTaskUpdates(
+        current,
+        {},
+        parser,
+        context,
+        undefined,
+        { visible: context.displayed ?? visible },
+        post
+      );
+    });
+  }
+
   private async withTaskEdit(
     taskId: string,
     parser: BacklogParser,
@@ -1393,7 +1426,8 @@ export class BacklogWriter {
     parser: BacklogParser,
     context: TaskEditContext | undefined,
     expectedHash?: string,
-    { editSessions = {}, visible }: TaskUpdateOptions = {}
+    { editSessions = {}, visible }: TaskUpdateOptions = {},
+    post?: QuestionPost
   ): void {
     parser.format.taskEditFormat(task.filePath, context ? '2.x' : '1.x');
     const { rawContent, frontmatter, body, hasCRLF } = this.readFrontmatterForRewrite(task);
@@ -1526,8 +1560,9 @@ export class BacklogWriter {
       );
     }
 
+    if (post) updatedBody = postToQuestions(updatedBody, post);
     if (updatedBody !== body) {
-      if (questionBlock(updatedBody) !== questions)
+      if (!post && questionBlock(updatedBody) !== questions)
         throw new Error('Cannot save because it would change Questions & answers.');
       this.checkSectionsReadBack(body, updatedBody, updates);
     }

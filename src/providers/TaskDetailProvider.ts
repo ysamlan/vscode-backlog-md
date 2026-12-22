@@ -16,6 +16,7 @@ import {
 } from '../core/BacklogWriter';
 import {
   isArchivedTask,
+  questionOwner,
   isReadOnlyTask,
   getReadOnlyTaskContext,
   type Task,
@@ -24,34 +25,9 @@ import {
 import { StatusCallbackRunner } from '../core/StatusCallbackRunner';
 import { openWorkspaceFile, isValidLinkString } from '../core/openWorkspaceFile';
 import { createMarkdownRenderer, getWebviewResourceRoots } from './webviewMarkdown';
-import type { PriorityOption } from '../core/priorityConfig';
-
-/**
- * Task detail data structure sent to the webview
- */
-interface TaskDetailData {
-  task: Task;
-  statuses: string[];
-  /** Configured priorities, highest first */
-  priorities: PriorityOption[];
-  uniqueLabels: string[];
-  uniqueAssignees: string[];
-  milestones: Array<{ id: string; label: string }>;
-  blocksTaskIds: string[];
-  linkableTasks: Array<{ id: string; title: string; status: string }>;
-  isBlocked: boolean;
-  missingDependencyIds?: string[];
-  descriptionHtml: string;
-  planHtml: string;
-  notesHtml: string;
-  finalSummaryHtml: string;
-  isDraft?: boolean;
-  isArchived?: boolean;
-  isReadOnly?: boolean;
-  readOnlyReason?: string;
-  parentTask?: { id: string; title: string };
-  subtaskSummaries?: Array<{ id: string; title: string; status: string }>;
-}
+import type { TaskDetailData } from '../webview/lib/types';
+import type { QuestionPost } from '../core/taskQuestions';
+import { answerDecision, readDecisions } from '../core/modernDecisions';
 
 interface OpenTaskRequest {
   taskId: string;
@@ -149,6 +125,7 @@ export class TaskDetailProvider {
     const panel = TaskDetailProvider.currentPanel;
     if (!panel) return;
     const requestId = ++this.flushId;
+    let compositions: string[] = [];
     const acknowledged = await new Promise<boolean>((resolve) => {
       const finish = (result: boolean) => {
         clearTimeout(timer);
@@ -157,7 +134,11 @@ export class TaskDetailProvider {
         resolve(result);
       };
       const listener = panel.webview.onDidReceiveMessage((message) => {
-        if (message.type === 'editsFlushed' && message.requestId === requestId) finish(true);
+        if (message.type === 'editsFlushed' && message.requestId === requestId) {
+          if (Array.isArray(message.compositions))
+            compositions = message.compositions.filter((item: unknown) => typeof item === 'string');
+          finish(true);
+        }
       });
       const close = panel.onDidDispose(() => finish(true));
       const timer = setTimeout(() => finish(false), 3000);
@@ -173,8 +154,10 @@ export class TaskDetailProvider {
         'The task editor did not respond. Save or close it before switching backlogs.'
       );
     await Promise.all([...this.saves]);
-    if (panel !== TaskDetailProvider.currentPanel || !this.unsaved.size) return;
+    if (panel !== TaskDetailProvider.currentPanel || (!this.unsaved.size && !compositions.length))
+      return;
     const sections = [...this.unsaved].map(([field, value]) => '## ' + field + '\n\n' + value);
+    sections.push(...compositions);
     await recover(
       [
         '# ' + (TaskDetailProvider.currentTaskId ?? 'Task') + ' — unsaved changes',
@@ -319,9 +302,10 @@ export class TaskDetailProvider {
       if (parser !== this.parser || TaskDetailProvider.currentPanel !== panel) return;
       const pending = this.handleMessage(message);
       if (
-        message.type === 'updateField' &&
-        message.field !== 'status' &&
-        message.field !== 'assignee'
+        message.type === 'postQuestion' ||
+        (message.type === 'updateField' &&
+          message.field !== 'status' &&
+          message.field !== 'assignee')
       )
         this.saves.add(pending);
       try {
@@ -417,6 +401,7 @@ export class TaskDetailProvider {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${webview.cspSource} https: data:; style-src ${webview.cspSource} 'unsafe-inline'; script-src ${webview.cspSource};">
     <link href="${styleUri}" rel="stylesheet">
+    <link href="${this.getResourceUri(webview, 'task-detail.css')}" rel="stylesheet">
     <title>${this.escapeHtml(taskTitle)}</title>
 </head>
 <body class="task-detail-page">
@@ -465,6 +450,7 @@ export class TaskDetailProvider {
   ): Promise<void> {
     if (!this.parser) return;
 
+    const owner = this.parser;
     try {
       const {
         contextTasks,
@@ -529,6 +515,37 @@ export class TaskDetailProvider {
         : '';
       const finalSummaryHtml = task.finalSummary ? await parseMarkdown(task.finalSummary) : '';
 
+      const modern = owner.format?.resolve() === '2.x';
+      const questions = contextTask.questions ?? [];
+      const decisions =
+        modern &&
+        !contextTask.fieldSources?.content &&
+        !isReadOnlyTask(contextTask) &&
+        questions.some((q) => q.decisionId)
+          ? readDecisions(owner.getBacklogPath())
+          : [];
+      const questionData =
+        modern || questions.length || contextTask.questionError
+          ? {
+              writable:
+                modern &&
+                !!contextTask.fileRevision &&
+                !contextTask.questionError &&
+                !isArchivedTask(contextTask) &&
+                !isReadOnlyTask(contextTask),
+              rows: await Promise.all(
+                questions.map(async (question) => ({
+                  question,
+                  html: await parseMarkdown(question.body),
+                  answerHtml: question.answer
+                    ? await parseMarkdown(question.answer.body)
+                    : undefined,
+                  decision: answerDecision(decisions, contextTask.id, question),
+                }))
+              ),
+            }
+          : undefined;
+
       // Compute parent task info
       let parentTask: { id: string; title: string } | undefined;
       if (contextTask.parentTaskId) {
@@ -563,6 +580,7 @@ export class TaskDetailProvider {
 
       const data: TaskDetailData = {
         task: contextTask,
+        questions: questionData,
         statuses,
         priorities: await this.parser.getPriorityOptions(),
         uniqueLabels,
@@ -655,6 +673,10 @@ export class TaskDetailProvider {
   private async handleMessage(message: {
     type: string;
     taskId?: string;
+    post?: QuestionPost;
+    questionOwner?: string;
+    requestId?: number;
+    filePath?: string;
     parentTaskId?: string;
     milestoneTitle?: string;
     listType?: 'acceptanceCriteria' | 'definitionOfDone';
@@ -673,6 +695,42 @@ export class TaskDetailProvider {
     const stillOpen = () =>
       origin === this.parser && originalId === TaskDetailProvider.currentTaskId;
     switch (message.type) {
+      case 'postQuestion': {
+        const panel = TaskDetailProvider.currentPanel;
+        const visible = this.displayed;
+        if (!panel) return;
+        const reply = (error?: string) => {
+          if (panel === TaskDetailProvider.currentPanel && origin === this.parser)
+            void panel.webview.postMessage({
+              type: 'questionResult',
+              requestId: message.requestId,
+              error,
+            });
+        };
+        if (
+          !origin ||
+          !visible ||
+          !stillOpen() ||
+          !message.post ||
+          visible.id !== message.taskId ||
+          visible.filePath !== message.filePath ||
+          questionOwner(visible) !== message.questionOwner ||
+          visible.id !== originalId
+        ) {
+          reply('The task changed. Open the original task before posting.');
+          return;
+        }
+        try {
+          await this.writer.postQuestion(origin, visible, message.post);
+          reply();
+        } catch (error) {
+          reply(error instanceof Error ? error.message : String(error));
+          return;
+        }
+        if (stillOpen() && panel === TaskDetailProvider.currentPanel)
+          await this.openTask(visible.id, { preserveFocus: true });
+        return;
+      }
       case 'refresh':
         if (TaskDetailProvider.currentTaskId) {
           await this.openTask(
@@ -880,6 +938,7 @@ export class TaskDetailProvider {
         break;
 
       case 'promoteDraft': {
+        if (message.taskId && message.taskId !== originalId) return;
         if (!TaskDetailProvider.currentTaskId || !this.parser) break;
         const task = await this.getCurrentTaskFromContext();
         if (!stillOpen()) return;
@@ -903,6 +962,7 @@ export class TaskDetailProvider {
       }
 
       case 'demoteTask': {
+        if (message.taskId && message.taskId !== originalId) return;
         if (!TaskDetailProvider.currentTaskId || !this.parser) break;
         const taskToDemote = await this.getCurrentTaskFromContext();
         if (!stillOpen()) return;
@@ -924,6 +984,7 @@ export class TaskDetailProvider {
       }
 
       case 'discardDraft': {
+        if (message.taskId && message.taskId !== originalId) return;
         if (!TaskDetailProvider.currentTaskId || !this.parser) break;
         const owner = this.parser;
 

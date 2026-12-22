@@ -143,6 +143,17 @@ describe('TaskDetailProvider', () => {
     expect(mockWriter.updateTask).not.toHaveBeenCalled();
   });
 
+  it('ignores actions for the old draft during a failed switch', async () => {
+    const provider = new TaskDetailProvider(extensionUri, mockParser);
+    TaskDetailProvider['currentTaskId'] = 'DRAFT-2';
+    for (const type of ['promoteDraft', 'discardDraft']) {
+      await provider['handleMessage']({ type, taskId: 'DRAFT-1' });
+    }
+    expect(mockParser.getTask).not.toHaveBeenCalled();
+    expect(mockWriter.promoteDraft).not.toHaveBeenCalled();
+    expect(mockWriter.discardDraft).not.toHaveBeenCalled();
+  });
+
   describe('onFileChanged', () => {
     it('should ignore events when no panel is open', () => {
       const provider = new TaskDetailProvider(extensionUri, mockParser);
