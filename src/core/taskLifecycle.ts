@@ -29,7 +29,7 @@ export function protectsCompletion(parser: BacklogParser, task: Task, config: Ba
 function changed(): never {
   throw new Error('The selected task changed. Refresh and select it again.');
 }
-function verifyRecord(task: Task, expected: Task) {
+export function verifyRecord(task: Task, expected: Task) {
   if (
     isReadOnlyTask(expected) ||
     task.id !== expected.id ||
@@ -39,14 +39,14 @@ function verifyRecord(task: Task, expected: Task) {
   )
     changed();
 }
-function verifyBytes(task: Task) {
+export function verifyBytes(task: Task) {
   if (
     !fs.lstatSync(task.filePath).isFile() ||
     createHash('sha256').update(fs.readFileSync(task.filePath)).digest('hex') !== task.fileRevision
   )
     changed();
 }
-function checkPath(root: string, file: string) {
+export function checkPath(root: string, file: string) {
   const folder = path.dirname(file);
   const relative = path.relative(root, folder);
   if (
@@ -100,7 +100,7 @@ function move(source: string, destination: string, verify: () => void) {
 export async function changeMembership(
   parser: BacklogParser,
   id: string,
-  operation: 'archive' | 'restore' | 'delete',
+  operation: 'archive' | 'restore',
   options: DeletionOptions,
   validate: (task: Task) => Promise<void>
 ): Promise<string> {
@@ -131,12 +131,6 @@ export async function changeMembership(
       throw new Error(
         'The local task and displayed status disagree about completion. Resolve the status before archiving.'
       );
-    if (
-      operation === 'delete' &&
-      protectsCompletion(parser, current, settings) &&
-      (!options.confirmedCompleted || !options.expected)
-    )
-      throw new Error('Deleting completed history requires additional confirmation.');
     const folder =
       operation === 'restore'
         ? draft
@@ -152,16 +146,15 @@ export async function changeMembership(
       verify();
       parser.format.taskEditFormat(selected!.filePath, '2.x');
       checkPath(root, selected!.filePath);
-      if (operation !== 'delete') checkPath(root, target);
+      checkPath(root, target);
       verifyBytes(selected!);
     }
     verifyMove();
     await validate(current);
     verifyMove();
-    if (operation === 'delete') fs.unlinkSync(current.filePath);
-    else move(current.filePath, target, verifyMove);
+    move(current.filePath, target, verifyMove);
     parser.invalidateTaskCache(current.filePath);
-    if (operation !== 'delete') parser.invalidateTaskCache(target);
+    parser.invalidateTaskCache(target);
     return target;
   });
 }

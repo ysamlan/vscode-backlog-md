@@ -698,7 +698,7 @@ export class TaskDetailProvider {
             const base = typeof message.base === 'string' ? message.base : undefined;
             const prior = TaskDetailProvider.editSessions.get(message.field);
             const sameSession = prior?.filePath === task.filePath && prior.base === base;
-            await this.writer.updateTask(
+            const movedId = await this.writer.updateTask(
               TaskDetailProvider.currentTaskId,
               updates,
               this.parser,
@@ -734,12 +734,16 @@ export class TaskDetailProvider {
                 task.onStatusChange,
                 config.on_status_change,
                 {
-                  taskId: TaskDetailProvider.currentTaskId,
+                  taskId: movedId || task.id,
                   oldStatus,
                   newStatus: String(message.value),
                   taskTitle: task.title,
                 }
               );
+            }
+            if (movedId) {
+              await this.openTask(movedId, { preserveFocus: true });
+              return;
             }
             // Update stored hash after successful write
             const newContent = fs.readFileSync(task.filePath, 'utf-8');
@@ -773,7 +777,9 @@ export class TaskDetailProvider {
         try {
           const newTaskId = await this.writer.promoteDraft(
             TaskDetailProvider.currentTaskId,
-            this.parser
+            this.parser,
+            undefined,
+            { expected: this.displayed ?? task }
           );
           vscode.window.showInformationMessage(`Draft promoted to task: ${newTaskId}`);
           await this.openTask(newTaskId);
@@ -791,7 +797,8 @@ export class TaskDetailProvider {
         try {
           const newDraftId = await this.writer.demoteTask(
             TaskDetailProvider.currentTaskId,
-            this.parser
+            this.parser,
+            this.displayed ?? taskToDemote
           );
           vscode.window.showInformationMessage(`Task demoted to draft: ${newDraftId}`);
           await this.openTask(newDraftId);
@@ -805,7 +812,10 @@ export class TaskDetailProvider {
         if (!TaskDetailProvider.currentTaskId || !this.parser) break;
         const owner = this.parser;
 
-        const draftTask = await this.getCurrentTaskFromContext();
+        const draftTask =
+          this.displayed?.id === TaskDetailProvider.currentTaskId
+            ? this.displayed
+            : await this.getCurrentTaskFromContext();
         if (this.blockReadOnlyMutation(draftTask, 'discard this draft')) break;
         if (draftTask?.folder !== 'drafts' || this.parser !== owner) break;
 
@@ -821,7 +831,9 @@ export class TaskDetailProvider {
           TaskDetailProvider.currentTaskId === draftTask.id
         ) {
           try {
-            this.writer.discardDraft(draftTask.filePath, owner);
+            if (draftTask.fileRevision)
+              await this.writer.discardDraft(draftTask.filePath, owner, draftTask);
+            else this.writer.discardDraft(draftTask.filePath, owner);
             vscode.window.showInformationMessage('Draft discarded');
             TaskDetailProvider.currentPanel?.dispose();
           } catch (error) {

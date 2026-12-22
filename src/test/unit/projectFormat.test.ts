@@ -129,7 +129,6 @@ describe('project data format', () => {
       'project_name: Test\nbacklog_directory: data/work\nbacklog_data_version: 2'
     );
     const parser = new BacklogParser(custom, config, root);
-    await expect(writer.createDraft(custom, parser)).rejects.toThrow(/2\.x/);
     await expect(writer.createDocument(custom, 'Doc')).rejects.toThrow(/2\.x/);
     await expect(writer.createDecision(custom, 'Decision')).rejects.toThrow(/2\.x/);
     fs.writeFileSync(config, 'project_name: Test\nbacklog_directory: other');
@@ -228,16 +227,13 @@ describe('project data format', () => {
     expect(parser.format.resolve()).toBe('2.x');
   });
 
-  it('blocks unsupported creates and draft conversions before making a directory or writing data', async () => {
-    const { backlog, parser } = project('new', 'backlog_data_version: 2');
+  it('blocks unsupported creates before making a directory or writing data', async () => {
+    const { backlog } = project('new', 'backlog_data_version: 2');
     const before = snapshot();
     for (const attempt of [
-      () => writer.createDraft(backlog, parser),
       () => writer.createMilestone(backlog, 'Next'),
       () => writer.createDocument(backlog, 'Doc'),
       () => writer.createDecision(backlog, 'Decision'),
-      () => writer.promoteDraft('DRAFT-1', parser),
-      () => writer.demoteTask('TASK-1', parser),
     ])
       await expect(attempt()).rejects.toThrow(/2\.x/);
     expect(snapshot()).toEqual(before);

@@ -198,9 +198,11 @@ export class TaskPreviewViewProvider extends BaseViewProvider {
         }
 
         const writer = new BacklogWriter();
-        if (visible)
-          await writer.updateTask(message.taskId, updates, this.parser, undefined, { visible });
-        else await writer.updateTask(message.taskId, updates, this.parser);
+        const movedId = visible
+          ? await writer.updateTask(message.taskId, updates, this.parser, undefined, { visible })
+          : await writer.updateTask(message.taskId, updates, this.parser);
+        if (movedId && this.selectedTaskRef?.taskId === message.taskId)
+          this.selectedTaskRef = { taskId: movedId };
         this.onTaskUpdated?.();
         await this.refresh();
         return;

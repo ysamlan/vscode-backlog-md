@@ -212,7 +212,6 @@ describe('2.x field times and workflow history', () => {
   });
   it('guards unsafe operations while the corresponding workflows are pending', async () => {
     await expect(save({ status: 'Done' })).rejects.toThrow(/acceptance/i);
-    await expect(save({ status: 'Draft' })).rejects.toThrow(/2\.x/);
     await expect(save({ project: 'web' })).rejects.toThrow(/2\.x/);
     expect(read()).toBe(fixture);
     await save({ assignee: ['@one'] });

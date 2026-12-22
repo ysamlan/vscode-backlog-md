@@ -19,6 +19,7 @@ import {
 import { ProjectFormat, ownerOf } from './projectFormat';
 import { GitBranchService } from './GitBranchService';
 import { changeMembership, type DeletionOptions } from './taskLifecycle';
+import { newRecordPath, nextDraft, retarget, vacateId } from './taskMoves';
 import { TaskLocks, publishTask } from './taskLocks';
 import { nextTaskId, refreshTaskRefs, reserveTasks } from './taskAllocation';
 import { boardHistory, readFieldTimes, recordTaskEdit, type TaskState } from './taskHistory';
@@ -284,6 +285,8 @@ export interface SectionEditSession {
 
 /** Options for updateTask. */
 export interface TaskUpdateOptions {
+  /** The create panel holds the revision it last published, never an external edit. */
+  ownedDraft?: Pick<Task, 'filePath' | 'fileRevision'>;
   /** The displayed version is evidence for explicit edits, never the file to serialize. */
   visible?: Task;
   /**
@@ -331,7 +334,7 @@ const OWNED_DATE_FIELDS: Record<Exclude<FrontmatterUse, 'read'>, ReadonlySet<str
 /**
  * Raw frontmatter structure for YAML serialization
  */
-interface FrontmatterData {
+export interface FrontmatterData {
   id?: string;
   title?: string;
   status?: string;
@@ -381,6 +384,8 @@ const TASK_2_ORDER = [
 ];
 
 interface TaskEditContext {
+  ownedDraft?: TaskUpdateOptions['ownedDraft'];
+  move?: (source: TaskEditSource) => void;
   displayed?: Task;
   verify: () => void;
   committed: string | null;
@@ -444,9 +449,16 @@ function checkCreate(backlogPath: string, parser?: BacklogParser): void {
  */
 export class BacklogWriter {
   /** Both explicit discard and cleanup of an empty create panel use this path. */
-  discardDraft(filePath: string, parser: BacklogParser): void {
+  discardDraft(filePath: string, parser: BacklogParser, expected?: Task): void | Promise<void> {
     if (path.dirname(path.resolve(filePath)) !== path.resolve(parser.getBacklogPath(), 'drafts')) {
       throw new Error('Only an active draft from this project can be discarded.');
+    }
+    if (expected?.fileRevision) {
+      parser.format.taskEditFormat(filePath, '2.x');
+      if (expected.filePath !== filePath) throw new Error('The draft changed before discard.');
+      return vacateId(parser, expected, 'discard', this.moveCodec(), { expected }).then(
+        () => undefined
+      );
     }
     parser.format.assertLegacyWrite(filePath);
     if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
@@ -740,30 +752,8 @@ export class BacklogWriter {
         options.expected?.fileRevision ? '2.x' : undefined
       ) === '2.x'
     ) {
-      await changeMembership(parser, taskId, 'delete', options, async (task) => {
-        await this.assertSingleArchivedRecord(task, parser);
-        // Linked deletion shares the retargeting path with demotion (TASK-184.5).
-        for (const file of this.listMarkdownFiles(
-          ['tasks', 'drafts', ...ARCHIVED_TASK_FOLDERS].map((folder) =>
-            path.join(parser.getBacklogPath(), folder)
-          )
-        )) {
-          if (file === task.filePath) continue;
-          const record = await parser.parseTaskFile(file);
-          if (!record) throw new Error('Cannot check links in ' + file);
-          const { frontmatter } = this.readFrontmatterForRewrite(record);
-          // A bare dependency always names a task, including in a draft.
-          const taskNamespace = /^draft-/i.test(task.id) ? 'TASK-1' : task.id;
-          if (record.parentTaskId && isLinkTo(record.parentTaskId, task.id, taskNamespace))
-            throw new Error('Reparent subtasks before deleting ' + task.id);
-          if (removeLinksTo(frontmatter, task.id, taskNamespace))
-            throw new Error(
-              'Remove links from ' +
-                record.id +
-                ' or use the Backlog.md CLI before deleting this record.'
-            );
-        }
-      });
+      const selected = await this.getTaskOrThrow(taskId, parser);
+      await vacateId(parser, selected, 'delete', this.moveCodec(), options);
       return;
     }
     const task = await this.getTaskOrThrow(taskId, parser);
@@ -831,6 +821,106 @@ export class BacklogWriter {
     return task;
   }
 
+  private moveCodec() {
+    return {
+      read: (file: Pick<Task, 'id' | 'filePath'>) => this.readFrontmatterForRewrite(file),
+      header: (raw: string) => this.extractFrontmatter(normalizeToLF(raw), 'read').frontmatter,
+      write: ({ frontmatter, body, rawContent }: TaskEditSource) =>
+        restoreLineEndings(
+          this.serializeTaskEdit(frontmatter, body, normalizeToLF(rawContent)),
+          detectCRLF(rawContent)
+        ),
+    };
+  }
+
+  private async convertTask(
+    taskId: string,
+    parser: BacklogParser,
+    operation: 'promote' | 'demote',
+    options: {
+      expected?: Task;
+      asNewTask?: boolean;
+      updates?: Partial<Task>;
+      hash?: string;
+      edit?: TaskUpdateOptions;
+    } = {}
+  ): Promise<string> {
+    const selected = await this.getEditableTask(taskId, parser);
+    const { updates, expected } = options;
+    if (updates?.project !== undefined) parser.format.assertLegacyWrite();
+    return vacateId(
+      parser,
+      selected,
+      operation,
+      this.moveCodec(),
+      { expected, refreshAssignee: updates?.assignee !== undefined },
+      (task, view, id, config) => {
+        const promote = operation === 'promote';
+        if (!promote) this.checkVisibleFields(view, expected, { ...updates, status: 'Draft' });
+        const statuses = [...effectiveStatuses(config.statuses)];
+        const original = this.readFrontmatterForRewrite(task);
+        const before = this.taskState(original.frontmatter, original.body);
+        let edited: TaskEditSource = original;
+        if (updates) {
+          if (updates.assignee !== undefined && (before.assignee.length || view.assignee.length))
+            throw new Error('Confirm assignment changes separately before moving this task.');
+          this.writeTaskUpdates(
+            task,
+            updates,
+            parser,
+            {
+              statuses,
+              committed: null,
+              verify: () => {},
+              move: (source) => {
+                edited = source;
+              },
+            },
+            options.hash,
+            options.edit
+          );
+        }
+        const data = edited.frontmatter;
+        if (
+          !data.title ||
+          (data.workflow_history !== undefined && !Array.isArray(data.workflow_history))
+        )
+          throw new Error('Check the title and workflow history before moving this record.');
+        data.id = id;
+        retarget(data, task.id);
+        if (promote) {
+          if (task.parentTaskId) data.parent_task_id = task.parentTaskId;
+          const requested = updates?.status;
+          if (requested !== undefined) {
+            const status = statuses.find((s) => s.toLowerCase() === requested.trim().toLowerCase());
+            if (!status) throw new Error('Select a configured status before promoting.');
+            data.status = status;
+          } else if (!data.status || data.status.trim().toLowerCase() === 'draft') {
+            data.status = config.default_status || 'To Do';
+          }
+        } else if (updates) data.status = 'Draft';
+        if (options.asNewTask) delete data.updated_date;
+        else if (updates) data.updated_date = nowTimestamp();
+        const after = this.taskState(data, edited.body);
+        if (
+          promote &&
+          isTerminalStatus(after.status, statuses) &&
+          after.ac.some(([checked]) => !checked)
+        )
+          throw new Error(
+            'Backlog.md 2.x requires confirmation for unfinished acceptance criteria. Use the CLI for this change.'
+          );
+        data.workflow_history = boardHistory(
+          data.workflow_history ?? [],
+          promote ? after.status : 'Draft',
+          promote ? undefined : view.status,
+          promote ? undefined : { before, after }
+        );
+        return edited;
+      }
+    );
+  }
+
   /**
    * Promote a draft to a regular task: assigns new TASK-N ID, moves from drafts/ to tasks/,
    * and updates status to the config default (or 'To Do').
@@ -839,9 +929,15 @@ export class BacklogWriter {
     taskId: string,
     parser: BacklogParser,
     crossBranchIds?: string[],
-    options: { asNewTask?: boolean } = {}
+    options: { asNewTask?: boolean; expected?: Task } = {}
   ): Promise<string> {
-    parser.format.assertLegacyWrite();
+    if (
+      parser.format.taskEditFormat(
+        undefined,
+        options.expected?.fileRevision ? '2.x' : undefined
+      ) === '2.x'
+    )
+      return this.convertTask(taskId, parser, 'promote', options);
     const task = await this.getEditableTask(taskId, parser);
 
     const backlogPath = parser.getBacklogPath();
@@ -899,8 +995,11 @@ export class BacklogWriter {
    * and sets status to "Draft". Mirrors upstream Backlog.md demote semantics: the task ID is
    * vacated, so the dependencies and references other records hold to it are removed.
    */
-  async demoteTask(taskId: string, parser: BacklogParser): Promise<string> {
-    parser.format.assertLegacyWrite();
+  async demoteTask(taskId: string, parser: BacklogParser, expected?: Task): Promise<string> {
+    if (
+      parser.format.taskEditFormat(undefined, expected?.fileRevision ? '2.x' : undefined) === '2.x'
+    )
+      return this.convertTask(taskId, parser, 'demote', { expected });
     const task = await this.getEditableTask(taskId, parser);
 
     const backlogPath = parser.getBacklogPath();
@@ -1055,31 +1154,66 @@ export class BacklogWriter {
     parser: BacklogParser,
     expectedHash?: string,
     options: TaskUpdateOptions = {}
-  ): Promise<void> {
+  ): Promise<void | string> {
+    if (
+      updates.status !== undefined &&
+      parser.format.taskEditFormat(undefined, options.visible?.fileRevision ? '2.x' : undefined) ===
+        '2.x'
+    ) {
+      const toDraft = updates.status.trim().toLowerCase() === 'draft';
+      const fromDraft = /^draft-/i.test(taskId);
+      if (toDraft !== fromDraft)
+        return this.convertTask(taskId, parser, toDraft ? 'demote' : 'promote', {
+          expected: options.visible,
+          updates,
+          hash: expectedHash,
+          edit: options,
+        });
+    }
     return this.withTaskEdit(taskId, parser, updates, (task, context) => {
       const view = context?.displayed;
-      if (view && options.visible) {
-        if (isReadOnlyTask(options.visible) || options.visible.filePath !== view.filePath)
-          throw new Error('The task source changed. Refresh before editing.');
-        for (const field of ['status', 'assignee', 'labels'] as const) {
-          if (updates[field] === undefined) continue;
-          if (
-            !isDeepStrictEqual(view[field], options.visible[field]) ||
-            view.fieldUpdatedAt?.[field] !== options.visible.fieldUpdatedAt?.[field] ||
-            !isDeepStrictEqual(view.fieldSources?.[field], options.visible.fieldSources?.[field])
-          )
-            throw new Error(
-              'The displayed ' +
-                (field === 'assignee' ? 'assignment' : field) +
-                ' changed. Refresh before editing.'
-            );
-        }
+      this.checkVisibleFields(view, options.visible, updates);
+      if (options.ownedDraft) {
+        const owner = options.ownedDraft;
+        if (
+          !context ||
+          !owner.fileRevision ||
+          owner.filePath !== task.filePath ||
+          task.folder !== 'drafts' ||
+          task.fileRevision !== owner.fileRevision
+        )
+          throw new Error('This draft has been changed or replaced. Reopen it before saving.');
+        context.ownedDraft = owner;
       }
       this.writeTaskUpdates(task, updates, parser, context, expectedHash, {
         ...options,
         visible: view ?? options.visible,
       });
     });
+  }
+
+  private checkVisibleFields(
+    view: Task | undefined,
+    expected: Task | undefined,
+    updates: Partial<Task>
+  ) {
+    if (view && expected) {
+      if (isReadOnlyTask(expected) || expected.filePath !== view.filePath)
+        throw new Error('The task source changed. Refresh before editing.');
+      for (const field of ['status', 'assignee', 'labels'] as const) {
+        if (updates[field] === undefined) continue;
+        if (
+          !isDeepStrictEqual(view[field], expected[field]) ||
+          view.fieldUpdatedAt?.[field] !== expected.fieldUpdatedAt?.[field] ||
+          !isDeepStrictEqual(view.fieldSources?.[field], expected.fieldSources?.[field])
+        )
+          throw new Error(
+            'The displayed ' +
+              (field === 'assignee' ? 'assignment' : field) +
+              ' changed. Refresh before editing.'
+          );
+      }
+    }
   }
 
   private async withTaskEdit(
@@ -1104,7 +1238,7 @@ export class BacklogWriter {
     if (
       updates.project !== undefined ||
       (updates.status !== undefined &&
-        (task.folder === 'drafts' || updates.status.trim().toLowerCase() === 'draft'))
+        (task.folder === 'drafts') !== (updates.status.trim().toLowerCase() === 'draft'))
     ) {
       parser.format.assertLegacyWrite(task.filePath);
     }
@@ -1326,6 +1460,10 @@ export class BacklogWriter {
       frontmatter.title = task.title;
     }
 
+    if (context?.move) {
+      context.move({ frontmatter, body: updatedBody, rawContent });
+      return;
+    }
     if (context) {
       this.saveTaskEdit(
         task,
@@ -1442,13 +1580,13 @@ export class BacklogWriter {
       const changed = recordTaskEdit(data, before, after, updates, visible, manual);
       if (!changed && original.ordinal === data.ordinal) return;
     }
-    const output = this.serializeTaskEdit(data, updatedBody, normalizeToLF(rawContent));
-    publishTask(
-      task.filePath,
-      restoreLineEndings(output, detectCRLF(rawContent)),
-      context.verify,
-      rawContent
+    const output = restoreLineEndings(
+      this.serializeTaskEdit(data, updatedBody, normalizeToLF(rawContent)),
+      detectCRLF(rawContent)
     );
+    publishTask(task.filePath, output, context.verify, rawContent);
+    if (context.ownedDraft)
+      context.ownedDraft.fileRevision = crypto.createHash('sha256').update(output).digest('hex');
     parser.invalidateTaskCache(task.filePath);
   }
 
@@ -1620,16 +1758,8 @@ export class BacklogWriter {
         workflow_history: boardHistory([], status),
       };
       const text = this.serializeTaskEdit(data, body, '');
-      const slug = title
-        .replace(/[<>:"/\\|?*'(),!@#$%^&+=[\]{}]/g, '')
-        .replace(/[\s-]+/g, '-')
-        .slice(0, 80);
-      const directory = path.join(backlogPath, 'tasks');
-      const filePath = path.join(directory, id.toLowerCase() + ' - ' + slug + '.md');
-      if (path.dirname(path.resolve(filePath)) !== path.resolve(directory)) {
-        throw new Error('Check the task ID and title before creating a file.');
-      }
-      fs.mkdirSync(directory, { recursive: true });
+      const filePath = newRecordPath(backlogPath, id, title);
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
       publishTask(filePath, text, verify);
       parser.invalidateTaskCache(filePath);
       return { id, filePath };
@@ -1731,7 +1861,41 @@ export class BacklogWriter {
   async createDraft(
     backlogPath: string,
     parser?: BacklogParser
-  ): Promise<{ id: string; filePath: string }> {
+  ): Promise<{ id: string; filePath: string; fileRevision?: string }> {
+    const project = this.boardProject(backlogPath, parser);
+    if (project) {
+      if (path.resolve(project.getBacklogPath()) !== path.resolve(backlogPath))
+        throw new Error('The selected backlog changed.');
+      const config = await project.getConfig();
+      fs.mkdirSync(backlogPath, { recursive: true });
+      const locks = await TaskLocks.forProject(backlogPath, config);
+      return locks.run({ allocate: true }, async (verify) => {
+        if (!isDeepStrictEqual(config, await project.getConfig()))
+          throw new Error('Project settings changed.');
+        project.format.taskEditFormat(undefined, '2.x');
+        const id = nextDraft(backlogPath, config, (file) => this.readFrontmatterId(file));
+        const filePath = newRecordPath(backlogPath, id, 'Untitled');
+        const data = {
+          id,
+          title: 'Untitled',
+          status: 'Draft',
+          created_date: nowTimestamp(),
+          assignee: defaultAssignees(config.default_assignee),
+          reporter: config.default_reporter,
+        };
+        const body =
+          '\n## Description\n\n<!-- SECTION:DESCRIPTION:BEGIN -->\n<!-- SECTION:DESCRIPTION:END -->\n\n## Acceptance Criteria\n<!-- AC:BEGIN -->\n<!-- AC:END -->\n';
+        fs.mkdirSync(path.dirname(filePath), { recursive: true });
+        const output = this.serializeTaskEdit(data, body, '');
+        publishTask(filePath, output, verify);
+        project.invalidateTaskCache(filePath);
+        return {
+          id,
+          filePath,
+          fileRevision: crypto.createHash('sha256').update(output).digest('hex'),
+        };
+      });
+    }
     // Finish async work before allocating, so concurrent calls never pick the same ID
     const config = parser ? await parser.getConfig() : {};
     checkCreate(backlogPath, parser);
