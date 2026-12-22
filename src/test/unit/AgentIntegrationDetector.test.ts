@@ -4,6 +4,7 @@ import {
   detectCodexIntegration,
   detectGuidelinesMarker,
   detectIntegration,
+  integrationPrompt,
   detectPackageManager,
 } from '../../core/AgentIntegrationDetector';
 import * as fs from 'fs/promises';
@@ -216,6 +217,32 @@ describe('AgentIntegrationDetector', () => {
   });
 
   describe('detectIntegration', () => {
+    it.each(['AGENTS.md', 'CLAUDE.md'])(
+      'accepts a CLI section in %s alongside retired guidance',
+      async (file) => {
+        mockFileContents({
+          '.mcp.json': '{"mcpServers":{"backlog":{}}}',
+          'CLAUDE.md': '<!-- BACKLOG.MD MCP GUIDELINES START -->',
+          [file]:
+            '<!-- BACKLOG.MD GUIDELINES START -->\r\nInstructions\r\n<!-- BACKLOG.MD GUIDELINES END -->',
+        });
+        const result = await detectIntegration('/workspace');
+        expect(integrationPrompt(result, '1.x')).toBeUndefined();
+        expect(integrationPrompt(result, '2.x')).toBeUndefined();
+      }
+    );
+
+    it('only recommends migration for MCP-only projects using newer data', async () => {
+      mockFileContents({
+        'config.toml': '[mcp_servers.backlog]',
+        'AGENTS.md':
+          '<!-- BACKLOG.MD MCP GUIDELINES START -->\nExample <!-- BACKLOG.MD GUIDELINES START -->',
+      });
+      const result = await detectIntegration('/workspace');
+      expect(integrationPrompt(result, '1.x')).toBeUndefined();
+      expect(integrationPrompt(result, '2.x')).toBe('migrate');
+      expect(integrationPrompt(result, 'unsupported')).toBeUndefined();
+    });
     it('should return hasAnyIntegration true when Claude MCP is configured', async () => {
       mockFileContents({
         '.mcp.json': JSON.stringify({
@@ -243,6 +270,7 @@ describe('AgentIntegrationDetector', () => {
 
       const result = await detectIntegration('/workspace');
       expect(result.hasAnyIntegration).toBe(false);
+      expect(integrationPrompt(result, '2.x')).toBe('setup');
       expect(result.claudeCode.mcpConfigured).toBe(false);
       expect(result.claudeCode.guidelinesInjected).toBe(false);
       expect(result.codex.mcpConfigured).toBe(false);

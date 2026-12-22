@@ -1,3 +1,4 @@
+import type { DataFormat } from './projectFormat';
 import { readFile } from 'fs/promises';
 import { join } from 'path';
 import { exec } from 'child_process';
@@ -21,6 +22,7 @@ export interface IntegrationStatus {
   claudeCode: AgentStatus;
   codex: AgentStatus;
   generalGuidelines: boolean;
+  cliGuidelines: boolean;
 }
 
 /** Markers used in instruction files to indicate Backlog.md integration */
@@ -44,7 +46,7 @@ async function safeReadFile(filePath: string): Promise<string | null> {
  * Check whether a file contains a Backlog.md guidelines marker.
  */
 function hasGuidelinesMarker(content: string): boolean {
-  return GUIDELINES_MARKERS.some((marker) => content.includes(marker));
+  return content.split(/\r?\n/).some((line) => GUIDELINES_MARKERS.includes(line));
 }
 
 /**
@@ -54,8 +56,10 @@ function hasGuidelinesMarker(content: string): boolean {
  * - `.mcp.json` for a `backlog` key in `mcpServers`
  * - `CLAUDE.md` or `AGENTS.md` for the guidelines marker
  */
-export async function detectClaudeCodeIntegration(workspaceRoot: string): Promise<AgentStatus> {
-  const result: AgentStatus = { mcpConfigured: false, guidelinesInjected: false };
+export async function detectClaudeCodeIntegration(
+  workspaceRoot: string
+): Promise<AgentStatus & { cliGuidelines: boolean }> {
+  const result = { mcpConfigured: false, guidelinesInjected: false, cliGuidelines: false };
 
   // Check .mcp.json
   const mcpContent = await safeReadFile(join(workspaceRoot, '.mcp.json'));
@@ -78,7 +82,7 @@ export async function detectClaudeCodeIntegration(workspaceRoot: string): Promis
     const content = await safeReadFile(join(workspaceRoot, filename));
     if (content && hasGuidelinesMarker(content)) {
       result.guidelinesInjected = true;
-      break;
+      if (/^<!-- BACKLOG\.MD GUIDELINES START -->$/m.test(content)) result.cliGuidelines = true;
     }
   }
 
@@ -143,6 +147,7 @@ export async function detectIntegration(workspaceRoot: string): Promise<Integrat
     claudeCode,
     codex,
     generalGuidelines,
+    cliGuidelines: claudeCode.cliGuidelines,
   };
 }
 
@@ -168,4 +173,13 @@ export async function detectPackageManager(): Promise<'bun' | 'npm' | null> {
   }
 
   return null;
+}
+
+export function integrationPrompt(
+  status: IntegrationStatus,
+  format: DataFormat
+): 'setup' | 'migrate' | undefined {
+  if (format === 'unsupported' || format === 'invalid') return;
+  if (!status.hasAnyIntegration) return 'setup';
+  if (format === '2.x' && !status.cliGuidelines) return 'migrate';
 }

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as vscode from 'vscode';
-import { BacklogCli } from '../../core/BacklogCli';
+import { BacklogCli, windowsLauncher } from '../../core/BacklogCli';
 
 // vscode mock is provided via vitest.config.mts alias
 
@@ -12,12 +12,15 @@ const { mockExecAsync } = vi.hoisted(() => ({
 // Mock child_process exec with promisify behavior
 vi.mock('child_process', () => ({
   exec: vi.fn(),
+  execFile: vi.fn(),
 }));
 vi.mock('util', () => ({
   promisify: () => mockExecAsync,
 }));
 
 describe('BacklogCli', () => {
+  const binary = process.platform === 'win32' ? 'C:\\tools\\backlog.exe' : '/usr/bin/backlog';
+
   function createMockStatusBarItem(): vscode.StatusBarItem {
     return {
       text: '',
@@ -40,25 +43,33 @@ describe('BacklogCli', () => {
   });
 
   it('locates a possible CLI for the banner without executing it', async () => {
-    mockExecAsync.mockResolvedValueOnce({ stdout: '/usr/bin/backlog\n', stderr: '' });
-    expect(await BacklogCli.findOnPath()).toBe('/usr/bin/backlog');
+    mockExecAsync.mockResolvedValueOnce({ stdout: binary + '\n', stderr: '' });
+    expect(await BacklogCli.findOnPath()).toBe(binary);
     expect(mockExecAsync).toHaveBeenCalledTimes(1);
     expect(mockExecAsync).toHaveBeenCalledWith(expect.stringMatching(/^(which|where) backlog$/));
     mockExecAsync.mockRejectedValueOnce(new Error('missing'));
     expect(await BacklogCli.findOnPath()).toBeUndefined();
   });
 
+  it('resolves Windows npm shims without sending a batch file to execFile', () => {
+    const paths =
+      'C:\\npm prefix\\backlog\r\nC:\\npm prefix\\backlog.cmd\r\nC:\\tools\\backlog.exe\r\n';
+    const script = 'C:\\npm prefix\\node_modules\\backlog.md\\cli.js';
+    expect(windowsLauncher(paths, (path) => path === script)).toBe(script);
+    expect(windowsLauncher(paths, () => false)).toBe('C:\\tools\\backlog.exe');
+  });
+
   describe('isAvailable', () => {
     it('should return available: true when CLI is found on PATH', async () => {
       // First call: which backlog
-      mockExecAsync.mockResolvedValueOnce({ stdout: '/usr/local/bin/backlog\n', stderr: '' });
+      mockExecAsync.mockResolvedValueOnce({ stdout: binary + '\n', stderr: '' });
       // Second call: backlog --version
       mockExecAsync.mockResolvedValueOnce({ stdout: 'backlog 1.2.3', stderr: '' });
 
       const result = await BacklogCli.isAvailable();
 
       expect(result.available).toBe(true);
-      expect(result.path).toBe('/usr/local/bin/backlog');
+      expect(result.path).toBe(binary);
       expect(result.version).toBe('backlog 1.2.3');
       expect(result.error).toBeUndefined();
     });
@@ -74,7 +85,7 @@ describe('BacklogCli', () => {
     });
 
     it('should cache the result for subsequent calls', async () => {
-      mockExecAsync.mockResolvedValueOnce({ stdout: '/usr/bin/backlog\n', stderr: '' });
+      mockExecAsync.mockResolvedValueOnce({ stdout: binary + '\n', stderr: '' });
       mockExecAsync.mockResolvedValueOnce({ stdout: 'backlog 2.0.0', stderr: '' });
 
       // First call
@@ -89,14 +100,14 @@ describe('BacklogCli', () => {
 
     it('should handle CLI found but version check fails gracefully', async () => {
       // which succeeds
-      mockExecAsync.mockResolvedValueOnce({ stdout: '/usr/bin/backlog', stderr: '' });
+      mockExecAsync.mockResolvedValueOnce({ stdout: binary, stderr: '' });
       // version fails
       mockExecAsync.mockRejectedValueOnce(new Error('unknown option --version'));
 
       const result = await BacklogCli.isAvailable();
 
       expect(result.available).toBe(true);
-      expect(result.path).toBe('/usr/bin/backlog');
+      expect(result.path).toBe(binary);
       expect(result.version).toBeUndefined();
     });
   });
@@ -104,7 +115,7 @@ describe('BacklogCli', () => {
   describe('clearCache', () => {
     it('should clear the cached availability result', async () => {
       // First call setup
-      mockExecAsync.mockResolvedValueOnce({ stdout: '/usr/bin/backlog', stderr: '' });
+      mockExecAsync.mockResolvedValueOnce({ stdout: binary, stderr: '' });
       mockExecAsync.mockResolvedValueOnce({ stdout: 'v1.0.0', stderr: '' });
 
       await BacklogCli.isAvailable();
@@ -187,7 +198,7 @@ describe('BacklogCli', () => {
 
     it('should execute command and return output when CLI is available', async () => {
       // isAvailable: which
-      mockExecAsync.mockResolvedValueOnce({ stdout: '/usr/bin/backlog', stderr: '' });
+      mockExecAsync.mockResolvedValueOnce({ stdout: binary, stderr: '' });
       // isAvailable: version
       mockExecAsync.mockResolvedValueOnce({ stdout: 'v1.0', stderr: '' });
       // execute: actual command
@@ -200,7 +211,7 @@ describe('BacklogCli', () => {
 
     it('should return null when command execution fails', async () => {
       // isAvailable: which
-      mockExecAsync.mockResolvedValueOnce({ stdout: '/usr/bin/backlog', stderr: '' });
+      mockExecAsync.mockResolvedValueOnce({ stdout: binary, stderr: '' });
       // isAvailable: version
       mockExecAsync.mockResolvedValueOnce({ stdout: 'v1.0', stderr: '' });
       // execute: command fails

@@ -63,8 +63,7 @@
   let showShortcuts = $state(false);
 
   // Agent integration banner state
-  let showIntegrationBanner = $state(false);
-  let integrationCliAvailable = $state(false);
+  let integrationPrompt = $state<'setup' | 'migrate'>();
 
   // Active edited task (from task detail panel)
   let activeEditedTaskId = $state<string | null>(null);
@@ -194,8 +193,7 @@
         break;
 
       case 'integrationBannerState':
-        showIntegrationBanner = message.show;
-        integrationCliAvailable = message.cliAvailable;
+        integrationPrompt = message.prompt;
         break;
 
       case 'error':
@@ -456,8 +454,8 @@
   onRefresh={() => vscode.postMessage({ type: 'refresh' })}
 />
 
-{#if showIntegrationBanner && !noBacklog}
-  <AgentSetupBanner cliAvailable={integrationCliAvailable} />
+{#if integrationPrompt && !noBacklog}
+  <AgentSetupBanner prompt={integrationPrompt} />
 {/if}
 
 {#if noBacklog}
