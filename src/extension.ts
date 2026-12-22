@@ -64,7 +64,8 @@ export function activate(context: vscode.ExtensionContext) {
     const current = new BacklogParser(
       root.backlogPath,
       root.configPath,
-      root.workspaceFolder.uri.fsPath
+      root.workspaceFolder.uri.fsPath,
+      vscode.workspace.isTrusted
     );
     let notifying = false;
     current.format.onBlocked = async (format, message) => {

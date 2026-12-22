@@ -210,7 +210,8 @@ export class BacklogParser {
   constructor(
     private backlogPath: string,
     private resolvedConfigPath?: string,
-    private workspaceRoot?: string
+    private workspaceRoot?: string,
+    readonly trusted = false
   ) {
     this.format = new ProjectFormat(
       backlogPath,

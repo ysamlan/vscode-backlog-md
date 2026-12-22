@@ -64,7 +64,7 @@ function readOptional(file: string): string | undefined {
 
 /** Path-only creation APIs have no workspace root. Only accept an ancestor
  * config if it explicitly selects this exact directory, even if named "backlog". */
-function ownerOf(backlogPath: string): string {
+export function ownerOf(backlogPath: string): string {
   const parent = dirname(resolve(backlogPath));
   for (let dir = dirname(parent); dir !== dirname(dir); dir = dirname(dir)) {
     const config = join(dir, 'backlog.config.yml');
