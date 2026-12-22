@@ -173,6 +173,40 @@ test.describe('Task Detail', () => {
     await page.waitForTimeout(50);
   });
 
+  test('keeps the reviewed status and assignee when confirmation is cancelled', async ({
+    page,
+  }) => {
+    const data = {
+      ...sampleTaskData,
+      task: { ...sampleTask, fileRevision: 'reviewed', title: 'Review edits' },
+    };
+    await postMessageToWebview(page, { type: 'taskData', data });
+    await expect(page.getByTestId('title-input')).toHaveValue('Review edits');
+    await clearPostedMessages(page);
+    await page.getByTestId('status-select').selectOption('Done');
+    expect(await getLastPostedMessage(page)).toMatchObject({
+      type: 'updateField',
+      field: 'status',
+      value: 'Done',
+    });
+    await postMessageToWebview(page, { type: 'taskData', data });
+    await expect(page.getByTestId('status-select')).toHaveValue('In Progress');
+    await page.getByTestId('remove-assignee-@alice').click();
+    expect(await getLastPostedMessage(page)).toMatchObject({
+      type: 'updateField',
+      field: 'assignee',
+      value: [],
+    });
+    await postMessageToWebview(page, { type: 'taskData', data });
+    await expect(page.getByTestId('assignees-container')).toContainText('@alice');
+    await postMessageToWebview(page, {
+      type: 'taskData',
+      data: { ...data, task: { ...data.task, status: 'Done', assignee: [] } },
+    });
+    await expect(page.getByTestId('status-select')).toHaveValue('Done');
+    await expect(page.getByTestId('remove-assignee-@alice')).toHaveCount(0);
+  });
+
   test.describe('Header', () => {
     test('displays the task ID', async ({ page }) => {
       await expect(page.locator('[data-testid="task-id"]')).toHaveText('TASK-1');

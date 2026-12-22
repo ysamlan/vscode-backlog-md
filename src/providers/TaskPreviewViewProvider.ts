@@ -1,4 +1,6 @@
 import * as vscode from 'vscode';
+import { confirmTaskChange, notifyStatusChange } from './confirmTaskChange';
+import { TaskChangeCancelled } from '../core/taskConfirmation';
 import { BaseViewProvider } from './BaseViewProvider';
 import { BacklogParser } from '../core/BacklogParser';
 import {
@@ -175,6 +177,7 @@ export class TaskPreviewViewProvider extends BaseViewProvider {
         return;
       }
       case 'updateTask': {
+        const parser = this.parser;
         const visible =
           this.parser.format?.resolve() === '2.x' && this.displayed?.id === message.taskId
             ? this.displayed
@@ -197,14 +200,26 @@ export class TaskPreviewViewProvider extends BaseViewProvider {
           return;
         }
 
-        const writer = new BacklogWriter();
-        const movedId = visible
-          ? await writer.updateTask(message.taskId, updates, this.parser, undefined, { visible })
-          : await writer.updateTask(message.taskId, updates, this.parser);
-        if (movedId && this.selectedTaskRef?.taskId === message.taskId)
-          this.selectedTaskRef = { taskId: movedId };
-        this.onTaskUpdated?.();
-        await this.refresh();
+        if (this.parser !== parser) return;
+        const writer = new BacklogWriter(
+          confirmTaskChange(
+            (owner, id) => this.parser === owner && this.selectedTaskRef?.taskId === id
+          )
+        );
+        try {
+          const movedId = visible
+            ? await writer.updateTask(message.taskId, updates, parser, undefined, { visible })
+            : await writer.updateTask(message.taskId, updates, parser);
+          await notifyStatusChange(parser, task, movedId || task.id, updates.status);
+          if (parser === this.parser && movedId && this.selectedTaskRef?.taskId === message.taskId)
+            this.selectedTaskRef = { taskId: movedId };
+          this.onTaskUpdated?.();
+        } catch (error) {
+          if (!(error instanceof TaskChangeCancelled))
+            vscode.window.showErrorMessage('Failed to update task: ' + String(error));
+        } finally {
+          if (parser === this.parser) await this.refresh();
+        }
         return;
       }
       case 'toggleChecklistItem': {

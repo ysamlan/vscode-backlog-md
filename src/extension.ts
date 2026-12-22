@@ -10,6 +10,7 @@ import { TaskDetailProvider } from './providers/TaskDetailProvider';
 import { ContentDetailProvider } from './providers/ContentDetailProvider';
 import { TaskPreviewViewProvider } from './providers/TaskPreviewViewProvider';
 import { BacklogParser } from './core/BacklogParser';
+import { confirmTaskChange } from './providers/confirmTaskChange';
 import { BacklogWriter } from './core/BacklogWriter';
 import { TaskCreatePanel } from './providers/TaskCreatePanel';
 import { FileWatcher } from './core/FileWatcher';
@@ -702,7 +703,7 @@ export function activate(context: vscode.ExtensionContext) {
   );
 
   // Register create task command (opens form to create a draft)
-  const writer = new BacklogWriter();
+  const writer = new BacklogWriter(confirmTaskChange((owner) => parser === owner));
   context.subscriptions.push(
     vscode.commands.registerCommand('backlog.createTask', () => {
       const activeBacklogPath = manager.getActiveRoot()?.backlogPath;

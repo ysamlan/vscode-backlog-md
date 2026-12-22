@@ -1,4 +1,6 @@
 import * as vscode from 'vscode';
+import { confirmTaskChange, notifyStatusChange } from './confirmTaskChange';
+import { TaskChangeCancelled } from '../core/taskConfirmation';
 import { confirmDeletion } from './taskDeletion';
 import { conflictUri } from './ConflictFileProvider';
 import { createDependencyLookup, resolveDependencyBlockers } from '../core/dependencyReadiness';
@@ -67,7 +69,7 @@ export class TasksController {
   private collapsedColumns: Set<string> = new Set();
   private collapsedMilestones: Set<string> = new Set();
   private activeEditedTaskId: string | null = null;
-  private readonly writer = new BacklogWriter();
+  private readonly writer = new BacklogWriter(confirmTaskChange((owner) => owner === this.parser));
   private workspaceRoot: string | undefined;
   private onSelectTask?: (taskRef: TaskSelectionRef) => void | Promise<void>;
 
@@ -335,10 +337,11 @@ export class TasksController {
   private async checkDrop(ids: string[]) {
     const parser = this.parser;
     if (!parser || parser.format?.resolve() !== '2.x') return;
+    const displayed = new Map(this.displayed);
     const rows = new Map((await parser.getTasksWithCrossBranch()).map((t) => [t.id, t]));
     for (const id of ids) {
       const task = rows.get(id);
-      const previous = this.displayed.get(id);
+      const previous = displayed.get(id);
       if (
         parser !== this.parser ||
         !task ||
@@ -346,6 +349,7 @@ export class TasksController {
         isReadOnlyTask(previous) ||
         (previous &&
           (task.filePath !== previous.filePath ||
+            task.fileRevision !== previous.fileRevision ||
             task.status !== previous.status ||
             task.ordinal !== previous.ordinal))
       ) {
@@ -354,6 +358,7 @@ export class TasksController {
         );
       }
     }
+    return rows;
   }
 
   async handleMessage(message: WebviewMessage): Promise<void> {
@@ -442,19 +447,29 @@ export class TasksController {
 
         try {
           if (parser !== this.parser) break;
-          if (message.additionalOrdinalUpdates?.length)
-            await this.checkDrop([
-              taskId,
-              ...message.additionalOrdinalUpdates.map((update) => update.taskId),
-            ]);
+          const adjacent = message.additionalOrdinalUpdates ?? [];
+          const snapshot = adjacent.length
+            ? await this.checkDrop([taskId, ...adjacent.map((update) => update.taskId)])
+            : undefined;
+          if (parser !== this.parser) break;
+          const drop =
+            snapshot &&
+            adjacent.map((update) => ({
+              original: snapshot.get(update.taskId)!,
+              ordinal: update.ordinal,
+            }));
           // Update status and optionally ordinal (for cross-column drops with position)
           const updates: Partial<Task> = { status: message.status };
           if (message.ordinal !== undefined) {
             updates.ordinal = message.ordinal;
           }
-          const movedId = visible
-            ? await this.writer.updateTask(taskId, updates, parser, undefined, { visible })
-            : await this.writer.updateTask(taskId, updates, parser);
+          const movedId =
+            visible || drop
+              ? await this.writer.updateTask(taskId, updates, parser, undefined, {
+                  visible,
+                  ...(drop ? { drop } : {}),
+                })
+              : await this.writer.updateTask(taskId, updates, parser);
           if (movedId) await this.refresh();
 
           // Run status change callback
@@ -476,7 +491,11 @@ export class TasksController {
           }
 
           // Also update any additional cards that needed ordinals assigned
-          if (message.additionalOrdinalUpdates && message.additionalOrdinalUpdates.length > 0) {
+          if (
+            !drop &&
+            message.additionalOrdinalUpdates &&
+            message.additionalOrdinalUpdates.length > 0
+          ) {
             for (const update of message.additionalOrdinalUpdates) {
               await this.writer.updateTask(update.taskId, { ordinal: update.ordinal }, parser);
             }
@@ -485,7 +504,8 @@ export class TasksController {
           // Send success - no need to refresh since we did optimistic update
           this.host.postMessage({ type: 'taskUpdateSuccess', taskId });
         } catch (error) {
-          console.error('Error updating task status:', error);
+          if (!(error instanceof TaskChangeCancelled))
+            console.error('Error updating task status:', error);
           this.host.postMessage({
             type: 'taskUpdateError',
             taskId,
@@ -499,9 +519,10 @@ export class TasksController {
 
       case 'updateTask': {
         if (!this.parser) break;
+        const parser = this.parser;
         const taskId = message.taskId;
         const visible = this.displayed.get(taskId);
-        const task = visible ?? (await this.parser.getTask(taskId));
+        const task = visible ?? (await parser.getTask(taskId));
         if (!task) {
           this.host.postMessage({
             type: 'taskUpdateError',
@@ -533,9 +554,11 @@ export class TasksController {
         if (Object.keys(updates).length === 0) break;
 
         try {
+          if (parser !== this.parser) break;
           const movedId = visible
-            ? await this.writer.updateTask(taskId, updates, this.parser, undefined, { visible })
-            : await this.writer.updateTask(taskId, updates, this.parser);
+            ? await this.writer.updateTask(taskId, updates, parser, undefined, { visible })
+            : await this.writer.updateTask(taskId, updates, parser);
+          await notifyStatusChange(parser, task, movedId || taskId, updates.status);
           if (movedId) await this.refresh();
           this.host.postMessage({ type: 'taskUpdateSuccess', taskId });
         } catch (error) {
@@ -544,8 +567,9 @@ export class TasksController {
             type: 'taskUpdateError',
             taskId,
             originalStatus: task.status,
-            message: 'Failed to update task',
+            message: error instanceof Error ? error.message : 'Failed to update task',
           });
+          if (parser === this.parser && parser.format?.resolve() === '2.x') await this.refresh();
         }
         break;
       }
@@ -692,7 +716,8 @@ export class TasksController {
           else await this.writer.promoteDraft(message.taskId, this.parser);
           await this.refresh();
         } catch (error) {
-          vscode.window.showErrorMessage(`Failed to promote draft: ${error}`);
+          if (!(error instanceof TaskChangeCancelled))
+            vscode.window.showErrorMessage(`Failed to promote draft: ${error}`);
         }
         break;
       }
