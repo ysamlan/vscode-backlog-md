@@ -29,6 +29,7 @@ import {
 import { FRONTMATTER_SCHEMA } from './frontmatterSchema';
 import { parseCommentsSection } from './taskComments';
 import { parseQuestionsSection } from './taskQuestions';
+import { readFieldTimes, readWorkflowHistory } from './taskHistory';
 import {
   bodyStart,
   checklistItemLines,
@@ -60,6 +61,9 @@ interface RawFrontmatter {
   dependencies?: string[] | string;
   references?: string[] | string;
   documentation?: string[] | string;
+  decisions?: string[] | string;
+  field_updated_at?: unknown;
+  workflow_history?: unknown;
   modified_files?: string[] | string;
   onStatusChange?: string;
   type?: string;
@@ -736,6 +740,9 @@ export class BacklogParser {
     if (fm.documentation) {
       task.documentation = this.normalizeStringArray(fm.documentation);
     }
+    if (fm.decisions) task.decisions = this.normalizeStringArray(fm.decisions);
+    if (fm.field_updated_at) task.fieldUpdatedAt = readFieldTimes(fm.field_updated_at);
+    if (fm.workflow_history) task.workflowHistory = readWorkflowHistory(fm.workflow_history);
     if (fm.modified_files) {
       task.modifiedFiles = this.normalizeStringArray(fm.modified_files);
     }

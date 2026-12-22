@@ -1,0 +1,42 @@
+---
+id: TASK-1
+title: History example
+status: In Progress
+assignee: []
+created_date: '2026-12-22T15:05:47Z'
+updated_date: '2026-12-22T15:05:47Z'
+field_updated_at:
+  status: '2026-12-22T15:05:47.589Z'
+  content: '2026-12-22T15:05:47.628Z'
+labels: []
+dependencies: []
+ordinal: 1000
+workflow_history:
+  - at: '2026-12-22T15:05:47Z'
+    status: To Do
+  - at: '2026-12-22T15:05:47Z'
+    from: To Do
+    status: In Progress
+    checked: {ac: [2], dod: [1]}
+  - at: '2026-12-22T15:05:47Z'
+    checked: {ac: [1]}
+    unchecked: {ac: [2], dod: [1]}
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Example
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [x] #1 Repeat
+- [ ] #2 Repeat
+- [ ] #3 Retire
+<!-- AC:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+- [ ] #1 Verify
+<!-- DOD:END -->
