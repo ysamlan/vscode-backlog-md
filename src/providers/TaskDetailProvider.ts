@@ -1,4 +1,7 @@
 import * as vscode from 'vscode';
+import { displayTarget, recordCatalog, taskLinks } from '../core/recordLinks';
+import type { BacklogRoot } from '../core/BacklogWorkspaceManager';
+import { openRecord } from './openRecord';
 import { confirmTaskChange } from './confirmTaskChange';
 import { TaskChangeCancelled } from '../core/taskConfirmation';
 import { confirmDeletion } from './taskDeletion';
@@ -50,6 +53,9 @@ export class TaskDetailProvider {
   private static currentPanel: vscode.WebviewPanel | undefined;
   private static currentTaskId: string | undefined;
   private displayed?: Task;
+  private links?: TaskDetailData['recordLinks'];
+  private linkTask?: Task;
+  private linkVersion = 0;
   private mounting?: { taskId: string; filePath?: string; questionIndex?: number };
   private static currentTaskRef: OpenTaskRequest | undefined;
   private static currentFileHash: string | undefined;
@@ -99,7 +105,8 @@ export class TaskDetailProvider {
 
   constructor(
     private readonly extensionUri: vscode.Uri,
-    private parser: BacklogParser | undefined
+    private parser: BacklogParser | undefined,
+    private readonly linkRoots?: () => BacklogRoot[]
   ) {}
 
   setBacklogPath(backlogPath: string): void {
@@ -347,6 +354,7 @@ export class TaskDetailProvider {
       }
       const pending = this.handleMessage(message);
       if (
+        message.type === 'changeDecision' ||
         message.type === 'postQuestion' ||
         (message.type === 'updateField' &&
           message.field !== 'status' &&
@@ -655,6 +663,14 @@ export class TaskDetailProvider {
         task.id !== TaskDetailProvider.currentTaskId
       )
         return;
+      this.links = modern
+        ? {
+            ...taskLinks(contextTask, recordCatalog(owner, this.linkRoots?.())),
+            version: ++this.linkVersion,
+          }
+        : undefined;
+      this.linkTask = contextTask;
+      if (this.links) data.recordLinks = this.links;
       this.displayed = contextTask;
       if (
         questionIndex &&
@@ -727,6 +743,9 @@ export class TaskDetailProvider {
     post?: QuestionPost;
     questionOwner?: string;
     requestId?: number;
+    version?: number;
+    index?: number;
+    successor?: boolean;
     filePath?: string;
     parentTaskId?: string;
     milestoneTitle?: string;
@@ -746,6 +765,56 @@ export class TaskDetailProvider {
     const stillOpen = () =>
       origin === this.parser && originalId === TaskDetailProvider.currentTaskId;
     switch (message.type) {
+      case 'openTaskLink':
+      case 'changeDecision': {
+        const visible = this.displayed;
+        const links = this.links;
+        if (
+          !origin ||
+          !visible ||
+          !links ||
+          this.linkTask !== visible ||
+          message.version !== links.version ||
+          message.taskId !== visible.id ||
+          visible.id !== originalId ||
+          origin.format.resolve() !== '2.x'
+        )
+          return;
+        const catalog = () => recordCatalog(origin, this.linkRoots?.());
+        try {
+          const index = message.index;
+          if (message.type === 'openTaskLink') {
+            if (typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0) return;
+            const group = links.groups.find((g) => g.field === message.field);
+            const entry = group?.items[index];
+            const shown = message.successor ? entry?.successor : entry?.target;
+            if (!entry || !shown || !group) return;
+            const library = catalog();
+            const raw = library.resolve(group.field, entry.value);
+            const target = raw && message.successor ? library.successor(raw) : raw;
+            if (!target || displayTarget(target)?.identity !== shown.identity)
+              throw new Error('This link changed. Refresh the task and try again.');
+            await openRecord(target, library);
+            return;
+          }
+          if (!links.writable) return;
+          if (typeof index === 'number') {
+            await this.writer.changeDecision(origin, visible, index, catalog);
+          } else {
+            const choice = links.choices.find((c) => c.value === message.value);
+            if (!choice) return;
+            await this.writer.changeDecision(origin, visible, choice.value, catalog, choice.file);
+          }
+          if (stillOpen() && TaskDetailProvider.currentPanel)
+            await this.openTask(visible.id, { preserveFocus: true });
+        } catch (error) {
+          if (stillOpen())
+            void vscode.window.showErrorMessage(
+              error instanceof Error ? error.message : String(error)
+            );
+        }
+        return;
+      }
       case 'postQuestion': {
         const panel = TaskDetailProvider.currentPanel;
         const visible = this.displayed;

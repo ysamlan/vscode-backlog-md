@@ -113,6 +113,27 @@ it('deduplicates a shared child reached from different projects', () => {
   expect(manager.getRoots().map((r) => r.selector)).toEqual(['.', 'one', 'shared', 'two']);
   expect(manager.getProblems().join(' ')).toMatch(/cycle/i);
 });
+it('rechecks scoped links before a queued config refresh can redirect a child', () => {
+  project('', ['a', 'b']);
+  project('a');
+  project('b');
+  manager.initialize();
+  manager.setActiveRoot(manager.getRoots()[1]);
+  expect(manager.linkRoots().map((r) => r.selector)).toEqual(['.', 'a', 'b']);
+  project('other/b');
+  project('', ['a', 'other/b']);
+  expect(manager.linkRoots().map((r) => r.selector)).toEqual(['.', 'a']);
+  ws.isTrusted = false;
+  expect(manager.linkRoots().map((r) => r.selector)).toEqual(['.']);
+});
+it('stops following a stale project list when the root config source changes', () => {
+  project('', ['a']);
+  project('a');
+  manager.initialize();
+  expect(manager.linkRoots().map((r) => r.selector)).toEqual(['.', 'a']);
+  put('backlog.config.yml', config + 'projects: []\n');
+  expect(manager.linkRoots().some((r) => r.selector === 'a')).toBe(false);
+});
 it('handles a stale quick pick and config removal without redirecting a pending selection', async () => {
   project('', ['a', 'b']);
   project('a');

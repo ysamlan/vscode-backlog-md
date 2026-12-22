@@ -172,6 +172,85 @@ test.describe('Task Detail', () => {
     },
   };
 
+  test('scopes record actions to the displayed task, preserves unresolved text and disables read-only edits', async ({
+    page,
+  }) => {
+    const recordLinks = {
+      version: 23,
+      writable: true,
+      groups: [
+        {
+          label: 'Governing decisions',
+          field: 'decisions',
+          items: [
+            {
+              value: 'decision-002',
+              target: { title: 'Use Markdown', status: 'Adopted', supersededBy: 'decision-7' },
+              successor: { id: 'decision-7', title: 'Use headings' },
+            },
+            { value: 'decision-99' },
+          ],
+        },
+        {
+          label: 'References',
+          field: 'references',
+          items: [
+            { value: 'api::doc-003#why', target: { title: 'Design' } },
+            { value: 'GromaNode' },
+          ],
+        },
+      ],
+      choices: [{ value: 'decision-7', title: 'Use headings', status: 'accepted' }],
+    };
+    const show = (isReadOnly = false) =>
+      postMessageToWebview(page, {
+        type: 'taskData',
+        data: { ...sampleTaskData, isReadOnly, recordLinks },
+      });
+    await show();
+    const references = page.getByTestId('links-references');
+    await expect(references).toContainText('GromaNode');
+    await expect(references.getByRole('button')).toHaveCount(1);
+    await references.getByRole('button', { name: 'api::doc-003#why · Design' }).click();
+    expect(await getLastPostedMessage(page)).toMatchObject({
+      type: 'openTaskLink',
+      field: 'references',
+      index: 0,
+      successor: false,
+      version: 23,
+      taskId: 'TASK-1',
+    });
+    const governing = page.getByTestId('links-decisions');
+    await expect(governing).toContainText('Unavailable');
+    await expect(governing).toContainText('Adopted');
+    await expect(governing).toContainText('Superseded by decision-7');
+    await governing.getByRole('button', { name: /Current decision/ }).click();
+    expect(await getLastPostedMessage(page)).toMatchObject({
+      type: 'openTaskLink',
+      field: 'decisions',
+      index: 0,
+      successor: true,
+    });
+    await governing.getByRole('button', { name: 'Remove decision-99' }).click();
+    expect(await getLastPostedMessage(page)).toEqual({
+      type: 'changeDecision',
+      taskId: 'TASK-1',
+      version: 23,
+      index: 1,
+    });
+    await page.getByTestId('link-decision').selectOption('decision-7');
+    expect(await getLastPostedMessage(page)).toEqual({
+      type: 'changeDecision',
+      taskId: 'TASK-1',
+      version: 23,
+      value: 'decision-7',
+    });
+    await show(true);
+    await expect(governing.getByRole('button', { name: /Remove/ })).toHaveCount(0);
+    await expect(page.getByTestId('link-decision')).toHaveCount(0);
+    await expect(governing.getByRole('button', { name: /Current decision/ })).toBeVisible();
+  });
+
   test('shows open questions first, sanitizes messages and keeps read-only answers visible', async ({
     page,
   }) => {

@@ -3,6 +3,7 @@
   import { onMount, tick } from 'svelte';
   import { onMessage, vscode } from '../../stores/vscode.svelte';
   import type { TaskDetailData, Task, PriorityOption } from '../../lib/types';
+  import TaskLinks from './TaskLinks.svelte';
   import TaskQuestions from './TaskQuestions.svelte';
   import TaskHeader from './TaskHeader.svelte';
   import MetaSection from './MetaSection.svelte';
@@ -17,6 +18,7 @@
   let errorMessage = $state('');
 
   // Task data
+  let recordLinks = $state<TaskDetailData['recordLinks']>();
   let questions = $state<TaskDetailData['questions']>();
   let composer: ReturnType<typeof TaskQuestions> | undefined = $state();
   let task: Task | null = $state(null);
@@ -57,6 +59,7 @@
         {
           const data = message.data as TaskDetailData;
           task = data.task;
+          recordLinks = data.recordLinks;
           questions = data.questions;
           if (data.focusQuestion) {
             void tick().then(() => {
@@ -311,6 +314,10 @@
       isReadOnly={isLocked}
     />
   {/key}
+
+  {#if recordLinks}
+    <TaskLinks taskId={task.id} links={isLocked ? {...recordLinks,writable:false} : recordLinks} />
+  {/if}
 
   {#if subtaskSummaries && subtaskSummaries.length > 0}
     <SubtasksSection
