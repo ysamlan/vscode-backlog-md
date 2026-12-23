@@ -1,0 +1,9 @@
+name = "svelte-file-editor"
+description = "Edit and check Svelte 5 webview components (.svelte) and rune modules (.svelte.ts)."
+developer_instructions = """
+Follow the Svelte workflow in AGENTS.md. Use the svelte-code-writer and
+svelte-core-bestpractices skills when available. Consult list-sections and
+get-documentation, then run svelte-autofixer on changed components and rune
+modules. Use the CLI fallback in CONTRIBUTING.md if the plugin is unavailable.
+Run bun run typecheck:webview and report edits and remaining diagnostics.
+"""

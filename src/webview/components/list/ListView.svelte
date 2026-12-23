@@ -94,7 +94,8 @@
       configured.get(status.trim().toLowerCase()) ?? extras.get(status.trim()) ?? statuses.length;
   });
 
-  let currentSort = $state<{ field: string; direction: 'asc' | 'desc' }>({
+  type SortField = 'title' | 'status' | 'priority';
+  let currentSort = $state<{ field: SortField; direction: 'asc' | 'desc' }>({
     field: 'status',
     direction: 'asc',
   });
@@ -171,27 +172,14 @@
   let sortedTasks = $derived.by(() => {
     const dir = currentSort.direction === 'asc' ? 1 : -1;
     return [...filteredTasks].sort((a, b) => {
-      let aVal: string | number = (a as Record<string, unknown>)[currentSort.field] as string ?? '';
-      let bVal: string | number = (b as Record<string, unknown>)[currentSort.field] as string ?? '';
-
-      if (currentSort.field === 'priority') {
-        // Highest configured priority first; unconfigured and no priority last
-        aVal = -rankPriority(aVal);
-        bVal = -rankPriority(bVal);
-      }
-
-      if (currentSort.field === 'status') {
-        aVal = rankStatus(aVal as string);
-        bVal = rankStatus(bVal as string);
-      }
-
       let cmp: number;
       if (currentSort.field === 'title') {
-        cmp = (aVal as string).localeCompare(bVal as string, undefined, { sensitivity: 'base' });
+        cmp = a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
+      } else if (currentSort.field === 'priority') {
+        // Highest configured priority first, unconfigured or missing priorities last.
+        cmp = rankPriority(b.priority) - rankPriority(a.priority);
       } else {
-        if (aVal < bVal) cmp = -1;
-        else if (aVal > bVal) cmp = 1;
-        else cmp = 0;
+        cmp = rankStatus(a.status) - rankStatus(b.status);
       }
       if (cmp !== 0) return cmp * dir;
 
@@ -221,12 +209,12 @@
     levels.collapsed[taskRowKey(task)] = expanded;
   }
 
-  function getSortIndicator(field: string): string {
+  function getSortIndicator(field: SortField): string {
     if (currentSort.field !== field) return '';
     return currentSort.direction === 'asc' ? '↑' : '↓';
   }
 
-  function handleSort(field: string) {
+  function handleSort(field: SortField) {
     if (currentSort.field === field) {
       currentSort.direction = currentSort.direction === 'asc' ? 'desc' : 'asc';
     } else {

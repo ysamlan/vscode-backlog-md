@@ -1025,6 +1025,26 @@ test.describe('Task Detail', () => {
   });
 
   test.describe('Markdown editor checklist continuation', () => {
+    test('autosaves the visible continuation when the user pauses after Enter', async ({
+      page,
+    }) => {
+      await page.getByTestId('edit-description-btn').click();
+      const editor = page.locator('.TinyMDE');
+      await editor.click();
+      await selectAllInTinyMDE(page);
+      await page.keyboard.type('- [ ] first item');
+      await clearPostedMessages(page);
+      await page.keyboard.press('Enter');
+      await expect(editor.locator(':scope > div').last()).toHaveText('- [ ]');
+      await expect
+        .poll(() => getLastPostedMessage(page))
+        .toMatchObject({
+          type: 'updateField',
+          field: 'description',
+          value: '- [ ] first item\n- [ ] ',
+        });
+    });
+
     test('continues checklist items when pressing Enter', async ({ page }) => {
       await page.locator('[data-testid="edit-description-btn"]').click();
       const tinyMDE = page.locator('.TinyMDE');
@@ -1082,6 +1102,13 @@ test.describe('Task Detail', () => {
       expect(rawContent).toContain('- [ ] only item');
       // The empty checklist line should have been cleared to just ""
       expect(rawContent).not.toContain('- [ ] ');
+      await expect
+        .poll(() => getLastPostedMessage(page))
+        .toMatchObject({
+          type: 'updateField',
+          field: 'description',
+          value: '- [ ] only item\n\n',
+        });
     });
 
     test('clicking inside a checklist marker places the caret without toggling it', async ({

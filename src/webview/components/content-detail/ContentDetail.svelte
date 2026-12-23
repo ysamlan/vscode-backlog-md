@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { BacklogDocument, BacklogDecision } from '../../lib/types';
   import { onMount } from 'svelte';
-  import type { RelatedRecord, Relation } from '../../../core/recordBacklinks';
+  import type { RelatedRecord, Relation } from '../../../core/recordLinkTypes';
   import { vscode, onMessage } from '../../stores/vscode.svelte';
   import { renderMermaidAction } from '../../lib/mermaidAction';
   import { formatStoredUtcDateForDisplay } from '../../lib/date-display';

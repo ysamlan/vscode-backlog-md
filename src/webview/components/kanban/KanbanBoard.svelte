@@ -112,7 +112,7 @@
       return (milestoneLabels.get(a) || a).localeCompare(milestoneLabels.get(b) || b);
     });
 
-    const groups = milestoneIds.map((id) => ({
+    const groups = milestoneIds.map<{ id: string | null; label: string; tasks: TaskWithBlocks[] }>((id) => ({
       id,
       label: milestoneLabels.get(id) || id,
       tasks: milestoneMap[id],

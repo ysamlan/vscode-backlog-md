@@ -14,7 +14,7 @@
 
   // View state
   type ViewState = 'loading' | 'ready' | 'error';
-  let viewState: ViewState = $state('loading');
+  let viewState = $state<ViewState>('loading');
   let errorMessage = $state('');
 
   // Task data
